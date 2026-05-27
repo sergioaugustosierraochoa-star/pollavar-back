@@ -1,0 +1,493 @@
+openapi: 3.0.3
+info:
+  title: PollaVAR API
+  version: 0.1.0
+  description: API inicial de PollaVAR para autenticacion, estado y torneos.
+servers:
+  - url: http://localhost:8080
+    description: Desarrollo local
+tags:
+  - name: System
+    description: Endpoints operativos de la API.
+  - name: Auth
+    description: Registro, login y perfil autenticado.
+  - name: Tournaments
+    description: Consulta de torneos disponibles.
+paths:
+  /ping:
+    get:
+      tags:
+        - System
+      summary: Verifica que la API responda.
+      operationId: ping
+      responses:
+        "200":
+          description: API disponible.
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: pong
+  /api/v1/status:
+    get:
+      tags:
+        - System
+      summary: Consulta informacion basica de la aplicacion.
+      operationId: getStatus
+      responses:
+        "200":
+          description: Estado de la aplicacion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+              example:
+                app: PollaVAR
+                env: development
+  /api/v1/auth/register:
+    post:
+      tags:
+        - Auth
+      summary: Registra un usuario y crea una sesion.
+      operationId: registerUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+            example:
+              name: Admin
+              username: admin
+              email: admin@example.com
+              password: supersecret
+      responses:
+        "201":
+          description: Usuario registrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthEnvelope"
+        "400":
+          description: Request invalido o datos de entrada invalidos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalid_request:
+                  value:
+                    code: invalid_request
+                invalid_input:
+                  value:
+                    code: invalid_input
+        "409":
+          description: Ya existe un usuario con ese username o email.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: user_already_exists
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/auth/login:
+    post:
+      tags:
+        - Auth
+      summary: Inicia sesion con usuario o email y contrasena.
+      operationId: loginUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+            example:
+              identifier: admin@example.com
+              password: supersecret
+      responses:
+        "200":
+          description: Sesion creada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthEnvelope"
+        "400":
+          description: Request invalido o datos de entrada invalidos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalid_request:
+                  value:
+                    code: invalid_request
+                invalid_input:
+                  value:
+                    code: invalid_input
+        "401":
+          description: Credenciales invalidas.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: invalid_credentials
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/auth/me:
+    get:
+      tags:
+        - Auth
+      summary: Consulta el perfil del usuario autenticado.
+      operationId: getAuthenticatedProfile
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Perfil autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserEnvelope"
+        "401":
+          description: Token ausente, invalido o expirado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/tournaments:
+    get:
+      tags:
+        - Tournaments
+      summary: Lista los torneos disponibles.
+      operationId: listTournaments
+      responses:
+        "200":
+          description: Torneos disponibles.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TournamentSummaryListEnvelope"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/tournaments/{slug}:
+    get:
+      tags:
+        - Tournaments
+      summary: Consulta el detalle de un torneo por slug.
+      operationId: getTournament
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: Slug del torneo.
+          schema:
+            type: string
+          example: fifa-world-cup-2026
+      responses:
+        "200":
+          description: Detalle del torneo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TournamentEnvelope"
+        "404":
+          description: Torneo no encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: tournament_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque-session-token
+  responses:
+    InternalError:
+      description: Error interno.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            code: internal_error
+  schemas:
+    StatusResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - app
+        - env
+      properties:
+        app:
+          type: string
+          example: PollaVAR
+        env:
+          type: string
+          example: development
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - username
+        - email
+        - password
+      properties:
+        name:
+          type: string
+          minLength: 1
+          example: Admin
+        username:
+          type: string
+          minLength: 1
+          example: admin
+        email:
+          type: string
+          format: email
+          example: admin@example.com
+        password:
+          type: string
+          format: password
+          minLength: 1
+          example: supersecret
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - identifier
+        - password
+      properties:
+        identifier:
+          type: string
+          description: Username o email.
+          minLength: 1
+          example: admin@example.com
+        password:
+          type: string
+          format: password
+          minLength: 1
+          example: supersecret
+    AuthEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/AuthResult"
+    AuthResult:
+      type: object
+      additionalProperties: false
+      required:
+        - user
+        - token
+        - expires_at
+      properties:
+        user:
+          $ref: "#/components/schemas/User"
+        token:
+          type: string
+          description: Token opaco de sesion.
+          example: session-token
+        expires_at:
+          type: string
+          format: date-time
+          example: 2026-05-27T12:00:00Z
+    UserEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/User"
+    User:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - username
+        - email
+        - role
+        - created_at
+      properties:
+        id:
+          type: string
+          example: user-id
+        name:
+          type: string
+          example: Admin
+        username:
+          type: string
+          example: admin
+        email:
+          type: string
+          format: email
+          example: admin@example.com
+        role:
+          type: string
+          example: participant
+        created_at:
+          type: string
+          format: date-time
+          example: 2026-05-27T12:00:00Z
+    TournamentSummaryListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/TournamentSummary"
+    TournamentSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - slug
+        - sport
+        - format_code
+        - starts_at
+        - ends_at
+        - group_count
+        - team_count
+      properties:
+        id:
+          type: string
+          example: fifa-world-cup-2026
+        name:
+          type: string
+          example: FIFA World Cup 2026
+        slug:
+          type: string
+          example: fifa-world-cup-2026
+        sport:
+          type: string
+          example: football
+        format_code:
+          type: string
+          example: groups
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        group_count:
+          type: integer
+          format: int32
+          example: 12
+        team_count:
+          type: integer
+          format: int32
+          example: 48
+    TournamentEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/Tournament"
+    Tournament:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - slug
+        - sport
+        - format_code
+        - starts_at
+        - ends_at
+        - groups
+      properties:
+        id:
+          type: string
+          example: fifa-world-cup-2026
+        name:
+          type: string
+          example: FIFA World Cup 2026
+        slug:
+          type: string
+          example: fifa-world-cup-2026
+        sport:
+          type: string
+          example: football
+        format_code:
+          type: string
+          example: groups
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/Group"
+    Group:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - teams
+      properties:
+        id:
+          type: string
+          example: group-a
+        name:
+          type: string
+          example: Grupo A
+        teams:
+          type: array
+          items:
+            $ref: "#/components/schemas/Team"
+    Team:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - short_name
+        - country_code
+      properties:
+        id:
+          type: string
+          example: mexico
+        name:
+          type: string
+          example: Mexico
+        short_name:
+          type: string
+          example: MEX
+        country_code:
+          type: string
+          example: MEX
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+      properties:
+        code:
+          type: string
+          example: internal_error

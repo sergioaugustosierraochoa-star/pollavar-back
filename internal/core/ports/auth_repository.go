@@ -1,0 +1,24 @@
+package ports
+
+import (
+	"context"
+	"time"
+
+	"pollavar-back/internal/core/domain"
+)
+
+type UserRepository interface {
+	Create(ctx context.Context, user domain.User, credentials domain.UserCredentials) (domain.User, error)
+	FindByIdentifier(ctx context.Context, identifier string) (domain.User, domain.UserCredentials, error)
+	GetByID(ctx context.Context, id string) (domain.User, error)
+}
+
+type SessionRepository interface {
+	Create(ctx context.Context, userID string, expiresAt time.Time) (domain.Session, error)
+	Get(ctx context.Context, token string) (domain.Session, error)
+}
+
+type PasswordHasher interface {
+	Hash(password string) (string, error)
+	Compare(password string, encodedHash string) bool
+}

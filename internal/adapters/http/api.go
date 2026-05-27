@@ -1,0 +1,86 @@
+package httpadapter
+
+import (
+	"errors"
+	"net/http"
+
+	"pollavar-back/internal/core/domain"
+	"pollavar-back/internal/core/ports"
+	"pollavar-back/internal/platform/config"
+)
+
+type API struct {
+	mux         *http.ServeMux
+	cfg         config.Config
+	auth        ports.AuthUseCase
+	tournaments ports.TournamentUseCase
+}
+
+func NewAPI(cfg config.Config, auth ports.AuthUseCase, tournaments ports.TournamentUseCase) http.Handler {
+	api := &API{
+		mux:         http.NewServeMux(),
+		cfg:         cfg,
+		auth:        auth,
+		tournaments: tournaments,
+	}
+
+	api.routes()
+	return recoverer(api)
+}
+
+func (a *API) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	a.mux.ServeHTTP(w, req)
+}
+
+func (a *API) routes() {
+	a.mux.HandleFunc("GET /ping", a.ping)
+	a.mux.HandleFunc("GET /api/v1/status", a.status)
+	a.mux.HandleFunc("POST /api/v1/auth/register", a.register)
+	a.mux.HandleFunc("POST /api/v1/auth/login", a.login)
+	a.mux.HandleFunc("GET /api/v1/auth/me", a.profile)
+	a.mux.HandleFunc("GET /api/v1/tournaments", a.listTournaments)
+	a.mux.HandleFunc("GET /api/v1/tournaments/{slug}", a.getTournament)
+}
+
+func (a *API) ping(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("pong"))
+}
+
+func (a *API) status(w http.ResponseWriter, req *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"app": "PollaVAR",
+		"env": a.cfg.AppEnv,
+	})
+}
+
+func (a *API) listTournaments(w http.ResponseWriter, req *http.Request) {
+	tournaments, err := a.tournaments.ListTournaments(req.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapTournamentSummaries(tournaments),
+	})
+}
+
+func (a *API) getTournament(w http.ResponseWriter, req *http.Request) {
+	tournament, err := a.tournaments.GetTournament(req.Context(), req.PathValue("slug"))
+	if err != nil {
+		if errors.Is(err, domain.ErrTournamentNotFound) {
+			writeError(w, http.StatusNotFound, "tournament_not_found")
+			return
+		}
+
+		writeError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapTournament(tournament),
+	})
+}

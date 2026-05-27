@@ -1,0 +1,144 @@
+package httpadapter
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+
+	"pollavar-back/internal/core/domain"
+	"pollavar-back/internal/core/ports"
+)
+
+type registerRequest struct {
+	Name     string `json:"name"`
+	Username string `json:"username"`
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+type loginRequest struct {
+	Identifier string `json:"identifier"`
+	Password   string `json:"password"`
+}
+
+type authResponse struct {
+	User      userResponse `json:"user"`
+	Token     string       `json:"token"`
+	ExpiresAt string       `json:"expires_at"`
+}
+
+type userResponse struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Username  string `json:"username"`
+	Email     string `json:"email"`
+	Role      string `json:"role"`
+	CreatedAt string `json:"created_at"`
+}
+
+func (a *API) register(w http.ResponseWriter, req *http.Request) {
+	var payload registerRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	result, err := a.auth.Register(req.Context(), ports.RegisterUserInput{
+		Name:     payload.Name,
+		Username: payload.Username,
+		Email:    payload.Email,
+		Password: payload.Password,
+	})
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"data": mapAuthResult(result),
+	})
+}
+
+func (a *API) login(w http.ResponseWriter, req *http.Request) {
+	var payload loginRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	result, err := a.auth.Login(req.Context(), ports.LoginInput{
+		Identifier: payload.Identifier,
+		Password:   payload.Password,
+	})
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapAuthResult(result),
+	})
+}
+
+func (a *API) profile(w http.ResponseWriter, req *http.Request) {
+	user, err := a.auth.Profile(req.Context(), bearerToken(req.Header.Get("Authorization")))
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapUser(user),
+	})
+}
+
+func decodeJSON(req *http.Request, target any) error {
+	decoder := json.NewDecoder(io.LimitReader(req.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(target)
+}
+
+func bearerToken(value string) string {
+	const prefix = "Bearer "
+	if !strings.HasPrefix(value, prefix) {
+		return ""
+	}
+
+	return strings.TrimSpace(strings.TrimPrefix(value, prefix))
+}
+
+func writeAuthError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, domain.ErrInvalidInput):
+		writeError(w, http.StatusBadRequest, "invalid_input")
+	case errors.Is(err, domain.ErrUserAlreadyExists):
+		writeError(w, http.StatusConflict, "user_already_exists")
+	case errors.Is(err, domain.ErrInvalidCredentials):
+		writeError(w, http.StatusUnauthorized, "invalid_credentials")
+	case errors.Is(err, domain.ErrUnauthorized):
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+	default:
+		writeError(w, http.StatusInternalServerError, "internal_error")
+	}
+}
+
+func mapAuthResult(result ports.AuthResult) authResponse {
+	return authResponse{
+		User:      mapUser(result.User),
+		Token:     result.Token,
+		ExpiresAt: result.ExpiresAt.Format("2006-01-02T15:04:05Z07:00"),
+	}
+}
+
+func mapUser(user domain.User) userResponse {
+	return userResponse{
+		ID:        user.ID,
+		Name:      user.Name,
+		Username:  user.Username,
+		Email:     user.Email,
+		Role:      string(user.Role),
+		CreatedAt: user.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
+	}
+}

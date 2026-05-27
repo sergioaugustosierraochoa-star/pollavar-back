@@ -1,0 +1,22 @@
+name: pollavar
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pollavar-postgres
+    environment:
+      POSTGRES_DB: pollavar
+      POSTGRES_USER: pollavar
+      POSTGRES_PASSWORD: pollavar
+    ports:
+      - "5432:5432"
+    volumes:
+      - pollavar-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pollavar -d pollavar"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pollavar-postgres-data:
