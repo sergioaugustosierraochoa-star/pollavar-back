@@ -74,6 +74,10 @@ POST /api/v1/auth/login
 GET /api/v1/auth/me
 GET /api/v1/tournaments
 GET /api/v1/tournaments/{slug}
+POST /api/v1/pools
+GET /api/v1/pools
+GET /api/v1/pools/{id}
+POST /api/v1/pools/join
 ```
 
 La especificacion OpenAPI esta en:

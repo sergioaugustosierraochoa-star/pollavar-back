@@ -1,0 +1,349 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"pollavar-back/internal/core/domain"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+func TestPoolRepositoryCreateMapsPool(t *testing.T) {
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	db := &fakePoolQueryer{row: poolRow(
+		"pool-id",
+		"tournament-id",
+		"Mundial",
+		"Oficina",
+		"ABC123",
+		int64(5000000),
+		"COP",
+		"user-id",
+		6,
+		"user-id",
+		now,
+		now,
+		"participant-id",
+		"pool-id",
+		"user-id",
+		"pool_admin",
+		"pending",
+		true,
+		now,
+	)}
+
+	pool, err := NewPoolRepository(db).Create(context.Background(), domain.Pool{
+		TournamentID:                "tournament-id",
+		Name:                        "Mundial",
+		Description:                 "Oficina",
+		InviteCode:                  "ABC123",
+		EntryFeeCents:               5000000,
+		Currency:                    "COP",
+		CollectionResponsibleUserID: " user-id ",
+		PredictionCloseHoursBefore:  6,
+		CreatedBy:                   "user-id",
+		CreatedAt:                   now,
+		UpdatedAt:                   now,
+	}, domain.PoolParticipant{
+		UserID:        "user-id",
+		Role:          domain.PoolParticipantRoleAdmin,
+		PaymentStatus: domain.PaymentStatusPending,
+		PrizeEligible: true,
+		JoinedAt:      now,
+	})
+	if err != nil {
+		t.Fatalf("Create returned error: %v", err)
+	}
+
+	if pool.ID != "pool-id" || pool.Participants[0].Role != domain.PoolParticipantRoleAdmin {
+		t.Fatalf("Create returned unexpected pool: %#v", pool)
+	}
+	if !strings.Contains(db.queryRow, "INSERT INTO pools") {
+		t.Fatalf("Create query = %q, want insert pools", db.queryRow)
+	}
+	if len(db.queryRowArgs) != 16 || db.queryRowArgs[2] != "Oficina" || db.queryRowArgs[6] != "user-id" {
+		t.Fatalf("Create args = %#v", db.queryRowArgs)
+	}
+}
+
+func TestPoolRepositoryCreateUsesNilForBlankOptionalFields(t *testing.T) {
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	db := &fakePoolQueryer{row: poolRow(
+		"pool-id", "tournament-id", "Mundial", "", "ABC123", int64(0), "COP", "", 0, "", now, now,
+		"participant-id", "pool-id", "user-id", "pool_admin", "pending", true, now,
+	)}
+
+	_, err := NewPoolRepository(db).Create(context.Background(), domain.Pool{
+		TournamentID: "tournament-id",
+		Name:         "Mundial",
+		InviteCode:   "ABC123",
+		Currency:     "COP",
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}, domain.PoolParticipant{UserID: "user-id", Role: domain.PoolParticipantRoleAdmin, PaymentStatus: domain.PaymentStatusPending, PrizeEligible: true, JoinedAt: now})
+	if err != nil {
+		t.Fatalf("Create returned error: %v", err)
+	}
+	if db.queryRowArgs[2] != nil || db.queryRowArgs[6] != nil || db.queryRowArgs[8] != nil {
+		t.Fatalf("Create should send nil optional fields, args=%#v", db.queryRowArgs)
+	}
+}
+
+func TestPoolRepositoryCreateErrors(t *testing.T) {
+	duplicateErr := &pgconn.PgError{Code: "23505"}
+	queryErr := errors.New("query failed")
+	tests := []struct {
+		name    string
+		rowErr  error
+		wantErr error
+	}{
+		{name: "duplicate invite code", rowErr: duplicateErr, wantErr: domain.ErrPoolInviteCodeAlreadyExists},
+		{name: "query error", rowErr: queryErr, wantErr: queryErr},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := &fakePoolQueryer{row: fakePoolRow{err: tt.rowErr}}
+
+			_, err := NewPoolRepository(db).Create(context.Background(), domain.Pool{}, domain.PoolParticipant{})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Create error = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPoolRepositoryListByUserMapsPools(t *testing.T) {
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	db := &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{
+		poolValues("pool-2", "tournament-id", "Second", "", "SECOND", int64(0), "COP", "", 0, "user-id", now.Add(time.Hour), now.Add(time.Hour), "participant-2", "pool-2", "user-id", "participant", "pending", true, now),
+		poolValues("pool-1", "tournament-id", "First", "", "FIRST", int64(0), "COP", "", 0, "user-id", now, now, "participant-1", "pool-1", "user-id", "pool_admin", "confirmed", false, now),
+	}}}
+
+	pools, err := NewPoolRepository(db).ListByUser(context.Background(), "user-id")
+	if err != nil {
+		t.Fatalf("ListByUser returned error: %v", err)
+	}
+
+	if len(pools) != 2 || pools[0].ID != "pool-2" || pools[1].Participants[0].PaymentStatus != domain.PaymentStatusConfirmed {
+		t.Fatalf("ListByUser returned unexpected pools: %#v", pools)
+	}
+	if !strings.Contains(db.query, "WHERE pp.user_id = $1") {
+		t.Fatalf("ListByUser query = %q", db.query)
+	}
+	if len(db.queryArgs) != 1 || db.queryArgs[0] != "user-id" {
+		t.Fatalf("ListByUser args = %#v", db.queryArgs)
+	}
+}
+
+func TestPoolRepositoryListByUserErrors(t *testing.T) {
+	queryErr := errors.New("query failed")
+	scanErr := errors.New("scan failed")
+	rowsErr := errors.New("rows failed")
+	tests := []struct {
+		name    string
+		db      *fakePoolQueryer
+		wantErr error
+	}{
+		{name: "query", db: &fakePoolQueryer{queryErr: queryErr}, wantErr: queryErr},
+		{name: "scan", db: &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{poolValues()}, scanErr: scanErr}}, wantErr: scanErr},
+		{name: "rows", db: &fakePoolQueryer{rows: &fakePoolRows{err: rowsErr}}, wantErr: rowsErr},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewPoolRepository(tt.db).ListByUser(context.Background(), "user-id")
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ListByUser error = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPoolRepositoryGetByIDForUserMapsPool(t *testing.T) {
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	db := &fakePoolQueryer{row: poolRow(
+		"pool-id", "tournament-id", "Mundial", "Oficina", "ABC123", int64(5000000), "COP", "user-id", 6, "user-id", now, now,
+		"participant-id", "pool-id", "user-id", "pool_admin", "pending", true, now,
+	)}
+
+	pool, err := NewPoolRepository(db).GetByIDForUser(context.Background(), " pool-id ", "user-id")
+	if err != nil {
+		t.Fatalf("GetByIDForUser returned error: %v", err)
+	}
+	if pool.ID != "pool-id" || pool.Participants[0].UserID != "user-id" {
+		t.Fatalf("GetByIDForUser returned unexpected pool: %#v", pool)
+	}
+	if !strings.Contains(db.queryRow, "WHERE p.id = $1 AND pp.user_id = $2") {
+		t.Fatalf("GetByIDForUser query = %q", db.queryRow)
+	}
+	if len(db.queryRowArgs) != 2 || db.queryRowArgs[0] != "pool-id" || db.queryRowArgs[1] != "user-id" {
+		t.Fatalf("GetByIDForUser args = %#v", db.queryRowArgs)
+	}
+}
+
+func TestPoolRepositoryGetByIDForUserErrors(t *testing.T) {
+	queryErr := errors.New("query failed")
+	tests := []struct {
+		name    string
+		rowErr  error
+		wantErr error
+	}{
+		{name: "not found", rowErr: pgx.ErrNoRows, wantErr: domain.ErrPoolNotFound},
+		{name: "query error", rowErr: queryErr, wantErr: queryErr},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := &fakePoolQueryer{row: fakePoolRow{err: tt.rowErr}}
+
+			_, err := NewPoolRepository(db).GetByIDForUser(context.Background(), "pool-id", "user-id")
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("GetByIDForUser error = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPoolRepositoryJoinByInviteCodeMapsPool(t *testing.T) {
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	db := &fakePoolQueryer{row: poolRow(
+		"pool-id", "tournament-id", "Mundial", "", "ABC123", int64(0), "COP", "", 0, "owner-id", now, now,
+		"participant-id", "pool-id", "user-id", "participant", "pending", true, now,
+	)}
+
+	pool, err := NewPoolRepository(db).JoinByInviteCode(context.Background(), " abc123 ", "user-id", now)
+	if err != nil {
+		t.Fatalf("JoinByInviteCode returned error: %v", err)
+	}
+
+	if pool.ID != "pool-id" || pool.Participants[0].Role != domain.PoolParticipantRoleParticipant {
+		t.Fatalf("JoinByInviteCode returned unexpected pool: %#v", pool)
+	}
+	if !strings.Contains(db.queryRow, "ON CONFLICT (pool_id, user_id) DO NOTHING") {
+		t.Fatalf("JoinByInviteCode query = %q", db.queryRow)
+	}
+	if len(db.queryRowArgs) != 6 || db.queryRowArgs[0] != "ABC123" || db.queryRowArgs[1] != "user-id" || db.queryRowArgs[5] != now {
+		t.Fatalf("JoinByInviteCode args = %#v", db.queryRowArgs)
+	}
+}
+
+func TestPoolRepositoryJoinByInviteCodeErrors(t *testing.T) {
+	queryErr := errors.New("query failed")
+	tests := []struct {
+		name    string
+		rowErr  error
+		wantErr error
+	}{
+		{name: "not found", rowErr: pgx.ErrNoRows, wantErr: domain.ErrPoolNotFound},
+		{name: "query error", rowErr: queryErr, wantErr: queryErr},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := &fakePoolQueryer{row: fakePoolRow{err: tt.rowErr}}
+
+			_, err := NewPoolRepository(db).JoinByInviteCode(context.Background(), "invite", "user-id", time.Now())
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("JoinByInviteCode error = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+type fakePoolQueryer struct {
+	query        string
+	queryArgs    []any
+	queryErr     error
+	rows         Rows
+	queryRow     string
+	queryRowArgs []any
+	row          Row
+}
+
+func (f *fakePoolQueryer) Query(_ context.Context, query string, args ...any) (Rows, error) {
+	f.query = query
+	f.queryArgs = args
+	if f.queryErr != nil {
+		return nil, f.queryErr
+	}
+	return f.rows, nil
+}
+
+func (f *fakePoolQueryer) QueryRow(_ context.Context, query string, args ...any) Row {
+	f.queryRow = query
+	f.queryRowArgs = args
+	return f.row
+}
+
+type fakePoolRows struct {
+	values  [][]any
+	index   int
+	scanErr error
+	err     error
+}
+
+func (f *fakePoolRows) Close() {}
+
+func (f *fakePoolRows) Err() error {
+	return f.err
+}
+
+func (f *fakePoolRows) Next() bool {
+	return f.index < len(f.values)
+}
+
+func (f *fakePoolRows) Scan(dest ...any) error {
+	if f.scanErr != nil {
+		return f.scanErr
+	}
+	values := f.values[f.index]
+	f.index++
+	assignPoolValues(dest, values)
+	return nil
+}
+
+type fakePoolRow struct {
+	values []any
+	err    error
+}
+
+func poolRow(values ...any) fakePoolRow {
+	return fakePoolRow{values: values}
+}
+
+func (f fakePoolRow) Scan(dest ...any) error {
+	if f.err != nil {
+		return f.err
+	}
+	assignPoolValues(dest, f.values)
+	return nil
+}
+
+func poolValues(values ...any) []any {
+	return values
+}
+
+func assignPoolValues(dest []any, values []any) {
+	for i := range dest {
+		switch target := dest[i].(type) {
+		case *string:
+			*target = values[i].(string)
+		case *int64:
+			*target = values[i].(int64)
+		case *int:
+			*target = values[i].(int)
+		case *bool:
+			*target = values[i].(bool)
+		case *time.Time:
+			*target = values[i].(time.Time)
+		default:
+			panic("unsupported destination")
+		}
+	}
+}

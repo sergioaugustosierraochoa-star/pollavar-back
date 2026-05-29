@@ -14,18 +14,20 @@ type API struct {
 	cfg         config.Config
 	auth        ports.AuthUseCase
 	tournaments ports.TournamentUseCase
+	pools       ports.PoolUseCase
 }
 
-func NewAPI(cfg config.Config, auth ports.AuthUseCase, tournaments ports.TournamentUseCase) http.Handler {
+func NewAPI(cfg config.Config, auth ports.AuthUseCase, tournaments ports.TournamentUseCase, pools ports.PoolUseCase) http.Handler {
 	api := &API{
 		mux:         http.NewServeMux(),
 		cfg:         cfg,
 		auth:        auth,
 		tournaments: tournaments,
+		pools:       pools,
 	}
 
 	api.routes()
-	return recoverer(api)
+	return recoverer(cors(api))
 }
 
 func (a *API) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -40,6 +42,10 @@ func (a *API) routes() {
 	a.mux.HandleFunc("GET /api/v1/auth/me", a.profile)
 	a.mux.HandleFunc("GET /api/v1/tournaments", a.listTournaments)
 	a.mux.HandleFunc("GET /api/v1/tournaments/{slug}", a.getTournament)
+	a.mux.HandleFunc("POST /api/v1/pools", a.createPool)
+	a.mux.HandleFunc("GET /api/v1/pools", a.listPools)
+	a.mux.HandleFunc("POST /api/v1/pools/join", a.joinPool)
+	a.mux.HandleFunc("GET /api/v1/pools/{id}", a.getPool)
 }
 
 func (a *API) ping(w http.ResponseWriter, req *http.Request) {

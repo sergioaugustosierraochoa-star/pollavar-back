@@ -1,0 +1,216 @@
+package memory
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"pollavar-back/internal/core/domain"
+)
+
+type failAfterReadsReader struct {
+	remaining int
+}
+
+func (r *failAfterReadsReader) Read(p []byte) (int, error) {
+	if r.remaining == 0 {
+		return 0, errors.New("random failed")
+	}
+	r.remaining--
+	for i := range p {
+		p[i] = byte(i + 1)
+	}
+	return len(p), nil
+}
+
+func TestPoolRepositoryCreateAndRead(t *testing.T) {
+	repository := NewPoolRepository()
+	firstCreatedAt := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	secondCreatedAt := firstCreatedAt.Add(time.Hour)
+
+	firstPool, err := repository.Create(context.Background(), domain.Pool{
+		TournamentID: "tournament-id",
+		Name:         "First pool",
+		InviteCode:   " abc123 ",
+		Currency:     "COP",
+		CreatedAt:    firstCreatedAt,
+		PrizeRules:   []domain.PrizeRule{{Type: "position", Position: 1}},
+		ScoringRules: []domain.ScoringRule{{Code: "exact", Points: 3, Enabled: true}},
+	}, domain.PoolParticipant{
+		UserID:        "user-id",
+		Role:          domain.PoolParticipantRoleAdmin,
+		PaymentStatus: domain.PaymentStatusPending,
+		PrizeEligible: true,
+		JoinedAt:      firstCreatedAt,
+	})
+	if err != nil {
+		t.Fatalf("Create returned error: %v", err)
+	}
+	if firstPool.ID == "" || firstPool.InviteCode != "ABC123" {
+		t.Fatalf("Create returned unexpected pool: %#v", firstPool)
+	}
+	if len(firstPool.Participants) != 1 || firstPool.Participants[0].PoolID != firstPool.ID {
+		t.Fatalf("Create returned unexpected participants: %#v", firstPool.Participants)
+	}
+
+	secondPool, err := repository.Create(context.Background(), domain.Pool{
+		TournamentID: "tournament-id",
+		Name:         "Second pool",
+		InviteCode:   "second",
+		CreatedAt:    secondCreatedAt,
+	}, domain.PoolParticipant{UserID: "user-id"})
+	if err != nil {
+		t.Fatalf("Create second returned error: %v", err)
+	}
+
+	pools, err := repository.ListByUser(context.Background(), "user-id")
+	if err != nil {
+		t.Fatalf("ListByUser returned error: %v", err)
+	}
+	if len(pools) != 2 || pools[0].ID != secondPool.ID || pools[1].ID != firstPool.ID {
+		t.Fatalf("ListByUser returned unexpected pools: %#v", pools)
+	}
+
+	found, err := repository.GetByIDForUser(context.Background(), firstPool.ID, "user-id")
+	if err != nil {
+		t.Fatalf("GetByIDForUser returned error: %v", err)
+	}
+	if found.ID != firstPool.ID || found.PrizeRules[0].Position != 1 || found.ScoringRules[0].Code != "exact" {
+		t.Fatalf("GetByIDForUser returned unexpected pool: %#v", found)
+	}
+
+	found.Participants[0].UserID = "mutated"
+	foundAgain, err := repository.GetByIDForUser(context.Background(), firstPool.ID, "user-id")
+	if err != nil {
+		t.Fatalf("GetByIDForUser after mutation returned error: %v", err)
+	}
+	if foundAgain.Participants[0].UserID != "user-id" {
+		t.Fatalf("repository should return clones, got %#v", foundAgain.Participants)
+	}
+}
+
+func TestPoolRepositoryCreateErrors(t *testing.T) {
+	repository := NewPoolRepository()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := repository.Create(ctx, domain.Pool{}, domain.PoolParticipant{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Create context error = %v", err)
+	}
+	if _, err := repository.Create(context.Background(), domain.Pool{InviteCode: "invite"}, domain.PoolParticipant{}); err != nil {
+		t.Fatalf("Create returned error: %v", err)
+	}
+	if _, err := repository.Create(context.Background(), domain.Pool{InviteCode: "INVITE"}, domain.PoolParticipant{}); !errors.Is(err, domain.ErrPoolInviteCodeAlreadyExists) {
+		t.Fatalf("Create duplicate error = %v", err)
+	}
+}
+
+func TestPoolRepositoryCreateReturnsRandomErrors(t *testing.T) {
+	tests := []struct {
+		name      string
+		remaining int
+	}{
+		{name: "pool id", remaining: 0},
+		{name: "participant id", remaining: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			previousReader := randomReader
+			randomReader = &failAfterReadsReader{remaining: tt.remaining}
+			t.Cleanup(func() {
+				randomReader = previousReader
+			})
+
+			_, err := NewPoolRepository().Create(context.Background(), domain.Pool{InviteCode: "invite"}, domain.PoolParticipant{})
+			if err == nil || err.Error() != "random failed" {
+				t.Fatalf("Create error = %v, want random failed", err)
+			}
+		})
+	}
+}
+
+func TestPoolRepositoryListAndGetErrors(t *testing.T) {
+	repository := NewPoolRepository()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := repository.ListByUser(ctx, "user-id"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ListByUser context error = %v", err)
+	}
+	if _, err := repository.GetByIDForUser(ctx, "pool-id", "user-id"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("GetByIDForUser context error = %v", err)
+	}
+	if _, err := repository.GetByIDForUser(context.Background(), "missing", "user-id"); !errors.Is(err, domain.ErrPoolNotFound) {
+		t.Fatalf("GetByIDForUser missing error = %v", err)
+	}
+
+	pool, err := repository.Create(context.Background(), domain.Pool{InviteCode: "invite"}, domain.PoolParticipant{UserID: "other-user"})
+	if err != nil {
+		t.Fatalf("Create returned error: %v", err)
+	}
+	if _, err := repository.GetByIDForUser(context.Background(), pool.ID, "user-id"); !errors.Is(err, domain.ErrPoolNotFound) {
+		t.Fatalf("GetByIDForUser unauthorized user error = %v", err)
+	}
+}
+
+func TestPoolRepositoryJoinByInviteCode(t *testing.T) {
+	repository := NewPoolRepository()
+	joinedAt := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	pool, err := repository.Create(context.Background(), domain.Pool{InviteCode: "invite"}, domain.PoolParticipant{UserID: "owner-id"})
+	if err != nil {
+		t.Fatalf("Create returned error: %v", err)
+	}
+
+	joinedPool, err := repository.JoinByInviteCode(context.Background(), " INVITE ", "user-id", joinedAt)
+	if err != nil {
+		t.Fatalf("JoinByInviteCode returned error: %v", err)
+	}
+	if joinedPool.ID != pool.ID || len(joinedPool.Participants) != 2 {
+		t.Fatalf("JoinByInviteCode returned unexpected pool: %#v", joinedPool)
+	}
+	participant := joinedPool.Participants[1]
+	if participant.ID == "" || participant.PoolID != pool.ID || participant.UserID != "user-id" || !participant.JoinedAt.Equal(joinedAt) {
+		t.Fatalf("JoinByInviteCode returned unexpected participant: %#v", participant)
+	}
+	if participant.Role != domain.PoolParticipantRoleParticipant || participant.PaymentStatus != domain.PaymentStatusPending || !participant.PrizeEligible {
+		t.Fatalf("JoinByInviteCode assigned unexpected defaults: %#v", participant)
+	}
+
+	joinedAgain, err := repository.JoinByInviteCode(context.Background(), "invite", "user-id", joinedAt.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("JoinByInviteCode existing returned error: %v", err)
+	}
+	if len(joinedAgain.Participants) != 2 {
+		t.Fatalf("JoinByInviteCode should be idempotent, got participants %#v", joinedAgain.Participants)
+	}
+}
+
+func TestPoolRepositoryJoinByInviteCodeErrors(t *testing.T) {
+	repository := NewPoolRepository()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := repository.JoinByInviteCode(ctx, "invite", "user-id", time.Now()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("JoinByInviteCode context error = %v", err)
+	}
+	if _, err := repository.JoinByInviteCode(context.Background(), "missing", "user-id", time.Now()); !errors.Is(err, domain.ErrPoolNotFound) {
+		t.Fatalf("JoinByInviteCode missing error = %v", err)
+	}
+
+	pool, err := repository.Create(context.Background(), domain.Pool{InviteCode: "invite"}, domain.PoolParticipant{UserID: "owner-id"})
+	if err != nil || pool.ID == "" {
+		t.Fatalf("Create returned pool=%#v error=%v", pool, err)
+	}
+
+	previousReader := randomReader
+	randomReader = failingRandomReader{}
+	t.Cleanup(func() {
+		randomReader = previousReader
+	})
+
+	if _, err := repository.JoinByInviteCode(context.Background(), "invite", "user-id", time.Now()); err == nil || err.Error() != "random failed" {
+		t.Fatalf("JoinByInviteCode random error = %v, want random failed", err)
+	}
+}

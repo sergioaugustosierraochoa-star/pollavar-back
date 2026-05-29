@@ -90,6 +90,28 @@ func TestPGXPoolQueryerDelegatesQuery(t *testing.T) {
 	}
 }
 
+func TestPGXPoolQueryerDelegatesQueryRow(t *testing.T) {
+	expectedRow := bootstrapRow{}
+	var gotQuery string
+	var gotArgs []any
+	pool := &bootstrapPool{
+		row: expectedRow,
+		onQuery: func(query string, args []any) {
+			gotQuery = query
+			gotArgs = args
+		},
+	}
+	queryer := pgxPoolQueryer{pool: pool}
+
+	row := queryer.QueryRow(context.Background(), "SELECT 1", "arg")
+	if row != expectedRow {
+		t.Fatal("QueryRow should return delegated row")
+	}
+	if gotQuery != "SELECT 1" || len(gotArgs) != 1 || gotArgs[0] != "arg" {
+		t.Fatalf("delegated query = %q args = %#v", gotQuery, gotArgs)
+	}
+}
+
 type bootstrapRows struct{}
 
 func (bootstrapRows) Close() {}
@@ -126,12 +148,24 @@ func (bootstrapRows) Conn() *pgx.Conn {
 	return nil
 }
 
+type bootstrapRow struct{}
+
+func (bootstrapRow) Scan(...any) error {
+	return nil
+}
+
 type bootstrapPool struct {
 	rows    pgx.Rows
+	row     pgx.Row
 	onQuery func(string, []any)
 }
 
 func (p *bootstrapPool) Query(_ context.Context, query string, args ...any) (pgx.Rows, error) {
 	p.onQuery(query, args)
 	return p.rows, nil
+}
+
+func (p *bootstrapPool) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
+	p.onQuery(query, args)
+	return p.row
 }

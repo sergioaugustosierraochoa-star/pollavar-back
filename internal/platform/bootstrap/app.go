@@ -24,39 +24,39 @@ type App struct {
 }
 
 func NewApp(ctx context.Context, cfg config.Config) (App, error) {
-	userRepository := memory.NewUserRepository()
-	sessionRepository := memory.NewSessionRepository()
 	passwordHasher := security.NewPBKDF2PasswordHasher()
-	authService := usecases.NewAuthService(userRepository, sessionRepository, passwordHasher)
-
-	tournamentRepository, closeRepository, err := newTournamentRepository(ctx, cfg)
+	userRepository, sessionRepository, tournamentRepository, poolRepository, closeRepository, err := newRepositories(ctx, cfg)
 	if err != nil {
 		return App{}, err
 	}
 
+	authService := usecases.NewAuthService(userRepository, sessionRepository, passwordHasher)
 	tournamentService := usecases.NewTournamentService(tournamentRepository)
+	poolService := usecases.NewPoolService(poolRepository, tournamentRepository)
 
 	return App{
-		Handler: httpadapter.NewAPI(cfg, authService, tournamentService),
+		Handler: httpadapter.NewAPI(cfg, authService, tournamentService, poolService),
 		Close:   closeRepository,
 	}, nil
 }
 
-func newTournamentRepository(ctx context.Context, cfg config.Config) (ports.TournamentRepository, func(), error) {
+func newRepositories(ctx context.Context, cfg config.Config) (ports.UserRepository, ports.SessionRepository, ports.TournamentRepository, ports.PoolRepository, func(), error) {
 	if strings.TrimSpace(cfg.DatabaseURL) == "" {
-		return memory.NewTournamentRepository(), func() {}, nil
+		return memory.NewUserRepository(), memory.NewSessionRepository(), memory.NewTournamentRepository(), memory.NewPoolRepository(), func() {}, nil
 	}
 
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
-		return nil, nil, fmt.Errorf("create postgres pool: %w", err)
+		return nil, nil, nil, nil, nil, fmt.Errorf("create postgres pool: %w", err)
 	}
 
-	return postgres.NewTournamentRepository(pgxPoolQueryer{pool: pool}), pool.Close, nil
+	queryer := pgxPoolQueryer{pool: pool}
+	return postgres.NewUserRepository(queryer), postgres.NewSessionRepository(queryer), postgres.NewTournamentRepository(queryer), postgres.NewPoolRepository(queryer), pool.Close, nil
 }
 
 type pgxPool interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 type pgxPoolQueryer struct {
@@ -65,4 +65,8 @@ type pgxPoolQueryer struct {
 
 func (q pgxPoolQueryer) Query(ctx context.Context, sql string, args ...any) (postgres.Rows, error) {
 	return q.pool.Query(ctx, sql, args...)
+}
+
+func (q pgxPoolQueryer) QueryRow(ctx context.Context, sql string, args ...any) postgres.Row {
+	return q.pool.QueryRow(ctx, sql, args...)
 }

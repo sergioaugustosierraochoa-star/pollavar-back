@@ -9,3 +9,6 @@ var ErrInvalidCredentials = errors.New("invalid credentials")
 var ErrUnauthorized = errors.New("unauthorized")
 var ErrUserAlreadyExists = errors.New("user already exists")
 var ErrUserNotFound = errors.New("user not found")
+
+var ErrPoolNotFound = errors.New("pool not found")
+var ErrPoolInviteCodeAlreadyExists = errors.New("pool invite code already exists")

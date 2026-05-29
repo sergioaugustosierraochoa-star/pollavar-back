@@ -39,7 +39,7 @@ Los adaptadores traducen el mundo externo al lenguaje del core.
 
 - `adapters/http`: expone endpoints HTTP y convierte dominio a DTOs.
 - `adapters/persistence/memory`: repositorio temporal en memoria para avanzar sin bloquear la arquitectura.
-- `adapters/persistence/postgres`: implementa puertos de lectura usando PostgreSQL.
+- `adapters/persistence/postgres`: implementa puertos de lectura y escritura usando PostgreSQL.
 
 ## Platform
 
@@ -73,9 +73,9 @@ El core no debe importar:
 ```txt
 HTTP request
 -> adapters/http
--> core/ports.TournamentUseCase
--> core/usecases.TournamentService
--> core/ports.TournamentRepository
+-> core/ports.AuthUseCase o core/ports.TournamentUseCase
+-> core/usecases.AuthService o core/usecases.TournamentService
+-> core/ports.UserRepository, core/ports.SessionRepository, core/ports.TournamentRepository o core/ports.PoolRepository
 -> adapters/persistence/postgres si DATABASE_URL esta configurado
 -> adapters/persistence/memory si DATABASE_URL esta vacio
 ```
@@ -94,17 +94,19 @@ GET /api/v1/tournaments/{slug}
 
 ## Persistencia PostgreSQL
 
-El puerto `TournamentRepository` ya tiene una implementacion PostgreSQL en
-`adapters/persistence/postgres`. El bootstrap usa este adaptador cuando
-`DATABASE_URL` esta configurado y conserva el repositorio en memoria cuando la
+Los puertos `UserRepository`, `SessionRepository`, `TournamentRepository` y
+`PoolRepository` tienen implementacion PostgreSQL en
+`adapters/persistence/postgres`. El bootstrap usa estos adaptadores cuando
+`DATABASE_URL` esta configurado y conserva repositorios en memoria cuando la
 variable esta vacia, lo que permite ejecutar pruebas unitarias sin levantar
 infraestructura.
 
-El caso de uso y el adaptador HTTP no cambian al alternar entre memoria y
-PostgreSQL; solo cambia el wiring de infraestructura.
+Los casos de uso y el adaptador HTTP no cambian al alternar entre memoria y
+PostgreSQL; solo cambia el wiring de infraestructura. Las sesiones persistentes
+se almacenan en la tabla `sessions` y siguen usando tokens opacos emitidos por el
+backend.
 
 ## Siguiente Evolucion
 
-El siguiente paso tecnico es reemplazar la persistencia en memoria de usuarios y
-sesiones por adaptadores PostgreSQL, manteniendo los puertos de autenticacion y
-los endpoints HTTP sin cambios.
+El siguiente paso tecnico es conectar la UI admin a los endpoints de pollas y
+empezar el flujo de predicciones por partido con regla de cierre.

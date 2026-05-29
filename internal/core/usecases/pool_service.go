@@ -1,0 +1,145 @@
+package usecases
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base32"
+	"errors"
+	"io"
+	"strings"
+	"time"
+
+	"pollavar-back/internal/core/domain"
+	"pollavar-back/internal/core/ports"
+)
+
+const maxInviteCodeAttempts = 3
+
+var inviteRandomReader io.Reader = rand.Reader
+
+type PoolService struct {
+	pools       ports.PoolRepository
+	tournaments ports.TournamentRepository
+	now         func() time.Time
+	inviteCode  func() (string, error)
+}
+
+func NewPoolService(pools ports.PoolRepository, tournaments ports.TournamentRepository) PoolService {
+	return PoolService{
+		pools:       pools,
+		tournaments: tournaments,
+		now:         time.Now,
+		inviteCode:  newInviteCode,
+	}
+}
+
+func (s PoolService) CreatePool(ctx context.Context, input ports.CreatePoolInput) (domain.Pool, error) {
+	createdBy := strings.TrimSpace(input.CreatedByUserID)
+	name := strings.TrimSpace(input.Name)
+	tournamentSlug := strings.ToLower(strings.TrimSpace(input.TournamentSlug))
+	currency := normalizePoolCurrency(input.Currency)
+
+	if createdBy == "" || name == "" || tournamentSlug == "" || input.EntryFeeCents < 0 || input.PredictionCloseHoursBefore < 0 {
+		return domain.Pool{}, domain.ErrInvalidInput
+	}
+
+	tournament, err := s.tournaments.GetBySlug(ctx, tournamentSlug)
+	if err != nil {
+		return domain.Pool{}, err
+	}
+
+	now := s.now().UTC()
+	collectionResponsible := strings.TrimSpace(input.CollectionResponsibleUserID)
+	if collectionResponsible == "" {
+		collectionResponsible = createdBy
+	}
+
+	for attempt := 0; attempt < maxInviteCodeAttempts; attempt++ {
+		inviteCode, err := s.inviteCode()
+		if err != nil {
+			return domain.Pool{}, err
+		}
+
+		pool := domain.Pool{
+			TournamentID:                tournament.ID,
+			Name:                        name,
+			Description:                 strings.TrimSpace(input.Description),
+			InviteCode:                  normalizeInviteCode(inviteCode),
+			EntryFeeCents:               input.EntryFeeCents,
+			Currency:                    currency,
+			CollectionResponsibleUserID: collectionResponsible,
+			PredictionCloseHoursBefore:  input.PredictionCloseHoursBefore,
+			CreatedBy:                   createdBy,
+			CreatedAt:                   now,
+			UpdatedAt:                   now,
+		}
+		owner := domain.PoolParticipant{
+			UserID:        createdBy,
+			Role:          domain.PoolParticipantRoleAdmin,
+			PaymentStatus: domain.PaymentStatusPending,
+			PrizeEligible: true,
+			JoinedAt:      now,
+		}
+
+		createdPool, err := s.pools.Create(ctx, pool, owner)
+		if err == nil {
+			return createdPool, nil
+		}
+		if !errors.Is(err, domain.ErrPoolInviteCodeAlreadyExists) {
+			return domain.Pool{}, err
+		}
+	}
+
+	return domain.Pool{}, domain.ErrPoolInviteCodeAlreadyExists
+}
+
+func (s PoolService) ListUserPools(ctx context.Context, userID string) ([]domain.Pool, error) {
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	return s.pools.ListByUser(ctx, normalizedUserID)
+}
+
+func (s PoolService) GetUserPool(ctx context.Context, id string, userID string) (domain.Pool, error) {
+	normalizedID := strings.TrimSpace(id)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedID == "" || normalizedUserID == "" {
+		return domain.Pool{}, domain.ErrUnauthorized
+	}
+
+	return s.pools.GetByIDForUser(ctx, normalizedID, normalizedUserID)
+}
+
+func (s PoolService) JoinPool(ctx context.Context, input ports.JoinPoolInput) (domain.Pool, error) {
+	userID := strings.TrimSpace(input.UserID)
+	inviteCode := normalizeInviteCode(input.InviteCode)
+	if userID == "" || inviteCode == "" {
+		return domain.Pool{}, domain.ErrInvalidInput
+	}
+
+	return s.pools.JoinByInviteCode(ctx, inviteCode, userID, s.now().UTC())
+}
+
+func normalizePoolCurrency(value string) string {
+	normalized := strings.ToUpper(strings.TrimSpace(value))
+	if normalized == "" {
+		return "COP"
+	}
+
+	return normalized
+}
+
+func normalizeInviteCode(value string) string {
+	return strings.ToUpper(strings.TrimSpace(value))
+}
+
+func newInviteCode() (string, error) {
+	var b [8]byte
+	if _, err := io.ReadFull(inviteRandomReader, b[:]); err != nil {
+		return "", err
+	}
+
+	return strings.TrimRight(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b[:]), "="), nil
+}

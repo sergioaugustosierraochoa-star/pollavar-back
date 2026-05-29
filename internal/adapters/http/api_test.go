@@ -61,11 +61,51 @@ func (s tournamentUseCaseStub) GetTournament(ctx context.Context, slug string) (
 	return s.get(ctx, slug)
 }
 
+type poolUseCaseStub struct {
+	create func(context.Context, ports.CreatePoolInput) (domain.Pool, error)
+	list   func(context.Context, string) ([]domain.Pool, error)
+	get    func(context.Context, string, string) (domain.Pool, error)
+	join   func(context.Context, ports.JoinPoolInput) (domain.Pool, error)
+}
+
+func (s poolUseCaseStub) CreatePool(ctx context.Context, input ports.CreatePoolInput) (domain.Pool, error) {
+	if s.create == nil {
+		return domain.Pool{}, errors.New("unexpected create pool")
+	}
+	return s.create(ctx, input)
+}
+
+func (s poolUseCaseStub) ListUserPools(ctx context.Context, userID string) ([]domain.Pool, error) {
+	if s.list == nil {
+		return nil, errors.New("unexpected list pools")
+	}
+	return s.list(ctx, userID)
+}
+
+func (s poolUseCaseStub) GetUserPool(ctx context.Context, id string, userID string) (domain.Pool, error) {
+	if s.get == nil {
+		return domain.Pool{}, errors.New("unexpected get pool")
+	}
+	return s.get(ctx, id, userID)
+}
+
+func (s poolUseCaseStub) JoinPool(ctx context.Context, input ports.JoinPoolInput) (domain.Pool, error) {
+	if s.join == nil {
+		return domain.Pool{}, errors.New("unexpected join pool")
+	}
+	return s.join(ctx, input)
+}
+
 func TestAPISuccessRoutes(t *testing.T) {
 	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
 	var registerInput ports.RegisterUserInput
 	var loginInput ports.LoginInput
 	var profileToken string
+	var createPoolInput ports.CreatePoolInput
+	var listPoolsUserID string
+	var getPoolID string
+	var getPoolUserID string
+	var joinPoolInput ports.JoinPoolInput
 
 	handler := NewAPI(config.Config{AppEnv: "test"}, authUseCaseStub{
 		register: func(_ context.Context, input ports.RegisterUserInput) (ports.AuthResult, error) {
@@ -90,6 +130,24 @@ func TestAPISuccessRoutes(t *testing.T) {
 			}
 			return testTournament(now), nil
 		},
+	}, poolUseCaseStub{
+		create: func(_ context.Context, input ports.CreatePoolInput) (domain.Pool, error) {
+			createPoolInput = input
+			return testPool(now), nil
+		},
+		list: func(_ context.Context, userID string) ([]domain.Pool, error) {
+			listPoolsUserID = userID
+			return []domain.Pool{testPool(now)}, nil
+		},
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			getPoolID = id
+			getPoolUserID = userID
+			return testPool(now), nil
+		},
+		join: func(_ context.Context, input ports.JoinPoolInput) (domain.Pool, error) {
+			joinPoolInput = input
+			return testPool(now), nil
+		},
 	})
 
 	assertPing(t, handler)
@@ -99,6 +157,10 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/auth/me", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments", "", nil, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments/fifa-world-cup-2026", "", nil, http.StatusOK)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/pools", `{"tournament_slug":"fifa-world-cup-2026","name":"Mundial","description":"Oficina","entry_fee_cents":5000000,"currency":"COP","collection_responsible_user_id":"collector-id","prediction_close_hours_before":6}`, map[string]string{"Authorization": "Bearer token"}, http.StatusCreated)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"ABC123"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 
 	if registerInput.Username != "admin" || registerInput.Email != "admin@example.com" {
 		t.Fatalf("register input not forwarded: %#v", registerInput)
@@ -108,6 +170,18 @@ func TestAPISuccessRoutes(t *testing.T) {
 	}
 	if profileToken != "token" {
 		t.Fatalf("profile token = %q, want token", profileToken)
+	}
+	if createPoolInput.Name != "Mundial" || createPoolInput.CreatedByUserID != "user-id" || createPoolInput.PredictionCloseHoursBefore != 6 {
+		t.Fatalf("create pool input not forwarded: %#v", createPoolInput)
+	}
+	if listPoolsUserID != "user-id" {
+		t.Fatalf("list pools user id = %q, want user-id", listPoolsUserID)
+	}
+	if getPoolID != "pool-id" || getPoolUserID != "user-id" {
+		t.Fatalf("get pool input = %q/%q, want pool-id/user-id", getPoolID, getPoolUserID)
+	}
+	if joinPoolInput.InviteCode != "ABC123" || joinPoolInput.UserID != "user-id" {
+		t.Fatalf("join pool input not forwarded: %#v", joinPoolInput)
 	}
 }
 
@@ -132,6 +206,19 @@ func TestAPIErrorRoutes(t *testing.T) {
 			}
 			return domain.Tournament{}, errors.New("get failed")
 		},
+	}, poolUseCaseStub{
+		create: func(context.Context, ports.CreatePoolInput) (domain.Pool, error) {
+			return domain.Pool{}, domain.ErrInvalidInput
+		},
+		list: func(context.Context, string) ([]domain.Pool, error) {
+			return nil, errors.New("list pools failed")
+		},
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{}, domain.ErrPoolNotFound
+		},
+		join: func(context.Context, ports.JoinPoolInput) (domain.Pool, error) {
+			return domain.Pool{}, domain.ErrPoolNotFound
+		},
 	})
 
 	assertStatus(t, handler, http.MethodPost, "/api/v1/auth/register", "{", nil, http.StatusBadRequest)
@@ -142,6 +229,53 @@ func TestAPIErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments", "", nil, http.StatusInternalServerError)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments/missing", "", nil, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments/broken", "", nil, http.StatusInternalServerError)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/pools", `{"name":"Pool"}`, nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools", "", nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id", "", nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"ABC123"}`, nil, http.StatusUnauthorized)
+}
+
+func TestAPIPoolErrorRoutes(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	handler := NewAPI(config.Config{}, authUseCaseStub{
+		register: func(context.Context, ports.RegisterUserInput) (ports.AuthResult, error) {
+			return ports.AuthResult{}, domain.ErrInvalidInput
+		},
+		login: func(context.Context, ports.LoginInput) (ports.AuthResult, error) {
+			return ports.AuthResult{}, domain.ErrInvalidCredentials
+		},
+		profile: func(context.Context, string) (domain.User, error) {
+			return testUser(now), nil
+		},
+	}, tournamentUseCaseStub{
+		list: func(context.Context) ([]domain.Tournament, error) {
+			return nil, errors.New("list failed")
+		},
+		get: func(context.Context, string) (domain.Tournament, error) {
+			return domain.Tournament{}, domain.ErrTournamentNotFound
+		},
+	}, poolUseCaseStub{
+		create: func(context.Context, ports.CreatePoolInput) (domain.Pool, error) {
+			return domain.Pool{}, domain.ErrInvalidInput
+		},
+		list: func(context.Context, string) ([]domain.Pool, error) {
+			return nil, errors.New("list pools failed")
+		},
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{}, domain.ErrPoolNotFound
+		},
+		join: func(context.Context, ports.JoinPoolInput) (domain.Pool, error) {
+			return domain.Pool{}, domain.ErrPoolNotFound
+		},
+	})
+
+	headers := map[string]string{"Authorization": "Bearer token"}
+	assertStatus(t, handler, http.MethodPost, "/api/v1/pools", "{", headers, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/pools", `{"name":"Pool"}`, headers, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools", "", headers, http.StatusInternalServerError)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/missing", "", headers, http.StatusNotFound)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", "{", headers, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"missing"}`, headers, http.StatusNotFound)
 }
 
 func TestWriteAuthError(t *testing.T) {
@@ -164,6 +298,29 @@ func TestWriteAuthError(t *testing.T) {
 	}
 }
 
+func TestWritePoolError(t *testing.T) {
+	tests := []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{err: domain.ErrInvalidInput, status: http.StatusBadRequest, code: "invalid_input"},
+		{err: domain.ErrUnauthorized, status: http.StatusUnauthorized, code: "unauthorized"},
+		{err: domain.ErrTournamentNotFound, status: http.StatusNotFound, code: "tournament_not_found"},
+		{err: domain.ErrPoolNotFound, status: http.StatusNotFound, code: "pool_not_found"},
+		{err: errors.New("other"), status: http.StatusInternalServerError, code: "internal_error"},
+	}
+
+	for _, tt := range tests {
+		recorder := httptest.NewRecorder()
+		writePoolError(recorder, tt.err)
+		if recorder.Code != tt.status {
+			t.Fatalf("status = %d, want %d", recorder.Code, tt.status)
+		}
+		assertErrorCode(t, recorder.Body.String(), tt.code)
+	}
+}
+
 func TestRecovererHandlesPanic(t *testing.T) {
 	handler := recoverer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic("boom")
@@ -175,6 +332,38 @@ func TestRecovererHandlesPanic(t *testing.T) {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusInternalServerError)
 	}
 	assertErrorCode(t, recorder.Body.String(), "internal_error")
+}
+
+func TestCORSHandlesPreflightAndOriginHeaders(t *testing.T) {
+	called := false
+	handler := cors(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	preflight := httptest.NewRequest(http.MethodOptions, "/api/v1/auth/login", nil)
+	preflight.Header.Set("Origin", "http://127.0.0.1:3000")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, preflight)
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("preflight status = %d, want %d", recorder.Code, http.StatusNoContent)
+	}
+	if called {
+		t.Fatal("preflight should not call next handler")
+	}
+	assertCORSHeaders(t, recorder, "http://127.0.0.1:3000")
+
+	request := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	request.Header.Set("Origin", "http://127.0.0.1:3001")
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("request status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	if !called {
+		t.Fatal("non-preflight request should call next handler")
+	}
+	assertCORSHeaders(t, recorder, "http://127.0.0.1:3001")
 }
 
 func assertPing(t *testing.T, handler http.Handler) {
@@ -193,6 +382,23 @@ func assertPing(t *testing.T, handler http.Handler) {
 	}
 	if recorder.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatal("GET /ping missing nosniff header")
+	}
+}
+
+func assertCORSHeaders(t *testing.T, recorder *httptest.ResponseRecorder, origin string) {
+	t.Helper()
+
+	if recorder.Header().Get("Access-Control-Allow-Origin") != origin {
+		t.Fatalf("allow-origin = %q, want %q", recorder.Header().Get("Access-Control-Allow-Origin"), origin)
+	}
+	if recorder.Header().Get("Access-Control-Allow-Methods") != "GET, POST, OPTIONS" {
+		t.Fatalf("allow-methods = %q", recorder.Header().Get("Access-Control-Allow-Methods"))
+	}
+	if recorder.Header().Get("Access-Control-Allow-Headers") != "Authorization, Content-Type" {
+		t.Fatalf("allow-headers = %q", recorder.Header().Get("Access-Control-Allow-Headers"))
+	}
+	if recorder.Header().Get("Vary") != "Origin" {
+		t.Fatalf("vary = %q, want Origin", recorder.Header().Get("Vary"))
 	}
 }
 
@@ -269,6 +475,34 @@ func testTournament(now time.Time) domain.Tournament {
 					{ID: "MEX", Name: "Mexico", ShortName: "MEX", CountryCode: "MEX"},
 					{ID: "COL", Name: "Colombia", ShortName: "COL", CountryCode: "COL"},
 				},
+			},
+		},
+	}
+}
+
+func testPool(now time.Time) domain.Pool {
+	return domain.Pool{
+		ID:                          "pool-id",
+		TournamentID:                "tournament-id",
+		Name:                        "Mundial",
+		Description:                 "Oficina",
+		InviteCode:                  "ABC123",
+		EntryFeeCents:               5000000,
+		Currency:                    "COP",
+		CollectionResponsibleUserID: "collector-id",
+		PredictionCloseHoursBefore:  6,
+		CreatedBy:                   "user-id",
+		CreatedAt:                   now,
+		UpdatedAt:                   now,
+		Participants: []domain.PoolParticipant{
+			{
+				ID:            "participant-id",
+				PoolID:        "pool-id",
+				UserID:        "user-id",
+				Role:          domain.PoolParticipantRoleAdmin,
+				PaymentStatus: domain.PaymentStatusPending,
+				PrizeEligible: true,
+				JoinedAt:      now,
 			},
 		},
 	}

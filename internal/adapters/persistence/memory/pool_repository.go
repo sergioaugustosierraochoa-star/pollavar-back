@@ -1,0 +1,147 @@
+package memory
+
+import (
+	"context"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"pollavar-back/internal/core/domain"
+)
+
+type PoolRepository struct {
+	mu       sync.RWMutex
+	pools    map[string]domain.Pool
+	byInvite map[string]string
+}
+
+func NewPoolRepository() *PoolRepository {
+	return &PoolRepository{
+		pools:    make(map[string]domain.Pool),
+		byInvite: make(map[string]string),
+	}
+}
+
+func (r *PoolRepository) Create(ctx context.Context, pool domain.Pool, owner domain.PoolParticipant) (domain.Pool, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Pool{}, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	inviteCode := strings.ToUpper(strings.TrimSpace(pool.InviteCode))
+	if _, exists := r.byInvite[inviteCode]; exists {
+		return domain.Pool{}, domain.ErrPoolInviteCodeAlreadyExists
+	}
+
+	poolID, err := newID()
+	if err != nil {
+		return domain.Pool{}, err
+	}
+	participantID, err := newID()
+	if err != nil {
+		return domain.Pool{}, err
+	}
+
+	pool.ID = poolID
+	pool.InviteCode = inviteCode
+	owner.ID = participantID
+	owner.PoolID = pool.ID
+	pool.Participants = []domain.PoolParticipant{owner}
+
+	r.pools[pool.ID] = clonePool(pool)
+	r.byInvite[pool.InviteCode] = pool.ID
+
+	return clonePool(pool), nil
+}
+
+func (r *PoolRepository) ListByUser(ctx context.Context, userID string) ([]domain.Pool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	pools := make([]domain.Pool, 0)
+	for _, pool := range r.pools {
+		if hasPoolParticipant(pool, userID) {
+			pools = append(pools, clonePool(pool))
+		}
+	}
+	sort.Slice(pools, func(i int, j int) bool {
+		return pools[i].CreatedAt.After(pools[j].CreatedAt)
+	})
+
+	return pools, nil
+}
+
+func (r *PoolRepository) GetByIDForUser(ctx context.Context, id string, userID string) (domain.Pool, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Pool{}, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	pool, exists := r.pools[strings.TrimSpace(id)]
+	if !exists || !hasPoolParticipant(pool, userID) {
+		return domain.Pool{}, domain.ErrPoolNotFound
+	}
+
+	return clonePool(pool), nil
+}
+
+func (r *PoolRepository) JoinByInviteCode(ctx context.Context, inviteCode string, userID string, joinedAt time.Time) (domain.Pool, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Pool{}, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	poolID, exists := r.byInvite[strings.ToUpper(strings.TrimSpace(inviteCode))]
+	if !exists {
+		return domain.Pool{}, domain.ErrPoolNotFound
+	}
+
+	pool := r.pools[poolID]
+	if !hasPoolParticipant(pool, userID) {
+		participantID, err := newID()
+		if err != nil {
+			return domain.Pool{}, err
+		}
+		pool.Participants = append(pool.Participants, domain.PoolParticipant{
+			ID:            participantID,
+			PoolID:        pool.ID,
+			UserID:        userID,
+			Role:          domain.PoolParticipantRoleParticipant,
+			PaymentStatus: domain.PaymentStatusPending,
+			PrizeEligible: true,
+			JoinedAt:      joinedAt,
+		})
+		r.pools[pool.ID] = clonePool(pool)
+	}
+
+	return clonePool(pool), nil
+}
+
+func hasPoolParticipant(pool domain.Pool, userID string) bool {
+	for _, participant := range pool.Participants {
+		if participant.UserID == userID {
+			return true
+		}
+	}
+
+	return false
+}
+
+func clonePool(pool domain.Pool) domain.Pool {
+	pool.Participants = slices.Clone(pool.Participants)
+	pool.PrizeRules = slices.Clone(pool.PrizeRules)
+	pool.ScoringRules = slices.Clone(pool.ScoringRules)
+	return pool
+}
