@@ -40,7 +40,14 @@ func (r TournamentRepository) GetBySlug(ctx context.Context, slug string) (domai
 		return domain.Tournament{}, domain.ErrTournamentNotFound
 	}
 
-	return tournaments[0], nil
+	tournament := tournaments[0]
+	matches, err := r.queryMatches(ctx, tournament.ID)
+	if err != nil {
+		return domain.Tournament{}, err
+	}
+	tournament.Matches = matches
+
+	return tournament, nil
 }
 
 func (r TournamentRepository) queryTournaments(ctx context.Context, slug string) ([]domain.Tournament, error) {
@@ -161,6 +168,91 @@ func scanTournaments(resultRows Rows) ([]domain.Tournament, error) {
 	return tournaments, nil
 }
 
+func (r TournamentRepository) queryMatches(ctx context.Context, tournamentID string) ([]domain.Match, error) {
+	resultRows, err := r.db.Query(ctx, matchesByTournamentQuery, tournamentID)
+	if err != nil {
+		return nil, err
+	}
+	defer resultRows.Close()
+
+	matches, err := scanMatches(resultRows)
+	if err != nil {
+		return nil, err
+	}
+	if err := resultRows.Err(); err != nil {
+		return nil, err
+	}
+
+	return matches, nil
+}
+
+func scanMatches(resultRows Rows) ([]domain.Match, error) {
+	matches := make([]domain.Match, 0)
+	for resultRows.Next() {
+		var matchID string
+		var tournamentID string
+		var stageID string
+		var groupID sql.NullString
+		var groupName sql.NullString
+		var matchNumber sql.NullInt64
+		var homeTeamID sql.NullString
+		var homeTeamName sql.NullString
+		var homeTeamShortName sql.NullString
+		var homeTeamCountryCode sql.NullString
+		var awayTeamID sql.NullString
+		var awayTeamName sql.NullString
+		var awayTeamShortName sql.NullString
+		var awayTeamCountryCode sql.NullString
+		var homeSlot sql.NullString
+		var awaySlot sql.NullString
+		var startsAt sql.NullTime
+		var venue sql.NullString
+		var status string
+
+		if err := resultRows.Scan(
+			&matchID,
+			&tournamentID,
+			&stageID,
+			&groupID,
+			&groupName,
+			&matchNumber,
+			&homeTeamID,
+			&homeTeamName,
+			&homeTeamShortName,
+			&homeTeamCountryCode,
+			&awayTeamID,
+			&awayTeamName,
+			&awayTeamShortName,
+			&awayTeamCountryCode,
+			&homeSlot,
+			&awaySlot,
+			&startsAt,
+			&venue,
+			&status,
+		); err != nil {
+			return nil, err
+		}
+
+		matches = append(matches, domain.Match{
+			ID:           matchID,
+			TournamentID: tournamentID,
+			StageID:      stageID,
+			GroupID:      stringValue(groupID),
+			GroupName:    stringValue(groupName),
+			MatchNumber:  intValue(matchNumber),
+			HomeTeam:     teamValue(homeTeamID, homeTeamName, homeTeamShortName, homeTeamCountryCode),
+			AwayTeam:     teamValue(awayTeamID, awayTeamName, awayTeamShortName, awayTeamCountryCode),
+			HomeSlot:     stringValue(homeSlot),
+			AwaySlot:     stringValue(awaySlot),
+			StartsAt:     timeValue(startsAt),
+			Venue:        stringValue(venue),
+			Status:       status,
+		})
+	}
+
+	return matches, nil
+}
+
 func timeValue(value sql.NullTime) time.Time {
 	if value.Valid {
 		return value.Time
@@ -175,6 +267,27 @@ func stringValue(value sql.NullString) string {
 	}
 
 	return ""
+}
+
+func intValue(value sql.NullInt64) int {
+	if value.Valid {
+		return int(value.Int64)
+	}
+
+	return 0
+}
+
+func teamValue(id, name, shortName, countryCode sql.NullString) domain.Team {
+	if !id.Valid {
+		return domain.Team{}
+	}
+
+	return domain.Team{
+		ID:          id.String,
+		Name:        stringValue(name),
+		ShortName:   stringValue(shortName),
+		CountryCode: stringValue(countryCode),
+	}
 }
 
 const tournamentRowsQuery = `
@@ -207,4 +320,33 @@ ORDER BY t.starts_at NULLS LAST, t.name, g.sort_order NULLS LAST, gt.position_la
 const tournamentBySlugQuery = tournamentRowsQuery + `
 WHERE t.slug = $1
 ORDER BY g.sort_order NULLS LAST, gt.position_label NULLS LAST
+`
+
+const matchesByTournamentQuery = `
+SELECT
+    m.id::text,
+    m.tournament_id::text,
+    m.stage_id::text,
+    m.group_id::text,
+    g.name,
+    m.match_number,
+    ht.id::text,
+    ht.name,
+    ht.short_name,
+    ht.country_code,
+    at.id::text,
+    at.name,
+    at.short_name,
+    at.country_code,
+    m.home_slot,
+    m.away_slot,
+    m.starts_at,
+    m.venue,
+    m.status
+FROM matches m
+LEFT JOIN tournament_groups g ON g.id = m.group_id
+LEFT JOIN teams ht ON ht.id = m.home_team_id
+LEFT JOIN teams at ON at.id = m.away_team_id
+WHERE m.tournament_id = $1
+ORDER BY m.match_number NULLS LAST, m.starts_at NULLS LAST, m.id
 `

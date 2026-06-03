@@ -587,6 +587,7 @@ components:
         - starts_at
         - ends_at
         - groups
+        - matches
       properties:
         id:
           type: string
@@ -613,6 +614,10 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Group"
+        matches:
+          type: array
+          items:
+            $ref: "#/components/schemas/Match"
     Group:
       type: object
       additionalProperties: false
@@ -652,6 +657,65 @@ components:
         country_code:
           type: string
           example: MEX
+    Match:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - tournament_id
+        - stage_id
+        - group_id
+        - group_name
+        - match_number
+        - home_slot
+        - away_slot
+        - starts_at
+        - venue
+        - status
+      properties:
+        id:
+          type: string
+          example: match-1
+        tournament_id:
+          type: string
+          example: fifa-world-cup-2026
+        stage_id:
+          type: string
+          example: group-stage
+        group_id:
+          type: string
+          example: group-a
+        group_name:
+          type: string
+          example: A
+        match_number:
+          type: integer
+          format: int32
+          example: 1
+        home_team:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/Team"
+        away_team:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/Team"
+        home_slot:
+          type: string
+          example: MEX
+        away_slot:
+          type: string
+          example: RSA
+        starts_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T19:00:00Z
+        venue:
+          type: string
+          example: Mexico City Stadium
+        status:
+          type: string
+          example: scheduled
     CreatePoolRequest:
       type: object
       additionalProperties: false

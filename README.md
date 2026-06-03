@@ -41,7 +41,7 @@ go test ./...
 
 ## Seed Manual
 
-El seed del Mundial 2026 se ejecuta manualmente contra el Postgres local:
+El seed del Mundial 2026 carga grupos, equipos y fixture de fase de grupos. Se puede re-ejecutar para actualizar horarios, sedes y equipos del fixture sin duplicar partidos. Se ejecuta manualmente contra el Postgres local:
 
 ```sh
 ./scripts/run-worldcup-2026-seed.sh

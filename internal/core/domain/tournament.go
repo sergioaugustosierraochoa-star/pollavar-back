@@ -11,6 +11,7 @@ type Tournament struct {
 	StartsAt   time.Time
 	EndsAt     time.Time
 	Groups     []Group
+	Matches    []Match
 }
 
 type Group struct {
@@ -29,9 +30,14 @@ type Team struct {
 type Match struct {
 	ID           string
 	TournamentID string
+	StageID      string
 	GroupID      string
-	HomeTeamID   string
-	AwayTeamID   string
+	GroupName    string
+	MatchNumber  int
+	HomeTeam     Team
+	AwayTeam     Team
+	HomeSlot     string
+	AwaySlot     string
 	StartsAt     time.Time
 	Venue        string
 	Status       string

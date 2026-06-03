@@ -27,6 +27,7 @@ type tournamentResponse struct {
 	StartsAt   time.Time       `json:"starts_at"`
 	EndsAt     time.Time       `json:"ends_at"`
 	Groups     []groupResponse `json:"groups"`
+	Matches    []matchResponse `json:"matches"`
 }
 
 type groupResponse struct {
@@ -40,6 +41,22 @@ type teamResponse struct {
 	Name        string `json:"name"`
 	ShortName   string `json:"short_name"`
 	CountryCode string `json:"country_code"`
+}
+
+type matchResponse struct {
+	ID           string        `json:"id"`
+	TournamentID string        `json:"tournament_id"`
+	StageID      string        `json:"stage_id"`
+	GroupID      string        `json:"group_id"`
+	GroupName    string        `json:"group_name"`
+	MatchNumber  int           `json:"match_number"`
+	HomeTeam     *teamResponse `json:"home_team,omitempty"`
+	AwayTeam     *teamResponse `json:"away_team,omitempty"`
+	HomeSlot     string        `json:"home_slot"`
+	AwaySlot     string        `json:"away_slot"`
+	StartsAt     time.Time     `json:"starts_at"`
+	Venue        string        `json:"venue"`
+	Status       string        `json:"status"`
 }
 
 func mapTournamentSummaries(tournaments []domain.Tournament) []tournamentSummaryResponse {
@@ -70,6 +87,10 @@ func mapTournament(tournament domain.Tournament) tournamentResponse {
 	for _, group := range tournament.Groups {
 		groups = append(groups, mapGroup(group))
 	}
+	matches := make([]matchResponse, 0, len(tournament.Matches))
+	for _, match := range tournament.Matches {
+		matches = append(matches, mapMatch(match))
+	}
 
 	return tournamentResponse{
 		ID:         tournament.ID,
@@ -80,6 +101,7 @@ func mapTournament(tournament domain.Tournament) tournamentResponse {
 		StartsAt:   tournament.StartsAt,
 		EndsAt:     tournament.EndsAt,
 		Groups:     groups,
+		Matches:    matches,
 	}
 }
 
@@ -103,6 +125,33 @@ func mapTeam(team domain.Team) teamResponse {
 		ShortName:   team.ShortName,
 		CountryCode: team.CountryCode,
 	}
+}
+
+func mapMatch(match domain.Match) matchResponse {
+	return matchResponse{
+		ID:           match.ID,
+		TournamentID: match.TournamentID,
+		StageID:      match.StageID,
+		GroupID:      match.GroupID,
+		GroupName:    match.GroupName,
+		MatchNumber:  match.MatchNumber,
+		HomeTeam:     mapOptionalTeam(match.HomeTeam),
+		AwayTeam:     mapOptionalTeam(match.AwayTeam),
+		HomeSlot:     match.HomeSlot,
+		AwaySlot:     match.AwaySlot,
+		StartsAt:     match.StartsAt,
+		Venue:        match.Venue,
+		Status:       match.Status,
+	}
+}
+
+func mapOptionalTeam(team domain.Team) *teamResponse {
+	if team.ID == "" {
+		return nil
+	}
+
+	response := mapTeam(team)
+	return &response
 }
 
 func teamCount(groups []domain.Group) int {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"pollavar-back/internal/core/domain"
 )
@@ -18,14 +19,21 @@ func TestTournamentRepositoryListReturnsClone(t *testing.T) {
 	if len(tournaments) != 1 {
 		t.Fatalf("List returned %d tournaments", len(tournaments))
 	}
+	if len(tournaments[0].Matches) != 0 {
+		t.Fatalf("List returned %d matches, want none", len(tournaments[0].Matches))
+	}
 
 	tournaments[0].Name = "mutated"
+	tournaments[0].Groups[0].Teams[0].Name = "mutated team"
 	again, err := repository.List(context.Background())
 	if err != nil {
 		t.Fatalf("List returned error: %v", err)
 	}
 	if again[0].Name == "mutated" {
 		t.Fatal("List should return a clone")
+	}
+	if again[0].Groups[0].Teams[0].Name == "mutated team" {
+		t.Fatal("List should return cloned nested groups and teams")
 	}
 }
 
@@ -39,12 +47,36 @@ func TestTournamentRepositoryListReturnsContextError(t *testing.T) {
 }
 
 func TestTournamentRepositoryGetBySlug(t *testing.T) {
-	tournament, err := NewTournamentRepository().GetBySlug(context.Background(), "fifa-world-cup-2026")
+	repository := NewTournamentRepository()
+	tournament, err := repository.GetBySlug(context.Background(), "fifa-world-cup-2026")
 	if err != nil {
 		t.Fatalf("GetBySlug returned error: %v", err)
 	}
 	if tournament.ID != "fifa-world-cup-2026" || len(tournament.Groups) != 12 {
 		t.Fatalf("GetBySlug returned unexpected tournament: %#v", tournament)
+	}
+	if len(tournament.Matches) != 72 {
+		t.Fatalf("len(tournament.Matches) = %d, want 72", len(tournament.Matches))
+	}
+	firstMatch := tournament.Matches[0]
+	if firstMatch.MatchNumber != 1 || firstMatch.HomeTeam.ShortName != "MEX" || firstMatch.AwayTeam.ShortName != "RSA" {
+		t.Fatalf("unexpected first match: %#v", firstMatch)
+	}
+	wantStart := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
+	if !firstMatch.StartsAt.Equal(wantStart) || firstMatch.Venue != "Mexico City Stadium" {
+		t.Fatalf("unexpected first match schedule: %#v", firstMatch)
+	}
+	if tournament.Groups[5].Teams[2].ShortName != "SWE" || tournament.Groups[8].Teams[2].ShortName != "IRQ" || tournament.Groups[10].Teams[1].ShortName != "COD" {
+		t.Fatalf("group seed order is not aligned with final draw: %#v", tournament.Groups)
+	}
+
+	tournament.Matches[0].Venue = "mutated venue"
+	again, err := repository.GetBySlug(context.Background(), "fifa-world-cup-2026")
+	if err != nil {
+		t.Fatalf("GetBySlug returned error: %v", err)
+	}
+	if again.Matches[0].Venue == "mutated venue" {
+		t.Fatal("GetBySlug should return cloned matches")
 	}
 }
 

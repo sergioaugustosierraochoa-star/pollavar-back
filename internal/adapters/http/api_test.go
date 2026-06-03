@@ -480,6 +480,23 @@ func testTournament(now time.Time) domain.Tournament {
 				},
 			},
 		},
+		Matches: []domain.Match{
+			{
+				ID:           "match-1",
+				TournamentID: "fifa-world-cup-2026",
+				StageID:      "stage-1",
+				GroupID:      "group-a",
+				GroupName:    "A",
+				MatchNumber:  1,
+				HomeTeam:     domain.Team{ID: "MEX", Name: "Mexico", ShortName: "MEX", CountryCode: "MEX"},
+				AwayTeam:     domain.Team{ID: "COL", Name: "Colombia", ShortName: "COL", CountryCode: "COL"},
+				HomeSlot:     "MEX",
+				AwaySlot:     "COL",
+				StartsAt:     now.Add(2 * time.Hour),
+				Venue:        "Mexico City Stadium",
+				Status:       "scheduled",
+			},
+		},
 	}
 }
 

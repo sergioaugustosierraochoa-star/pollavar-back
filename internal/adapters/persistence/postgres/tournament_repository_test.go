@@ -70,10 +70,16 @@ func TestTournamentRepositoryListMapsRows(t *testing.T) {
 func TestTournamentRepositoryGetBySlugMapsTournament(t *testing.T) {
 	startsAt := time.Date(2026, time.June, 11, 0, 0, 0, 0, time.UTC)
 	endsAt := time.Date(2026, time.July, 19, 23, 59, 59, 0, time.UTC)
+	matchStartsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
 	db := &fakeQueryer{
-		rows: &fakeRows{values: [][]any{
-			row("tournament-1", "FIFA World Cup 2026", "fifa-world-cup-2026", "football", "groups", startsAt, endsAt, "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "A1"),
-		}},
+		rowsQueue: []Rows{
+			&fakeRows{values: [][]any{
+				row("tournament-1", "FIFA World Cup 2026", "fifa-world-cup-2026", "football", "groups", startsAt, endsAt, "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "A1"),
+			}},
+			&fakeRows{values: [][]any{
+				matchRow("match-1", "tournament-1", "stage-1", "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "team-south-africa", "South Africa", "RSA", "ZAF", "MEX", "RSA", matchStartsAt, "Mexico City Stadium", "scheduled"),
+			}},
+		},
 	}
 
 	tournament, err := NewTournamentRepository(db).GetBySlug(context.Background(), "fifa-world-cup-2026")
@@ -81,14 +87,27 @@ func TestTournamentRepositoryGetBySlugMapsTournament(t *testing.T) {
 		t.Fatalf("GetBySlug returned error: %v", err)
 	}
 
-	if len(db.args) != 1 || db.args[0] != "fifa-world-cup-2026" {
-		t.Fatalf("GetBySlug args = %#v, want slug", db.args)
+	if len(db.argsHistory) != 2 || db.argsHistory[0][0] != "fifa-world-cup-2026" || db.argsHistory[1][0] != "tournament-1" {
+		t.Fatalf("GetBySlug args history = %#v, want slug then tournament id", db.argsHistory)
 	}
-	if !strings.Contains(db.query, "WHERE t.slug = $1") {
-		t.Fatalf("GetBySlug query should filter by slug: %s", db.query)
+	if !strings.Contains(db.queries[0], "WHERE t.slug = $1") {
+		t.Fatalf("GetBySlug query should filter by slug: %s", db.queries[0])
+	}
+	if !strings.Contains(db.queries[1], "FROM matches m") {
+		t.Fatalf("GetBySlug should query matches: %s", db.queries[1])
 	}
 	if tournament.Slug != "fifa-world-cup-2026" {
 		t.Fatalf("slug = %q, want fifa-world-cup-2026", tournament.Slug)
+	}
+	if len(tournament.Matches) != 1 {
+		t.Fatalf("len(tournament.Matches) = %d, want 1", len(tournament.Matches))
+	}
+	match := tournament.Matches[0]
+	if match.MatchNumber != 1 || match.GroupName != "A" || match.HomeTeam.ShortName != "MEX" || match.AwayTeam.ShortName != "RSA" {
+		t.Fatalf("unexpected match mapping: %#v", match)
+	}
+	if !match.StartsAt.Equal(matchStartsAt) || match.Venue != "Mexico City Stadium" || match.Status != "scheduled" {
+		t.Fatalf("unexpected match details: %#v", match)
 	}
 }
 
@@ -108,6 +127,101 @@ func TestTournamentRepositoryGetBySlugReturnsQueryError(t *testing.T) {
 	_, err := NewTournamentRepository(db).GetBySlug(context.Background(), "fifa-world-cup-2026")
 	if !errors.Is(err, queryErr) {
 		t.Fatalf("err = %v, want query error", err)
+	}
+}
+
+func TestTournamentRepositoryGetBySlugReturnsMatchQueryError(t *testing.T) {
+	queryErr := errors.New("match query failed")
+	db := &fakeQueryer{
+		rowsQueue: []Rows{
+			&fakeRows{values: [][]any{
+				row("tournament-1", "FIFA World Cup 2026", "fifa-world-cup-2026", "football", "groups", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil),
+			}},
+		},
+		errQueue: []error{nil, queryErr},
+	}
+
+	_, err := NewTournamentRepository(db).GetBySlug(context.Background(), "fifa-world-cup-2026")
+	if !errors.Is(err, queryErr) {
+		t.Fatalf("err = %v, want match query error", err)
+	}
+}
+
+func TestTournamentRepositoryGetBySlugReturnsMatchRowsError(t *testing.T) {
+	rowsErr := errors.New("match rows failed")
+	db := &fakeQueryer{
+		rowsQueue: []Rows{
+			&fakeRows{values: [][]any{
+				row("tournament-1", "FIFA World Cup 2026", "fifa-world-cup-2026", "football", "groups", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil),
+			}},
+			&fakeRows{
+				values: [][]any{
+					matchRow("match-1", "tournament-1", "stage-1", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled"),
+				},
+				err: rowsErr,
+			},
+		},
+	}
+
+	_, err := NewTournamentRepository(db).GetBySlug(context.Background(), "fifa-world-cup-2026")
+	if !errors.Is(err, rowsErr) {
+		t.Fatalf("err = %v, want match rows error", err)
+	}
+}
+
+func TestTournamentRepositoryGetBySlugReturnsMatchScanError(t *testing.T) {
+	scanErr := errors.New("match scan failed")
+	db := &fakeQueryer{
+		rowsQueue: []Rows{
+			&fakeRows{values: [][]any{
+				row("tournament-1", "FIFA World Cup 2026", "fifa-world-cup-2026", "football", "groups", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil),
+			}},
+			&fakeRows{
+				values: [][]any{
+					matchRow("match-1", "tournament-1", "stage-1", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled"),
+				},
+				scanErr: scanErr,
+			},
+		},
+	}
+
+	_, err := NewTournamentRepository(db).GetBySlug(context.Background(), "fifa-world-cup-2026")
+	if !errors.Is(err, scanErr) {
+		t.Fatalf("err = %v, want match scan error", err)
+	}
+}
+
+func TestScanMatchesMapsOptionalFields(t *testing.T) {
+	rows := &fakeRows{values: [][]any{
+		matchRow("match-1", "tournament-1", "stage-1", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled"),
+	}}
+
+	matches, err := scanMatches(rows)
+	if err != nil {
+		t.Fatalf("scanMatches returned error: %v", err)
+	}
+
+	if len(matches) != 1 {
+		t.Fatalf("len(matches) = %d, want 1", len(matches))
+	}
+	match := matches[0]
+	if match.MatchNumber != 0 || match.GroupID != "" || match.HomeTeam.ID != "" || match.AwayTeam.ID != "" || !match.StartsAt.IsZero() {
+		t.Fatalf("optional fields were not mapped as zero values: %#v", match)
+	}
+}
+
+func TestScanMatchesReturnsScanError(t *testing.T) {
+	scanErr := errors.New("match scan failed")
+	rows := &fakeRows{
+		values: [][]any{
+			matchRow("match-1", "tournament-1", "stage-1", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled"),
+		},
+		scanErr: scanErr,
+	}
+
+	_, err := scanMatches(rows)
+	if !errors.Is(err, scanErr) {
+		t.Fatalf("err = %v, want scan error", err)
 	}
 }
 
@@ -148,17 +262,32 @@ func TestTournamentRepositoryRowsError(t *testing.T) {
 }
 
 type fakeQueryer struct {
-	query string
-	args  []any
-	rows  Rows
-	err   error
+	query       string
+	queries     []string
+	args        []any
+	argsHistory [][]any
+	rows        Rows
+	rowsQueue   []Rows
+	err         error
+	errQueue    []error
+	callCount   int
 }
 
 func (f *fakeQueryer) Query(_ context.Context, query string, args ...any) (Rows, error) {
 	f.query = query
+	f.queries = append(f.queries, query)
 	f.args = args
+	f.argsHistory = append(f.argsHistory, args)
+	callIndex := f.callCount
+	f.callCount++
 	if f.err != nil {
 		return nil, f.err
+	}
+	if callIndex < len(f.errQueue) && f.errQueue[callIndex] != nil {
+		return nil, f.errQueue[callIndex]
+	}
+	if callIndex < len(f.rowsQueue) {
+		return f.rowsQueue[callIndex], nil
 	}
 
 	return f.rows, nil
@@ -198,6 +327,10 @@ func (f *fakeRows) Scan(dest ...any) error {
 }
 
 func row(values ...any) []any {
+	return values
+}
+
+func matchRow(values ...any) []any {
 	return values
 }
 

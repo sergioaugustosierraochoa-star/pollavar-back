@@ -180,8 +180,8 @@ assignments(group_name, position_label, team_name) AS (
         ('E', 'E4', 'Ecuador'),
         ('F', 'F1', 'Netherlands'),
         ('F', 'F2', 'Japan'),
-        ('F', 'F3', 'Tunisia'),
-        ('F', 'F4', 'Sweden'),
+        ('F', 'F3', 'Sweden'),
+        ('F', 'F4', 'Tunisia'),
         ('G', 'G1', 'Belgium'),
         ('G', 'G2', 'Egypt'),
         ('G', 'G3', 'IR Iran'),
@@ -192,16 +192,16 @@ assignments(group_name, position_label, team_name) AS (
         ('H', 'H4', 'Uruguay'),
         ('I', 'I1', 'France'),
         ('I', 'I2', 'Senegal'),
-        ('I', 'I3', 'Norway'),
-        ('I', 'I4', 'Iraq'),
+        ('I', 'I3', 'Iraq'),
+        ('I', 'I4', 'Norway'),
         ('J', 'J1', 'Argentina'),
         ('J', 'J2', 'Algeria'),
         ('J', 'J3', 'Austria'),
         ('J', 'J4', 'Jordan'),
         ('K', 'K1', 'Portugal'),
-        ('K', 'K2', 'Colombia'),
+        ('K', 'K2', 'DR Congo'),
         ('K', 'K3', 'Uzbekistan'),
-        ('K', 'K4', 'DR Congo'),
+        ('K', 'K4', 'Colombia'),
         ('L', 'L1', 'England'),
         ('L', 'L2', 'Croatia'),
         ('L', 'L3', 'Ghana'),
@@ -213,4 +213,133 @@ FROM assignments a
 JOIN tournament_groups g ON g.name = a.group_name
 JOIN tournament trn ON trn.id = g.tournament_id
 JOIN teams t ON t.name = a.team_name
-ON CONFLICT (group_id, team_id) DO NOTHING;
+ON CONFLICT (group_id, team_id) DO UPDATE
+SET position_label = EXCLUDED.position_label;
+
+WITH tournament AS (
+    SELECT id FROM tournaments WHERE slug = 'fifa-world-cup-2026'
+),
+group_stage AS (
+    SELECT s.id, s.tournament_id
+    FROM stages s
+    JOIN tournament t ON t.id = s.tournament_id
+    WHERE s.name = 'Group Stage'
+),
+fixtures(match_number, group_name, home_short_name, away_short_name, starts_at, venue) AS (
+    VALUES
+        (1, 'A', 'MEX', 'RSA', '2026-06-11 15:00:00-04'::timestamptz, 'Mexico City Stadium'),
+        (2, 'A', 'KOR', 'CZE', '2026-06-11 22:00:00-04'::timestamptz, 'Estadio Guadalajara'),
+        (3, 'B', 'CAN', 'BIH', '2026-06-12 15:00:00-04'::timestamptz, 'Toronto Stadium'),
+        (4, 'D', 'USA', 'PAR', '2026-06-12 21:00:00-04'::timestamptz, 'Los Angeles Stadium'),
+        (5, 'C', 'HAI', 'SCO', '2026-06-13 21:00:00-04'::timestamptz, 'Boston Stadium'),
+        (6, 'D', 'AUS', 'TUR', '2026-06-13 00:00:00-04'::timestamptz, 'BC Place Vancouver'),
+        (7, 'C', 'BRA', 'MAR', '2026-06-13 18:00:00-04'::timestamptz, 'New York New Jersey Stadium'),
+        (8, 'B', 'QAT', 'SUI', '2026-06-13 15:00:00-04'::timestamptz, 'San Francisco Bay Area Stadium'),
+        (9, 'E', 'CIV', 'ECU', '2026-06-14 19:00:00-04'::timestamptz, 'Philadelphia Stadium'),
+        (10, 'E', 'GER', 'CUW', '2026-06-14 13:00:00-04'::timestamptz, 'Houston Stadium'),
+        (11, 'F', 'NED', 'JPN', '2026-06-14 16:00:00-04'::timestamptz, 'Dallas Stadium'),
+        (12, 'F', 'SWE', 'TUN', '2026-06-14 22:00:00-04'::timestamptz, 'Estadio Monterrey'),
+        (13, 'H', 'KSA', 'URU', '2026-06-15 18:00:00-04'::timestamptz, 'Miami Stadium'),
+        (14, 'H', 'ESP', 'CPV', '2026-06-15 12:00:00-04'::timestamptz, 'Atlanta Stadium'),
+        (15, 'G', 'IRN', 'NZL', '2026-06-15 21:00:00-04'::timestamptz, 'Los Angeles Stadium'),
+        (16, 'G', 'BEL', 'EGY', '2026-06-15 15:00:00-04'::timestamptz, 'Seattle Stadium'),
+        (17, 'I', 'FRA', 'SEN', '2026-06-16 15:00:00-04'::timestamptz, 'New York New Jersey Stadium'),
+        (18, 'I', 'IRQ', 'NOR', '2026-06-16 18:00:00-04'::timestamptz, 'Boston Stadium'),
+        (19, 'J', 'ARG', 'ALG', '2026-06-16 21:00:00-04'::timestamptz, 'Kansas City Stadium'),
+        (20, 'J', 'AUT', 'JOR', '2026-06-16 00:00:00-04'::timestamptz, 'San Francisco Bay Area Stadium'),
+        (21, 'L', 'GHA', 'PAN', '2026-06-17 19:00:00-04'::timestamptz, 'Toronto Stadium'),
+        (22, 'L', 'ENG', 'CRO', '2026-06-17 16:00:00-04'::timestamptz, 'Dallas Stadium'),
+        (23, 'K', 'POR', 'COD', '2026-06-17 15:00:00-04'::timestamptz, 'Houston Stadium'),
+        (24, 'K', 'UZB', 'COL', '2026-06-17 22:00:00-04'::timestamptz, 'Mexico City Stadium'),
+        (25, 'A', 'CZE', 'RSA', '2026-06-18 12:00:00-04'::timestamptz, 'Atlanta Stadium'),
+        (26, 'B', 'SUI', 'BIH', '2026-06-18 15:00:00-04'::timestamptz, 'Los Angeles Stadium'),
+        (27, 'B', 'CAN', 'QAT', '2026-06-18 18:00:00-04'::timestamptz, 'BC Place Vancouver'),
+        (28, 'A', 'MEX', 'KOR', '2026-06-18 21:00:00-04'::timestamptz, 'Estadio Guadalajara'),
+        (29, 'C', 'BRA', 'HAI', '2026-06-19 20:30:00-04'::timestamptz, 'Philadelphia Stadium'),
+        (30, 'C', 'SCO', 'MAR', '2026-06-19 18:00:00-04'::timestamptz, 'Boston Stadium'),
+        (31, 'D', 'TUR', 'PAR', '2026-06-19 23:00:00-04'::timestamptz, 'San Francisco Bay Area Stadium'),
+        (32, 'D', 'USA', 'AUS', '2026-06-19 15:00:00-04'::timestamptz, 'Seattle Stadium'),
+        (33, 'E', 'GER', 'CIV', '2026-06-20 16:00:00-04'::timestamptz, 'Toronto Stadium'),
+        (34, 'E', 'ECU', 'CUW', '2026-06-20 20:00:00-04'::timestamptz, 'Kansas City Stadium'),
+        (35, 'F', 'NED', 'SWE', '2026-06-20 13:00:00-04'::timestamptz, 'Houston Stadium'),
+        (36, 'F', 'TUN', 'JPN', '2026-06-20 00:00:00-04'::timestamptz, 'Estadio Monterrey'),
+        (37, 'H', 'URU', 'CPV', '2026-06-21 18:00:00-04'::timestamptz, 'Miami Stadium'),
+        (38, 'H', 'ESP', 'KSA', '2026-06-21 12:00:00-04'::timestamptz, 'Atlanta Stadium'),
+        (39, 'G', 'BEL', 'IRN', '2026-06-21 15:00:00-04'::timestamptz, 'Los Angeles Stadium'),
+        (40, 'G', 'NZL', 'EGY', '2026-06-21 21:00:00-04'::timestamptz, 'BC Place Vancouver'),
+        (41, 'I', 'NOR', 'SEN', '2026-06-22 20:00:00-04'::timestamptz, 'New York New Jersey Stadium'),
+        (42, 'I', 'FRA', 'IRQ', '2026-06-22 17:00:00-04'::timestamptz, 'Philadelphia Stadium'),
+        (43, 'J', 'ARG', 'AUT', '2026-06-22 13:00:00-04'::timestamptz, 'Dallas Stadium'),
+        (44, 'J', 'JOR', 'ALG', '2026-06-22 23:00:00-04'::timestamptz, 'San Francisco Bay Area Stadium'),
+        (45, 'L', 'ENG', 'GHA', '2026-06-23 16:00:00-04'::timestamptz, 'Boston Stadium'),
+        (46, 'L', 'PAN', 'CRO', '2026-06-23 19:00:00-04'::timestamptz, 'Toronto Stadium'),
+        (47, 'K', 'POR', 'UZB', '2026-06-23 13:00:00-04'::timestamptz, 'Houston Stadium'),
+        (48, 'K', 'COL', 'COD', '2026-06-23 22:00:00-04'::timestamptz, 'Estadio Guadalajara'),
+        (49, 'C', 'SCO', 'BRA', '2026-06-24 18:00:00-04'::timestamptz, 'Miami Stadium'),
+        (50, 'C', 'MAR', 'HAI', '2026-06-24 18:00:00-04'::timestamptz, 'Atlanta Stadium'),
+        (51, 'B', 'SUI', 'CAN', '2026-06-24 15:00:00-04'::timestamptz, 'BC Place Vancouver'),
+        (52, 'B', 'BIH', 'QAT', '2026-06-24 15:00:00-04'::timestamptz, 'Seattle Stadium'),
+        (53, 'A', 'CZE', 'MEX', '2026-06-24 21:00:00-04'::timestamptz, 'Mexico City Stadium'),
+        (54, 'A', 'RSA', 'KOR', '2026-06-24 21:00:00-04'::timestamptz, 'Estadio Monterrey'),
+        (55, 'E', 'CUW', 'CIV', '2026-06-25 16:00:00-04'::timestamptz, 'Philadelphia Stadium'),
+        (56, 'E', 'ECU', 'GER', '2026-06-25 16:00:00-04'::timestamptz, 'New York New Jersey Stadium'),
+        (57, 'F', 'JPN', 'SWE', '2026-06-25 19:00:00-04'::timestamptz, 'Dallas Stadium'),
+        (58, 'F', 'TUN', 'NED', '2026-06-25 19:00:00-04'::timestamptz, 'Kansas City Stadium'),
+        (59, 'D', 'TUR', 'USA', '2026-06-25 22:00:00-04'::timestamptz, 'Los Angeles Stadium'),
+        (60, 'D', 'PAR', 'AUS', '2026-06-25 22:00:00-04'::timestamptz, 'San Francisco Bay Area Stadium'),
+        (61, 'I', 'NOR', 'FRA', '2026-06-26 15:00:00-04'::timestamptz, 'Boston Stadium'),
+        (62, 'I', 'SEN', 'IRQ', '2026-06-26 15:00:00-04'::timestamptz, 'Toronto Stadium'),
+        (63, 'G', 'EGY', 'IRN', '2026-06-26 23:00:00-04'::timestamptz, 'Seattle Stadium'),
+        (64, 'G', 'NZL', 'BEL', '2026-06-26 23:00:00-04'::timestamptz, 'BC Place Vancouver'),
+        (65, 'H', 'CPV', 'KSA', '2026-06-26 20:00:00-04'::timestamptz, 'Houston Stadium'),
+        (66, 'H', 'URU', 'ESP', '2026-06-26 20:00:00-04'::timestamptz, 'Estadio Guadalajara'),
+        (67, 'L', 'PAN', 'ENG', '2026-06-27 17:00:00-04'::timestamptz, 'New York New Jersey Stadium'),
+        (68, 'L', 'CRO', 'GHA', '2026-06-27 17:00:00-04'::timestamptz, 'Philadelphia Stadium'),
+        (69, 'J', 'ALG', 'AUT', '2026-06-27 22:00:00-04'::timestamptz, 'Kansas City Stadium'),
+        (70, 'J', 'JOR', 'ARG', '2026-06-27 22:00:00-04'::timestamptz, 'Dallas Stadium'),
+        (71, 'K', 'COL', 'POR', '2026-06-27 19:30:00-04'::timestamptz, 'Miami Stadium'),
+        (72, 'K', 'COD', 'UZB', '2026-06-27 19:30:00-04'::timestamptz, 'Atlanta Stadium')
+)
+INSERT INTO matches (
+    tournament_id,
+    stage_id,
+    group_id,
+    match_number,
+    home_team_id,
+    away_team_id,
+    home_slot,
+    away_slot,
+    starts_at,
+    venue,
+    status
+)
+SELECT
+    tournament.id,
+    group_stage.id,
+    g.id,
+    f.match_number,
+    home_team.id,
+    away_team.id,
+    f.home_short_name,
+    f.away_short_name,
+    f.starts_at,
+    f.venue,
+    'scheduled'
+FROM fixtures f
+JOIN tournament ON true
+JOIN group_stage ON group_stage.tournament_id = tournament.id
+JOIN tournament_groups g ON g.tournament_id = tournament.id AND g.name = f.group_name
+JOIN tournament_teams home_tournament_team ON home_tournament_team.tournament_id = tournament.id
+JOIN teams home_team ON home_team.id = home_tournament_team.team_id AND home_team.short_name = f.home_short_name
+JOIN tournament_teams away_tournament_team ON away_tournament_team.tournament_id = tournament.id
+JOIN teams away_team ON away_team.id = away_tournament_team.team_id AND away_team.short_name = f.away_short_name
+ON CONFLICT (tournament_id, match_number) DO UPDATE
+SET
+    stage_id = EXCLUDED.stage_id,
+    group_id = EXCLUDED.group_id,
+    home_team_id = EXCLUDED.home_team_id,
+    away_team_id = EXCLUDED.away_team_id,
+    home_slot = EXCLUDED.home_slot,
+    away_slot = EXCLUDED.away_slot,
+    starts_at = EXCLUDED.starts_at,
+    venue = EXCLUDED.venue;

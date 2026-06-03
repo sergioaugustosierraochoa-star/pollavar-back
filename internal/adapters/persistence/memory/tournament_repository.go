@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"time"
 
@@ -23,7 +24,13 @@ func (r TournamentRepository) List(ctx context.Context) ([]domain.Tournament, er
 		return nil, err
 	}
 
-	tournaments := slices.Clone(r.tournaments)
+	tournaments := make([]domain.Tournament, 0, len(r.tournaments))
+	for _, tournament := range r.tournaments {
+		summary := cloneTournament(tournament)
+		summary.Matches = nil
+		tournaments = append(tournaments, summary)
+	}
+
 	return tournaments, nil
 }
 
@@ -34,11 +41,28 @@ func (r TournamentRepository) GetBySlug(ctx context.Context, slug string) (domai
 
 	for _, tournament := range r.tournaments {
 		if tournament.Slug == slug {
-			return tournament, nil
+			return cloneTournament(tournament), nil
 		}
 	}
 
 	return domain.Tournament{}, domain.ErrTournamentNotFound
+}
+
+func cloneTournament(tournament domain.Tournament) domain.Tournament {
+	tournament.Groups = cloneGroups(tournament.Groups)
+	tournament.Matches = slices.Clone(tournament.Matches)
+
+	return tournament
+}
+
+func cloneGroups(groups []domain.Group) []domain.Group {
+	cloned := make([]domain.Group, 0, len(groups))
+	for _, group := range groups {
+		group.Teams = slices.Clone(group.Teams)
+		cloned = append(cloned, group)
+	}
+
+	return cloned
 }
 
 func worldCup2026() domain.Tournament {
@@ -56,14 +80,15 @@ func worldCup2026() domain.Tournament {
 			group("C", team("Brazil", "BRA", "BRA"), team("Morocco", "MAR", "MAR"), team("Haiti", "HAI", "HTI"), team("Scotland", "SCO", "SCO")),
 			group("D", team("United States", "USA", "USA"), team("Paraguay", "PAR", "PRY"), team("Australia", "AUS", "AUS"), team("Turkiye", "TUR", "TUR")),
 			group("E", team("Germany", "GER", "DEU"), team("Curacao", "CUW", "CUW"), team("Cote d'Ivoire", "CIV", "CIV"), team("Ecuador", "ECU", "ECU")),
-			group("F", team("Netherlands", "NED", "NLD"), team("Japan", "JPN", "JPN"), team("Tunisia", "TUN", "TUN"), team("Sweden", "SWE", "SWE")),
+			group("F", team("Netherlands", "NED", "NLD"), team("Japan", "JPN", "JPN"), team("Sweden", "SWE", "SWE"), team("Tunisia", "TUN", "TUN")),
 			group("G", team("Belgium", "BEL", "BEL"), team("Egypt", "EGY", "EGY"), team("IR Iran", "IRN", "IRN"), team("New Zealand", "NZL", "NZL")),
 			group("H", team("Spain", "ESP", "ESP"), team("Cabo Verde", "CPV", "CPV"), team("Saudi Arabia", "KSA", "SAU"), team("Uruguay", "URU", "URY")),
-			group("I", team("France", "FRA", "FRA"), team("Senegal", "SEN", "SEN"), team("Norway", "NOR", "NOR"), team("Iraq", "IRQ", "IRQ")),
+			group("I", team("France", "FRA", "FRA"), team("Senegal", "SEN", "SEN"), team("Iraq", "IRQ", "IRQ"), team("Norway", "NOR", "NOR")),
 			group("J", team("Argentina", "ARG", "ARG"), team("Algeria", "ALG", "DZA"), team("Austria", "AUT", "AUT"), team("Jordan", "JOR", "JOR")),
-			group("K", team("Portugal", "POR", "PRT"), team("Colombia", "COL", "COL"), team("Uzbekistan", "UZB", "UZB"), team("DR Congo", "COD", "COD")),
+			group("K", team("Portugal", "POR", "PRT"), team("DR Congo", "COD", "COD"), team("Uzbekistan", "UZB", "UZB"), team("Colombia", "COL", "COL")),
 			group("L", team("England", "ENG", "ENG"), team("Croatia", "CRO", "HRV"), team("Ghana", "GHA", "GHA"), team("Panama", "PAN", "PAN")),
 		},
+		Matches: worldCup2026Matches(),
 	}
 }
 
@@ -82,4 +107,165 @@ func team(name string, shortName string, countryCode string) domain.Team {
 		ShortName:   shortName,
 		CountryCode: countryCode,
 	}
+}
+
+func worldCup2026Matches() []domain.Match {
+	teams := worldCup2026TeamsByShortName()
+
+	return []domain.Match{
+		fixture(1, "A", "MEX", "RSA", et(2026, time.June, 11, 15, 0), "Mexico City Stadium", teams),
+		fixture(2, "A", "KOR", "CZE", et(2026, time.June, 11, 22, 0), "Estadio Guadalajara", teams),
+		fixture(3, "B", "CAN", "BIH", et(2026, time.June, 12, 15, 0), "Toronto Stadium", teams),
+		fixture(4, "D", "USA", "PAR", et(2026, time.June, 12, 21, 0), "Los Angeles Stadium", teams),
+		fixture(5, "C", "HAI", "SCO", et(2026, time.June, 13, 21, 0), "Boston Stadium", teams),
+		fixture(6, "D", "AUS", "TUR", et(2026, time.June, 13, 0, 0), "BC Place Vancouver", teams),
+		fixture(7, "C", "BRA", "MAR", et(2026, time.June, 13, 18, 0), "New York New Jersey Stadium", teams),
+		fixture(8, "B", "QAT", "SUI", et(2026, time.June, 13, 15, 0), "San Francisco Bay Area Stadium", teams),
+		fixture(9, "E", "CIV", "ECU", et(2026, time.June, 14, 19, 0), "Philadelphia Stadium", teams),
+		fixture(10, "E", "GER", "CUW", et(2026, time.June, 14, 13, 0), "Houston Stadium", teams),
+		fixture(11, "F", "NED", "JPN", et(2026, time.June, 14, 16, 0), "Dallas Stadium", teams),
+		fixture(12, "F", "SWE", "TUN", et(2026, time.June, 14, 22, 0), "Estadio Monterrey", teams),
+		fixture(13, "H", "KSA", "URU", et(2026, time.June, 15, 18, 0), "Miami Stadium", teams),
+		fixture(14, "H", "ESP", "CPV", et(2026, time.June, 15, 12, 0), "Atlanta Stadium", teams),
+		fixture(15, "G", "IRN", "NZL", et(2026, time.June, 15, 21, 0), "Los Angeles Stadium", teams),
+		fixture(16, "G", "BEL", "EGY", et(2026, time.June, 15, 15, 0), "Seattle Stadium", teams),
+		fixture(17, "I", "FRA", "SEN", et(2026, time.June, 16, 15, 0), "New York New Jersey Stadium", teams),
+		fixture(18, "I", "IRQ", "NOR", et(2026, time.June, 16, 18, 0), "Boston Stadium", teams),
+		fixture(19, "J", "ARG", "ALG", et(2026, time.June, 16, 21, 0), "Kansas City Stadium", teams),
+		fixture(20, "J", "AUT", "JOR", et(2026, time.June, 16, 0, 0), "San Francisco Bay Area Stadium", teams),
+		fixture(21, "L", "GHA", "PAN", et(2026, time.June, 17, 19, 0), "Toronto Stadium", teams),
+		fixture(22, "L", "ENG", "CRO", et(2026, time.June, 17, 16, 0), "Dallas Stadium", teams),
+		fixture(23, "K", "POR", "COD", et(2026, time.June, 17, 15, 0), "Houston Stadium", teams),
+		fixture(24, "K", "UZB", "COL", et(2026, time.June, 17, 22, 0), "Mexico City Stadium", teams),
+		fixture(25, "A", "CZE", "RSA", et(2026, time.June, 18, 12, 0), "Atlanta Stadium", teams),
+		fixture(26, "B", "SUI", "BIH", et(2026, time.June, 18, 15, 0), "Los Angeles Stadium", teams),
+		fixture(27, "B", "CAN", "QAT", et(2026, time.June, 18, 18, 0), "BC Place Vancouver", teams),
+		fixture(28, "A", "MEX", "KOR", et(2026, time.June, 18, 21, 0), "Estadio Guadalajara", teams),
+		fixture(29, "C", "BRA", "HAI", et(2026, time.June, 19, 20, 30), "Philadelphia Stadium", teams),
+		fixture(30, "C", "SCO", "MAR", et(2026, time.June, 19, 18, 0), "Boston Stadium", teams),
+		fixture(31, "D", "TUR", "PAR", et(2026, time.June, 19, 23, 0), "San Francisco Bay Area Stadium", teams),
+		fixture(32, "D", "USA", "AUS", et(2026, time.June, 19, 15, 0), "Seattle Stadium", teams),
+		fixture(33, "E", "GER", "CIV", et(2026, time.June, 20, 16, 0), "Toronto Stadium", teams),
+		fixture(34, "E", "ECU", "CUW", et(2026, time.June, 20, 20, 0), "Kansas City Stadium", teams),
+		fixture(35, "F", "NED", "SWE", et(2026, time.June, 20, 13, 0), "Houston Stadium", teams),
+		fixture(36, "F", "TUN", "JPN", et(2026, time.June, 20, 0, 0), "Estadio Monterrey", teams),
+		fixture(37, "H", "URU", "CPV", et(2026, time.June, 21, 18, 0), "Miami Stadium", teams),
+		fixture(38, "H", "ESP", "KSA", et(2026, time.June, 21, 12, 0), "Atlanta Stadium", teams),
+		fixture(39, "G", "BEL", "IRN", et(2026, time.June, 21, 15, 0), "Los Angeles Stadium", teams),
+		fixture(40, "G", "NZL", "EGY", et(2026, time.June, 21, 21, 0), "BC Place Vancouver", teams),
+		fixture(41, "I", "NOR", "SEN", et(2026, time.June, 22, 20, 0), "New York New Jersey Stadium", teams),
+		fixture(42, "I", "FRA", "IRQ", et(2026, time.June, 22, 17, 0), "Philadelphia Stadium", teams),
+		fixture(43, "J", "ARG", "AUT", et(2026, time.June, 22, 13, 0), "Dallas Stadium", teams),
+		fixture(44, "J", "JOR", "ALG", et(2026, time.June, 22, 23, 0), "San Francisco Bay Area Stadium", teams),
+		fixture(45, "L", "ENG", "GHA", et(2026, time.June, 23, 16, 0), "Boston Stadium", teams),
+		fixture(46, "L", "PAN", "CRO", et(2026, time.June, 23, 19, 0), "Toronto Stadium", teams),
+		fixture(47, "K", "POR", "UZB", et(2026, time.June, 23, 13, 0), "Houston Stadium", teams),
+		fixture(48, "K", "COL", "COD", et(2026, time.June, 23, 22, 0), "Estadio Guadalajara", teams),
+		fixture(49, "C", "SCO", "BRA", et(2026, time.June, 24, 18, 0), "Miami Stadium", teams),
+		fixture(50, "C", "MAR", "HAI", et(2026, time.June, 24, 18, 0), "Atlanta Stadium", teams),
+		fixture(51, "B", "SUI", "CAN", et(2026, time.June, 24, 15, 0), "BC Place Vancouver", teams),
+		fixture(52, "B", "BIH", "QAT", et(2026, time.June, 24, 15, 0), "Seattle Stadium", teams),
+		fixture(53, "A", "CZE", "MEX", et(2026, time.June, 24, 21, 0), "Mexico City Stadium", teams),
+		fixture(54, "A", "RSA", "KOR", et(2026, time.June, 24, 21, 0), "Estadio Monterrey", teams),
+		fixture(55, "E", "CUW", "CIV", et(2026, time.June, 25, 16, 0), "Philadelphia Stadium", teams),
+		fixture(56, "E", "ECU", "GER", et(2026, time.June, 25, 16, 0), "New York New Jersey Stadium", teams),
+		fixture(57, "F", "JPN", "SWE", et(2026, time.June, 25, 19, 0), "Dallas Stadium", teams),
+		fixture(58, "F", "TUN", "NED", et(2026, time.June, 25, 19, 0), "Kansas City Stadium", teams),
+		fixture(59, "D", "TUR", "USA", et(2026, time.June, 25, 22, 0), "Los Angeles Stadium", teams),
+		fixture(60, "D", "PAR", "AUS", et(2026, time.June, 25, 22, 0), "San Francisco Bay Area Stadium", teams),
+		fixture(61, "I", "NOR", "FRA", et(2026, time.June, 26, 15, 0), "Boston Stadium", teams),
+		fixture(62, "I", "SEN", "IRQ", et(2026, time.June, 26, 15, 0), "Toronto Stadium", teams),
+		fixture(63, "G", "EGY", "IRN", et(2026, time.June, 26, 23, 0), "Seattle Stadium", teams),
+		fixture(64, "G", "NZL", "BEL", et(2026, time.June, 26, 23, 0), "BC Place Vancouver", teams),
+		fixture(65, "H", "CPV", "KSA", et(2026, time.June, 26, 20, 0), "Houston Stadium", teams),
+		fixture(66, "H", "URU", "ESP", et(2026, time.June, 26, 20, 0), "Estadio Guadalajara", teams),
+		fixture(67, "L", "PAN", "ENG", et(2026, time.June, 27, 17, 0), "New York New Jersey Stadium", teams),
+		fixture(68, "L", "CRO", "GHA", et(2026, time.June, 27, 17, 0), "Philadelphia Stadium", teams),
+		fixture(69, "J", "ALG", "AUT", et(2026, time.June, 27, 22, 0), "Kansas City Stadium", teams),
+		fixture(70, "J", "JOR", "ARG", et(2026, time.June, 27, 22, 0), "Dallas Stadium", teams),
+		fixture(71, "K", "COL", "POR", et(2026, time.June, 27, 19, 30), "Miami Stadium", teams),
+		fixture(72, "K", "COD", "UZB", et(2026, time.June, 27, 19, 30), "Atlanta Stadium", teams),
+	}
+}
+
+func fixture(number int, groupName string, home string, away string, startsAt time.Time, venue string, teams map[string]domain.Team) domain.Match {
+	return domain.Match{
+		ID:           fmt.Sprintf("fifa-world-cup-2026-match-%03d", number),
+		TournamentID: "fifa-world-cup-2026",
+		StageID:      "fifa-world-cup-2026-group-stage",
+		GroupID:      "group-" + groupName,
+		GroupName:    groupName,
+		MatchNumber:  number,
+		HomeTeam:     teams[home],
+		AwayTeam:     teams[away],
+		HomeSlot:     home,
+		AwaySlot:     away,
+		StartsAt:     startsAt,
+		Venue:        venue,
+		Status:       "scheduled",
+	}
+}
+
+func et(year int, month time.Month, day int, hour int, minute int) time.Time {
+	return time.Date(year, month, day, hour, minute, 0, 0, time.FixedZone("ET", -4*60*60)).UTC()
+}
+
+func worldCup2026TeamsByShortName() map[string]domain.Team {
+	teams := []domain.Team{
+		team("Mexico", "MEX", "MEX"),
+		team("South Africa", "RSA", "ZAF"),
+		team("Korea Republic", "KOR", "KOR"),
+		team("Czechia", "CZE", "CZE"),
+		team("Canada", "CAN", "CAN"),
+		team("Bosnia and Herzegovina", "BIH", "BIH"),
+		team("Qatar", "QAT", "QAT"),
+		team("Switzerland", "SUI", "CHE"),
+		team("Brazil", "BRA", "BRA"),
+		team("Morocco", "MAR", "MAR"),
+		team("Haiti", "HAI", "HTI"),
+		team("Scotland", "SCO", "SCO"),
+		team("United States", "USA", "USA"),
+		team("Paraguay", "PAR", "PRY"),
+		team("Australia", "AUS", "AUS"),
+		team("Turkiye", "TUR", "TUR"),
+		team("Germany", "GER", "DEU"),
+		team("Curacao", "CUW", "CUW"),
+		team("Cote d'Ivoire", "CIV", "CIV"),
+		team("Ecuador", "ECU", "ECU"),
+		team("Netherlands", "NED", "NLD"),
+		team("Japan", "JPN", "JPN"),
+		team("Sweden", "SWE", "SWE"),
+		team("Tunisia", "TUN", "TUN"),
+		team("Belgium", "BEL", "BEL"),
+		team("Egypt", "EGY", "EGY"),
+		team("IR Iran", "IRN", "IRN"),
+		team("New Zealand", "NZL", "NZL"),
+		team("Spain", "ESP", "ESP"),
+		team("Cabo Verde", "CPV", "CPV"),
+		team("Saudi Arabia", "KSA", "SAU"),
+		team("Uruguay", "URU", "URY"),
+		team("France", "FRA", "FRA"),
+		team("Senegal", "SEN", "SEN"),
+		team("Iraq", "IRQ", "IRQ"),
+		team("Norway", "NOR", "NOR"),
+		team("Argentina", "ARG", "ARG"),
+		team("Algeria", "ALG", "DZA"),
+		team("Austria", "AUT", "AUT"),
+		team("Jordan", "JOR", "JOR"),
+		team("Portugal", "POR", "PRT"),
+		team("DR Congo", "COD", "COD"),
+		team("Uzbekistan", "UZB", "UZB"),
+		team("Colombia", "COL", "COL"),
+		team("England", "ENG", "ENG"),
+		team("Croatia", "CRO", "HRV"),
+		team("Ghana", "GHA", "GHA"),
+		team("Panama", "PAN", "PAN"),
+	}
+
+	byShortName := make(map[string]domain.Team, len(teams))
+	for _, team := range teams {
+		byShortName[team.ShortName] = team
+	}
+
+	return byShortName
 }
