@@ -37,6 +37,24 @@ func (r PredictionRepository) GetMatch(ctx context.Context, tournamentID string,
 	return match, nil
 }
 
+func (r PredictionRepository) ListMatches(ctx context.Context, tournamentID string) ([]domain.Match, error) {
+	rows, err := r.db.Query(ctx, predictionMatchesByTournamentQuery, tournamentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	matches, err := scanPredictionMatches(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return matches, nil
+}
+
 func (r PredictionRepository) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
 	savedPrediction, err := scanPrediction(r.db.QueryRow(ctx, upsertPredictionQuery,
 		prediction.PoolID,
@@ -83,6 +101,19 @@ func scanPredictions(rows Rows) ([]domain.Prediction, error) {
 	}
 
 	return predictions, nil
+}
+
+func scanPredictionMatches(rows Rows) ([]domain.Match, error) {
+	matches := make([]domain.Match, 0)
+	for rows.Next() {
+		match, err := scanPredictionMatch(rows)
+		if err != nil {
+			return nil, err
+		}
+		matches = append(matches, match)
+	}
+
+	return matches, nil
 }
 
 func scanPrediction(row Row) (domain.Prediction, error) {
@@ -206,6 +237,35 @@ LEFT JOIN tournament_groups g ON g.id = m.group_id
 LEFT JOIN teams ht ON ht.id = m.home_team_id
 LEFT JOIN teams at ON at.id = m.away_team_id
 WHERE m.tournament_id = $1 AND m.id = $2
+`
+
+const predictionMatchesByTournamentQuery = `
+SELECT
+    m.id::text,
+    m.tournament_id::text,
+    m.stage_id::text,
+    m.group_id::text,
+    g.name,
+    m.match_number,
+    ht.id::text,
+    ht.name,
+    ht.short_name,
+    ht.country_code,
+    at.id::text,
+    at.name,
+    at.short_name,
+    at.country_code,
+    m.home_slot,
+    m.away_slot,
+    m.starts_at,
+    m.venue,
+    m.status
+FROM matches m
+LEFT JOIN tournament_groups g ON g.id = m.group_id
+LEFT JOIN teams ht ON ht.id = m.home_team_id
+LEFT JOIN teams at ON at.id = m.away_team_id
+WHERE m.tournament_id = $1
+ORDER BY m.match_number NULLS LAST, m.starts_at NULLS LAST, m.id
 `
 
 const upsertPredictionQuery = `

@@ -35,7 +35,7 @@ func (s PredictionService) SaveMatchPrediction(ctx context.Context, input ports.
 	if err != nil {
 		return domain.Prediction{}, err
 	}
-	if pool.PredictionCloseHoursBefore < 0 || pool.PredictionCloseHoursBefore > domain.MaxPredictionCloseHoursBefore {
+	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
 		return domain.Prediction{}, domain.ErrInvalidInput
 	}
 
@@ -48,8 +48,7 @@ func (s PredictionService) SaveMatchPrediction(ctx context.Context, input ports.
 	}
 
 	now := s.now().UTC()
-	closesAt := match.StartsAt.Add(-time.Duration(pool.PredictionCloseHoursBefore) * time.Hour)
-	if !now.Before(closesAt) {
+	if isMatchPredictionClosed(match, pool.PredictionCloseHoursBefore, now) {
 		return domain.Prediction{}, domain.ErrPredictionClosed
 	}
 
@@ -77,4 +76,72 @@ func (s PredictionService) ListUserPredictions(ctx context.Context, poolID strin
 	}
 
 	return s.predictions.ListByPoolUser(ctx, pool.ID, normalizedUserID)
+}
+
+func (s PredictionService) GetPredictionSummary(ctx context.Context, poolID string, userID string) (domain.PredictionSummary, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return domain.PredictionSummary{}, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return domain.PredictionSummary{}, err
+	}
+	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
+		return domain.PredictionSummary{}, domain.ErrInvalidInput
+	}
+
+	matches, err := s.predictions.ListMatches(ctx, pool.TournamentID)
+	if err != nil {
+		return domain.PredictionSummary{}, err
+	}
+	predictions, err := s.predictions.ListByPoolUser(ctx, pool.ID, normalizedUserID)
+	if err != nil {
+		return domain.PredictionSummary{}, err
+	}
+
+	matchIDs := make(map[string]struct{}, len(matches))
+	closedMatches := 0
+	now := s.now().UTC()
+	for _, match := range matches {
+		matchIDs[match.ID] = struct{}{}
+		if isMatchPredictionClosed(match, pool.PredictionCloseHoursBefore, now) {
+			closedMatches++
+		}
+	}
+
+	predictedMatchIDs := make(map[string]struct{}, len(predictions))
+	for _, prediction := range predictions {
+		if _, exists := matchIDs[prediction.MatchID]; !exists {
+			continue
+		}
+		predictedMatchIDs[prediction.MatchID] = struct{}{}
+	}
+
+	totalMatches := len(matches)
+	predictedMatches := len(predictedMatchIDs)
+
+	return domain.PredictionSummary{
+		TotalMatches:     totalMatches,
+		PredictedMatches: predictedMatches,
+		MissingMatches:   totalMatches - predictedMatches,
+		OpenMatches:      totalMatches - closedMatches,
+		ClosedMatches:    closedMatches,
+		ScoredMatches:    0,
+	}, nil
+}
+
+func isValidPredictionCloseHours(hours int) bool {
+	return hours >= 0 && hours <= domain.MaxPredictionCloseHoursBefore
+}
+
+func isMatchPredictionClosed(match domain.Match, closeHours int, now time.Time) bool {
+	if match.StartsAt.IsZero() {
+		return false
+	}
+
+	closesAt := match.StartsAt.Add(-time.Duration(closeHours) * time.Hour)
+	return !now.Before(closesAt)
 }

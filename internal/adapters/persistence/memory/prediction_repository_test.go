@@ -34,6 +34,40 @@ func TestPredictionRepositoryGetMatchErrors(t *testing.T) {
 	}
 }
 
+func TestPredictionRepositoryListMatches(t *testing.T) {
+	repository := NewPredictionRepository()
+
+	matches, err := repository.ListMatches(context.Background(), " fifa-world-cup-2026 ")
+	if err != nil {
+		t.Fatalf("ListMatches returned error: %v", err)
+	}
+	if len(matches) != 72 {
+		t.Fatalf("len(matches) = %d, want 72", len(matches))
+	}
+	if matches[0].ID != "fifa-world-cup-2026-match-001" || matches[71].ID != "fifa-world-cup-2026-match-072" {
+		t.Fatalf("ListMatches returned unexpected ordering: first=%#v last=%#v", matches[0], matches[71])
+	}
+
+	matches[0].ID = "mutated"
+	matchesAgain, err := repository.ListMatches(context.Background(), "fifa-world-cup-2026")
+	if err != nil {
+		t.Fatalf("ListMatches after mutation returned error: %v", err)
+	}
+	if matchesAgain[0].ID != "fifa-world-cup-2026-match-001" {
+		t.Fatalf("ListMatches should return clones, got first=%#v", matchesAgain[0])
+	}
+}
+
+func TestPredictionRepositoryListMatchesErrors(t *testing.T) {
+	repository := NewPredictionRepository()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := repository.ListMatches(ctx, "fifa-world-cup-2026"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ListMatches context error = %v", err)
+	}
+}
+
 func TestPredictionRepositoryUpsertAndListByPoolUser(t *testing.T) {
 	repository := NewPredictionRepository()
 	createdAt := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)

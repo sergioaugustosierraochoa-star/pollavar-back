@@ -35,6 +35,7 @@ func (s predictionPoolRepositoryStub) JoinByInviteCode(context.Context, string, 
 
 type predictionRepositoryStub struct {
 	getMatch func(context.Context, string, string) (domain.Match, error)
+	matches  func(context.Context, string) ([]domain.Match, error)
 	upsert   func(context.Context, domain.Prediction) (domain.Prediction, error)
 	list     func(context.Context, string, string) ([]domain.Prediction, error)
 }
@@ -44,6 +45,13 @@ func (s predictionRepositoryStub) GetMatch(ctx context.Context, tournamentID str
 		return domain.Match{}, errors.New("unexpected get match")
 	}
 	return s.getMatch(ctx, tournamentID, matchID)
+}
+
+func (s predictionRepositoryStub) ListMatches(ctx context.Context, tournamentID string) ([]domain.Match, error) {
+	if s.matches == nil {
+		return nil, errors.New("unexpected list matches")
+	}
+	return s.matches(ctx, tournamentID)
 }
 
 func (s predictionRepositoryStub) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
@@ -280,5 +288,131 @@ func TestPredictionServiceListUserPredictionsErrors(t *testing.T) {
 	_, err = service.ListUserPredictions(context.Background(), "pool-id", "user-id")
 	if !errors.Is(err, repositoryErr) {
 		t.Fatalf("pool error = %v, want %v", err, repositoryErr)
+	}
+}
+
+func TestPredictionServiceGetPredictionSummary(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "user-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/user-id", id, userID)
+			}
+			return domain.Pool{ID: id, TournamentID: "tournament-id", PredictionCloseHoursBefore: 6}, nil
+		},
+	}, predictionRepositoryStub{
+		matches: func(_ context.Context, tournamentID string) ([]domain.Match, error) {
+			if tournamentID != "tournament-id" {
+				t.Fatalf("ListMatches tournament = %q, want tournament-id", tournamentID)
+			}
+			return []domain.Match{
+				{ID: "match-open-predicted", StartsAt: now.Add(7 * time.Hour)},
+				{ID: "match-closed-predicted", StartsAt: now.Add(6 * time.Hour)},
+				{ID: "match-open-missing", StartsAt: now.Add(8 * time.Hour)},
+				{ID: "match-unscheduled"},
+			}, nil
+		},
+		list: func(_ context.Context, poolID string, userID string) ([]domain.Prediction, error) {
+			if poolID != "pool-id" || userID != "user-id" {
+				t.Fatalf("ListByPoolUser = %q/%q, want pool-id/user-id", poolID, userID)
+			}
+			return []domain.Prediction{
+				{ID: "prediction-1", MatchID: "match-open-predicted"},
+				{ID: "prediction-2", MatchID: "match-closed-predicted"},
+				{ID: "duplicate", MatchID: "match-open-predicted"},
+				{ID: "stray", MatchID: "other-tournament-match"},
+			}, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	summary, err := service.GetPredictionSummary(context.Background(), " pool-id ", " user-id ")
+	if err != nil {
+		t.Fatalf("GetPredictionSummary returned error: %v", err)
+	}
+	if summary.TotalMatches != 4 || summary.PredictedMatches != 2 || summary.MissingMatches != 2 {
+		t.Fatalf("unexpected prediction summary totals: %#v", summary)
+	}
+	if summary.OpenMatches != 3 || summary.ClosedMatches != 1 || summary.ScoredMatches != 0 {
+		t.Fatalf("unexpected prediction summary states: %#v", summary)
+	}
+}
+
+func TestPredictionServiceGetPredictionSummaryErrors(t *testing.T) {
+	repositoryErr := errors.New("repository failed")
+	tests := []struct {
+		name        string
+		poolID      string
+		userID      string
+		pools       ports.PoolRepository
+		predictions ports.PredictionRepository
+		wantErr     error
+	}{
+		{
+			name:        "blank input",
+			poolID:      "",
+			userID:      "user-id",
+			pools:       predictionPoolRepositoryStub{},
+			predictions: predictionRepositoryStub{},
+			wantErr:     domain.ErrUnauthorized,
+		},
+		{
+			name:   "pool error",
+			poolID: "pool-id",
+			userID: "user-id",
+			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
+				return domain.Pool{}, domain.ErrPoolNotFound
+			}},
+			predictions: predictionRepositoryStub{},
+			wantErr:     domain.ErrPoolNotFound,
+		},
+		{
+			name:   "invalid closure rule",
+			poolID: "pool-id",
+			userID: "user-id",
+			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
+				return domain.Pool{ID: "pool-id", PredictionCloseHoursBefore: domain.MaxPredictionCloseHoursBefore + 1}, nil
+			}},
+			predictions: predictionRepositoryStub{},
+			wantErr:     domain.ErrInvalidInput,
+		},
+		{
+			name:   "matches error",
+			poolID: "pool-id",
+			userID: "user-id",
+			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
+				return domain.Pool{ID: "pool-id", TournamentID: "tournament-id"}, nil
+			}},
+			predictions: predictionRepositoryStub{matches: func(context.Context, string) ([]domain.Match, error) {
+				return nil, repositoryErr
+			}},
+			wantErr: repositoryErr,
+		},
+		{
+			name:   "predictions error",
+			poolID: "pool-id",
+			userID: "user-id",
+			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
+				return domain.Pool{ID: "pool-id", TournamentID: "tournament-id"}, nil
+			}},
+			predictions: predictionRepositoryStub{
+				matches: func(context.Context, string) ([]domain.Match, error) {
+					return []domain.Match{{ID: "match-id"}}, nil
+				},
+				list: func(context.Context, string, string) ([]domain.Prediction, error) {
+					return nil, repositoryErr
+				},
+			},
+			wantErr: repositoryErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewPredictionService(tt.pools, tt.predictions).GetPredictionSummary(context.Background(), tt.poolID, tt.userID)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
 	}
 }

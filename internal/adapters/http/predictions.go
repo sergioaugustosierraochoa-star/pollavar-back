@@ -63,6 +63,23 @@ func (a *API) listPredictions(w http.ResponseWriter, req *http.Request) {
 	})
 }
 
+func (a *API) getPredictionSummary(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	summary, err := a.predictions.GetPredictionSummary(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapPredictionSummary(summary),
+	})
+}
+
 func writePredictionError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, domain.ErrInvalidInput):

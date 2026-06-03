@@ -371,6 +371,47 @@ paths:
                 code: pool_not_found
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/predictions/summary:
+    get:
+      tags:
+        - Predictions
+      summary: Consulta el resumen de avance de pronosticos del usuario autenticado.
+      operationId: getPredictionSummary
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Resumen de avance de pronosticos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PredictionSummaryEnvelope"
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/predictions/{match_id}:
     put:
       tags:
@@ -950,6 +991,55 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/Prediction"
+    PredictionSummaryEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/PredictionSummary"
+    PredictionSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - total_matches
+        - predicted_matches
+        - missing_matches
+        - open_matches
+        - closed_matches
+        - scored_matches
+      properties:
+        total_matches:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 72
+        predicted_matches:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 18
+        missing_matches:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 54
+        open_matches:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 60
+        closed_matches:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 12
+        scored_matches:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 0
     Prediction:
       type: object
       additionalProperties: false

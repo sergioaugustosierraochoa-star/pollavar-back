@@ -20,6 +20,15 @@ type Prediction struct {
 	UpdatedAt time.Time
 }
 
+type PredictionSummary struct {
+	TotalMatches     int
+	PredictedMatches int
+	MissingMatches   int
+	OpenMatches      int
+	ClosedMatches    int
+	ScoredMatches    int
+}
+
 type PredictionClosure struct {
 	ID                  string
 	PoolID              string

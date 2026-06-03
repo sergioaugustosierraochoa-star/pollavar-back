@@ -59,6 +59,72 @@ func TestPredictionRepositoryGetMatchErrors(t *testing.T) {
 	}
 }
 
+func TestPredictionRepositoryListMatchesMapsRows(t *testing.T) {
+	startsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
+	rows := &fakePredictionRows{values: [][]any{
+		predictionValues("match-1", "tournament-id", "stage-id", "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "team-south-africa", "South Africa", "RSA", "ZAF", "MEX", "RSA", startsAt, "Mexico City Stadium", "scheduled"),
+		predictionValues("match-2", "tournament-id", "stage-id", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "W1", "W2", nil, nil, "scheduled"),
+	}}
+	db := &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: rows}}
+
+	matches, err := NewPredictionRepository(db).ListMatches(context.Background(), "tournament-id")
+	if err != nil {
+		t.Fatalf("ListMatches returned error: %v", err)
+	}
+
+	if !rows.closed {
+		t.Fatal("ListMatches should close rows")
+	}
+	if !strings.Contains(db.query, "FROM matches m") || len(db.args) != 1 || db.args[0] != "tournament-id" {
+		t.Fatalf("ListMatches query = %q args = %#v", db.query, db.args)
+	}
+	if len(matches) != 2 || matches[0].ID != "match-1" || matches[1].HomeSlot != "W1" || matches[1].MatchNumber != 0 {
+		t.Fatalf("ListMatches returned unexpected matches: %#v", matches)
+	}
+}
+
+func TestPredictionRepositoryListMatchesErrors(t *testing.T) {
+	queryErr := errors.New("query failed")
+	scanErr := errors.New("scan failed")
+	rowsErr := errors.New("rows failed")
+	tests := []struct {
+		name    string
+		db      *fakePredictionQueryer
+		wantErr error
+	}{
+		{
+			name:    "query error",
+			db:      &fakePredictionQueryer{fakeQueryer: fakeQueryer{err: queryErr}},
+			wantErr: queryErr,
+		},
+		{
+			name: "scan error",
+			db: &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: &fakePredictionRows{
+				values:  [][]any{predictionValues("match-1", "tournament-id", "stage-id", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled")},
+				scanErr: scanErr,
+			}}},
+			wantErr: scanErr,
+		},
+		{
+			name: "rows error",
+			db: &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: &fakePredictionRows{
+				values: [][]any{predictionValues("match-1", "tournament-id", "stage-id", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled")},
+				err:    rowsErr,
+			}}},
+			wantErr: rowsErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewPredictionRepository(tt.db).ListMatches(context.Background(), "tournament-id")
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestPredictionRepositoryUpsertMapsPrediction(t *testing.T) {
 	createdAt := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
 	updatedAt := createdAt.Add(time.Hour)

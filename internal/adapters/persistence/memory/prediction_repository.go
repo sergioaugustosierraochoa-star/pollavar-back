@@ -44,6 +44,34 @@ func (r *PredictionRepository) GetMatch(ctx context.Context, tournamentID string
 	return match, nil
 }
 
+func (r *PredictionRepository) ListMatches(ctx context.Context, tournamentID string) ([]domain.Match, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedTournamentID := strings.TrimSpace(tournamentID)
+	matches := make([]domain.Match, 0)
+	for _, match := range r.matches {
+		if match.TournamentID == normalizedTournamentID {
+			matches = append(matches, match)
+		}
+	}
+	sort.Slice(matches, func(i int, j int) bool {
+		if matches[i].MatchNumber != matches[j].MatchNumber {
+			return matches[i].MatchNumber < matches[j].MatchNumber
+		}
+		if !matches[i].StartsAt.Equal(matches[j].StartsAt) {
+			return matches[i].StartsAt.Before(matches[j].StartsAt)
+		}
+		return matches[i].ID < matches[j].ID
+	})
+
+	return slices.Clone(matches), nil
+}
+
 func (r *PredictionRepository) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.Prediction{}, err
