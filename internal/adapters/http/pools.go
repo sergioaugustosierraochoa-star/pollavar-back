@@ -9,17 +9,28 @@ import (
 )
 
 type createPoolRequest struct {
-	TournamentSlug              string `json:"tournament_slug"`
-	Name                        string `json:"name"`
-	Description                 string `json:"description"`
-	EntryFeeCents               int64  `json:"entry_fee_cents"`
-	Currency                    string `json:"currency"`
-	CollectionResponsibleUserID string `json:"collection_responsible_user_id"`
-	PredictionCloseHoursBefore  int    `json:"prediction_close_hours_before"`
+	TournamentSlug              string           `json:"tournament_slug"`
+	Name                        string           `json:"name"`
+	Description                 string           `json:"description"`
+	EntryFeeCents               int64            `json:"entry_fee_cents"`
+	Currency                    string           `json:"currency"`
+	CollectionResponsibleUserID string           `json:"collection_responsible_user_id"`
+	PredictionCloseHoursBefore  int              `json:"prediction_close_hours_before"`
+	Theme                       poolThemeRequest `json:"theme"`
 }
 
 type joinPoolRequest struct {
 	InviteCode string `json:"invite_code"`
+}
+
+type poolThemeRequest struct {
+	DisplayName    string `json:"display_name"`
+	LogoURL        string `json:"logo_url"`
+	BannerURL      string `json:"banner_url"`
+	MascotURL      string `json:"mascot_url"`
+	PrimaryColor   string `json:"primary_color"`
+	SecondaryColor string `json:"secondary_color"`
+	AccentColor    string `json:"accent_color"`
 }
 
 func (a *API) createPool(w http.ResponseWriter, req *http.Request) {
@@ -42,7 +53,16 @@ func (a *API) createPool(w http.ResponseWriter, req *http.Request) {
 		Currency:                    payload.Currency,
 		CollectionResponsibleUserID: payload.CollectionResponsibleUserID,
 		PredictionCloseHoursBefore:  payload.PredictionCloseHoursBefore,
-		CreatedByUserID:             user.ID,
+		Theme: ports.PoolThemeInput{
+			DisplayName:    payload.Theme.DisplayName,
+			LogoURL:        payload.Theme.LogoURL,
+			BannerURL:      payload.Theme.BannerURL,
+			MascotURL:      payload.Theme.MascotURL,
+			PrimaryColor:   payload.Theme.PrimaryColor,
+			SecondaryColor: payload.Theme.SecondaryColor,
+			AccentColor:    payload.Theme.AccentColor,
+		},
+		CreatedByUserID: user.ID,
 	})
 	if err != nil {
 		writePoolError(w, err)

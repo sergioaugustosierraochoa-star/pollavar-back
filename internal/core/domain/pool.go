@@ -15,9 +15,25 @@ type Pool struct {
 	CreatedBy                   string
 	CreatedAt                   time.Time
 	UpdatedAt                   time.Time
+	CurrentUserRole             PoolParticipantRole
+	Theme                       PoolTheme
 	Participants                []PoolParticipant
 	PrizeRules                  []PrizeRule
 	ScoringRules                []ScoringRule
+}
+
+type PoolTheme struct {
+	ID             string
+	PoolID         string
+	DisplayName    string
+	LogoURL        string
+	BannerURL      string
+	MascotURL      string
+	PrimaryColor   string
+	SecondaryColor string
+	AccentColor    string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type PoolParticipantRole string
@@ -39,6 +55,8 @@ type PoolParticipant struct {
 	ID            string
 	PoolID        string
 	UserID        string
+	UserName      string
+	Username      string
 	Role          PoolParticipantRole
 	PaymentStatus PaymentStatus
 	PrizeEligible bool

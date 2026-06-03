@@ -45,9 +45,16 @@ func (r *PoolRepository) Create(ctx context.Context, pool domain.Pool, owner dom
 	if err != nil {
 		return domain.Pool{}, err
 	}
+	themeID, err := newID()
+	if err != nil {
+		return domain.Pool{}, err
+	}
 
 	pool.ID = poolID
 	pool.InviteCode = inviteCode
+	pool.CurrentUserRole = owner.Role
+	pool.Theme.ID = themeID
+	pool.Theme.PoolID = pool.ID
 	owner.ID = participantID
 	owner.PoolID = pool.ID
 	pool.Participants = []domain.PoolParticipant{owner}
@@ -68,8 +75,11 @@ func (r *PoolRepository) ListByUser(ctx context.Context, userID string) ([]domai
 
 	pools := make([]domain.Pool, 0)
 	for _, pool := range r.pools {
-		if hasPoolParticipant(pool, userID) {
-			pools = append(pools, clonePool(pool))
+		if participant, ok := findPoolParticipant(pool, userID); ok {
+			clonedPool := clonePool(pool)
+			clonedPool.CurrentUserRole = participant.Role
+			clonedPool.Participants = []domain.PoolParticipant{participant}
+			pools = append(pools, clonedPool)
 		}
 	}
 	sort.Slice(pools, func(i int, j int) bool {
@@ -88,11 +98,14 @@ func (r *PoolRepository) GetByIDForUser(ctx context.Context, id string, userID s
 	defer r.mu.RUnlock()
 
 	pool, exists := r.pools[strings.TrimSpace(id)]
-	if !exists || !hasPoolParticipant(pool, userID) {
+	participant, ok := findPoolParticipant(pool, userID)
+	if !exists || !ok {
 		return domain.Pool{}, domain.ErrPoolNotFound
 	}
 
-	return clonePool(pool), nil
+	clonedPool := clonePool(pool)
+	clonedPool.CurrentUserRole = participant.Role
+	return clonedPool, nil
 }
 
 func (r *PoolRepository) JoinByInviteCode(ctx context.Context, inviteCode string, userID string, joinedAt time.Time) (domain.Pool, error) {
@@ -109,7 +122,7 @@ func (r *PoolRepository) JoinByInviteCode(ctx context.Context, inviteCode string
 	}
 
 	pool := r.pools[poolID]
-	if !hasPoolParticipant(pool, userID) {
+	if _, ok := findPoolParticipant(pool, userID); !ok {
 		participantID, err := newID()
 		if err != nil {
 			return domain.Pool{}, err
@@ -126,17 +139,25 @@ func (r *PoolRepository) JoinByInviteCode(ctx context.Context, inviteCode string
 		r.pools[pool.ID] = clonePool(pool)
 	}
 
-	return clonePool(pool), nil
+	participant, _ := findPoolParticipant(pool, userID)
+	clonedPool := clonePool(pool)
+	clonedPool.CurrentUserRole = participant.Role
+	return clonedPool, nil
 }
 
 func hasPoolParticipant(pool domain.Pool, userID string) bool {
+	_, ok := findPoolParticipant(pool, userID)
+	return ok
+}
+
+func findPoolParticipant(pool domain.Pool, userID string) (domain.PoolParticipant, bool) {
 	for _, participant := range pool.Participants {
 		if participant.UserID == userID {
-			return true
+			return participant, true
 		}
 	}
 
-	return false
+	return domain.PoolParticipant{}, false
 }
 
 func clonePool(pool domain.Pool) domain.Pool {

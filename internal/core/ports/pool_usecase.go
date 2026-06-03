@@ -14,7 +14,18 @@ type CreatePoolInput struct {
 	Currency                    string
 	CollectionResponsibleUserID string
 	PredictionCloseHoursBefore  int
+	Theme                       PoolThemeInput
 	CreatedByUserID             string
+}
+
+type PoolThemeInput struct {
+	DisplayName    string
+	LogoURL        string
+	BannerURL      string
+	MascotURL      string
+	PrimaryColor   string
+	SecondaryColor string
+	AccentColor    string
 }
 
 type JoinPoolInput struct {

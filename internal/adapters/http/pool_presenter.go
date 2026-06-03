@@ -19,13 +19,31 @@ type poolResponse struct {
 	CreatedBy                   string                    `json:"created_by"`
 	CreatedAt                   time.Time                 `json:"created_at"`
 	UpdatedAt                   time.Time                 `json:"updated_at"`
+	CurrentUserRole             string                    `json:"current_user_role"`
+	Theme                       poolThemeResponse         `json:"theme"`
 	Participants                []poolParticipantResponse `json:"participants"`
+}
+
+type poolThemeResponse struct {
+	ID             string    `json:"id"`
+	PoolID         string    `json:"pool_id"`
+	DisplayName    string    `json:"display_name"`
+	LogoURL        string    `json:"logo_url"`
+	BannerURL      string    `json:"banner_url"`
+	MascotURL      string    `json:"mascot_url"`
+	PrimaryColor   string    `json:"primary_color"`
+	SecondaryColor string    `json:"secondary_color"`
+	AccentColor    string    `json:"accent_color"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 type poolParticipantResponse struct {
 	ID            string    `json:"id"`
 	PoolID        string    `json:"pool_id"`
 	UserID        string    `json:"user_id"`
+	UserName      string    `json:"user_name"`
+	Username      string    `json:"username"`
 	Role          string    `json:"role"`
 	PaymentStatus string    `json:"payment_status"`
 	PrizeEligible bool      `json:"prize_eligible"`
@@ -60,15 +78,44 @@ func mapPool(pool domain.Pool) poolResponse {
 		CreatedBy:                   pool.CreatedBy,
 		CreatedAt:                   pool.CreatedAt,
 		UpdatedAt:                   pool.UpdatedAt,
+		CurrentUserRole:             string(pool.CurrentUserRole),
+		Theme:                       mapPoolTheme(pool.Theme),
 		Participants:                participants,
 	}
 }
 
+func mapPoolTheme(theme domain.PoolTheme) poolThemeResponse {
+	return poolThemeResponse{
+		ID:             theme.ID,
+		PoolID:         theme.PoolID,
+		DisplayName:    theme.DisplayName,
+		LogoURL:        theme.LogoURL,
+		BannerURL:      theme.BannerURL,
+		MascotURL:      theme.MascotURL,
+		PrimaryColor:   theme.PrimaryColor,
+		SecondaryColor: theme.SecondaryColor,
+		AccentColor:    theme.AccentColor,
+		CreatedAt:      theme.CreatedAt,
+		UpdatedAt:      theme.UpdatedAt,
+	}
+}
+
 func mapPoolParticipant(participant domain.PoolParticipant) poolParticipantResponse {
+	username := participant.Username
+	if username == "" {
+		username = participant.UserID
+	}
+	userName := participant.UserName
+	if userName == "" {
+		userName = username
+	}
+
 	return poolParticipantResponse{
 		ID:            participant.ID,
 		PoolID:        participant.PoolID,
 		UserID:        participant.UserID,
+		UserName:      userName,
+		Username:      username,
 		Role:          string(participant.Role),
 		PaymentStatus: string(participant.PaymentStatus),
 		PrizeEligible: participant.PrizeEligible,

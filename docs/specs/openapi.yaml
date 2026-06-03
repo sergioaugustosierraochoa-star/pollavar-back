@@ -685,6 +685,36 @@ components:
           format: int32
           minimum: 0
           example: 6
+        theme:
+          $ref: "#/components/schemas/PoolThemeInput"
+    PoolThemeInput:
+      type: object
+      additionalProperties: false
+      properties:
+        display_name:
+          type: string
+          example: Oficina FC
+        logo_url:
+          type: string
+          example: https://cdn.example.com/logo.png
+        banner_url:
+          type: string
+          example: /assets/world-cup-banner.png
+        mascot_url:
+          type: string
+          example: https://cdn.example.com/mascot.png
+        primary_color:
+          type: string
+          pattern: "^#[0-9A-Fa-f]{3}([0-9A-Fa-f]{3})?$"
+          example: "#0F766E"
+        secondary_color:
+          type: string
+          pattern: "^#[0-9A-Fa-f]{3}([0-9A-Fa-f]{3})?$"
+          example: "#111827"
+        accent_color:
+          type: string
+          pattern: "^#[0-9A-Fa-f]{3}([0-9A-Fa-f]{3})?$"
+          example: "#F59E0B"
     JoinPoolRequest:
       type: object
       additionalProperties: false
@@ -728,6 +758,8 @@ components:
         - created_by
         - created_at
         - updated_at
+        - current_user_role
+        - theme
         - participants
       properties:
         id:
@@ -768,10 +800,67 @@ components:
         updated_at:
           type: string
           format: date-time
+        current_user_role:
+          type: string
+          enum:
+            - participant
+            - pool_admin
+          example: pool_admin
+        theme:
+          $ref: "#/components/schemas/PoolTheme"
         participants:
           type: array
           items:
             $ref: "#/components/schemas/PoolParticipant"
+    PoolTheme:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - display_name
+        - logo_url
+        - banner_url
+        - mascot_url
+        - primary_color
+        - secondary_color
+        - accent_color
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          example: theme-id
+        pool_id:
+          type: string
+          example: pool-id
+        display_name:
+          type: string
+          example: Oficina FC
+        logo_url:
+          type: string
+          example: https://cdn.example.com/logo.png
+        banner_url:
+          type: string
+          example: /assets/world-cup-banner.png
+        mascot_url:
+          type: string
+          example: https://cdn.example.com/mascot.png
+        primary_color:
+          type: string
+          example: "#0F766E"
+        secondary_color:
+          type: string
+          example: "#111827"
+        accent_color:
+          type: string
+          example: "#F59E0B"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
     PoolParticipant:
       type: object
       additionalProperties: false
@@ -779,6 +868,8 @@ components:
         - id
         - pool_id
         - user_id
+        - user_name
+        - username
         - role
         - payment_status
         - prize_eligible
@@ -793,6 +884,12 @@ components:
         user_id:
           type: string
           example: user-id
+        user_name:
+          type: string
+          example: Sergio Sierra
+        username:
+          type: string
+          example: ssierraburit
         role:
           type: string
           enum:

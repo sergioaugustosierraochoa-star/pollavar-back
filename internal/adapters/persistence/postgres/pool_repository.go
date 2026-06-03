@@ -26,6 +26,7 @@ func NewPoolRepository(db PoolQueryer) PoolRepository {
 }
 
 func (r PoolRepository) Create(ctx context.Context, pool domain.Pool, owner domain.PoolParticipant) (domain.Pool, error) {
+	theme := normalizedPoolTheme(pool)
 	createdPool, err := scanPool(r.db.QueryRow(ctx, createPoolQuery,
 		pool.TournamentID,
 		pool.Name,
@@ -43,11 +44,21 @@ func (r PoolRepository) Create(ctx context.Context, pool domain.Pool, owner doma
 		string(owner.PaymentStatus),
 		owner.PrizeEligible,
 		owner.JoinedAt,
+		theme.DisplayName,
+		nullableString(theme.LogoURL),
+		nullableString(theme.BannerURL),
+		nullableString(theme.MascotURL),
+		theme.PrimaryColor,
+		theme.SecondaryColor,
+		theme.AccentColor,
+		theme.CreatedAt,
+		theme.UpdatedAt,
 	))
 	if err != nil {
 		return domain.Pool{}, mapCreatePoolError(err)
 	}
 
+	createdPool.CurrentUserRole = owner.Role
 	return createdPool, nil
 }
 
@@ -70,16 +81,24 @@ func (r PoolRepository) ListByUser(ctx context.Context, userID string) ([]domain
 }
 
 func (r PoolRepository) GetByIDForUser(ctx context.Context, id string, userID string) (domain.Pool, error) {
-	pool, err := scanPool(r.db.QueryRow(ctx, poolByIDForUserQuery, strings.TrimSpace(id), userID))
+	rows, err := r.db.Query(ctx, poolByIDForUserQuery, strings.TrimSpace(id), userID)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return domain.Pool{}, domain.ErrPoolNotFound
-		}
-
 		return domain.Pool{}, err
 	}
+	defer rows.Close()
 
-	return pool, nil
+	pools, err := scanPools(rows)
+	if err != nil {
+		return domain.Pool{}, err
+	}
+	if err := rows.Err(); err != nil {
+		return domain.Pool{}, err
+	}
+	if len(pools) == 0 {
+		return domain.Pool{}, domain.ErrPoolNotFound
+	}
+
+	return pools[0], nil
 }
 
 func (r PoolRepository) JoinByInviteCode(ctx context.Context, inviteCode string, userID string, joinedAt time.Time) (domain.Pool, error) {
@@ -104,11 +123,17 @@ func (r PoolRepository) JoinByInviteCode(ctx context.Context, inviteCode string,
 
 func scanPools(rows Rows) ([]domain.Pool, error) {
 	pools := make([]domain.Pool, 0)
+	poolIndexes := make(map[string]int)
 	for rows.Next() {
 		pool, err := scanPool(rows)
 		if err != nil {
 			return nil, err
 		}
+		if existingIndex, exists := poolIndexes[pool.ID]; exists {
+			pools[existingIndex].Participants = append(pools[existingIndex].Participants, pool.Participants...)
+			continue
+		}
+		poolIndexes[pool.ID] = len(pools)
 		pools = append(pools, pool)
 	}
 
@@ -120,6 +145,7 @@ func scanPool(row Row) (domain.Pool, error) {
 	var participant domain.PoolParticipant
 	var participantRole string
 	var paymentStatus string
+	var currentUserRole string
 
 	err := row.Scan(
 		&pool.ID,
@@ -137,10 +163,24 @@ func scanPool(row Row) (domain.Pool, error) {
 		&participant.ID,
 		&participant.PoolID,
 		&participant.UserID,
+		&participant.UserName,
+		&participant.Username,
 		&participantRole,
 		&paymentStatus,
 		&participant.PrizeEligible,
 		&participant.JoinedAt,
+		&currentUserRole,
+		&pool.Theme.ID,
+		&pool.Theme.PoolID,
+		&pool.Theme.DisplayName,
+		&pool.Theme.LogoURL,
+		&pool.Theme.BannerURL,
+		&pool.Theme.MascotURL,
+		&pool.Theme.PrimaryColor,
+		&pool.Theme.SecondaryColor,
+		&pool.Theme.AccentColor,
+		&pool.Theme.CreatedAt,
+		&pool.Theme.UpdatedAt,
 	)
 	if err != nil {
 		return domain.Pool{}, err
@@ -148,6 +188,7 @@ func scanPool(row Row) (domain.Pool, error) {
 
 	participant.Role = domain.PoolParticipantRole(participantRole)
 	participant.PaymentStatus = domain.PaymentStatus(paymentStatus)
+	pool.CurrentUserRole = domain.PoolParticipantRole(currentUserRole)
 	pool.Participants = []domain.PoolParticipant{participant}
 
 	return pool, nil
@@ -160,6 +201,36 @@ func nullableString(value string) any {
 	}
 
 	return trimmed
+}
+
+func normalizedPoolTheme(pool domain.Pool) domain.PoolTheme {
+	theme := pool.Theme
+	theme.DisplayName = strings.TrimSpace(theme.DisplayName)
+	if theme.DisplayName == "" {
+		theme.DisplayName = pool.Name
+	}
+	theme.LogoURL = strings.TrimSpace(theme.LogoURL)
+	theme.BannerURL = strings.TrimSpace(theme.BannerURL)
+	theme.MascotURL = strings.TrimSpace(theme.MascotURL)
+	theme.PrimaryColor = defaultString(strings.TrimSpace(theme.PrimaryColor), "#0F766E")
+	theme.SecondaryColor = defaultString(strings.TrimSpace(theme.SecondaryColor), "#111827")
+	theme.AccentColor = defaultString(strings.TrimSpace(theme.AccentColor), "#F59E0B")
+	if theme.CreatedAt.IsZero() {
+		theme.CreatedAt = pool.CreatedAt
+	}
+	if theme.UpdatedAt.IsZero() {
+		theme.UpdatedAt = pool.UpdatedAt
+	}
+
+	return theme
+}
+
+func defaultString(value string, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+
+	return value
 }
 
 func mapCreatePoolError(err error) error {
@@ -187,10 +258,24 @@ const poolRowFields = `
     pp.id::text,
     pp.pool_id::text,
     pp.user_id::text,
+    COALESCE(u.name, ''),
+    COALESCE(u.username, ''),
     pp.role,
     pp.payment_status,
     pp.prize_eligible,
-    pp.joined_at
+    pp.joined_at,
+    viewer.role,
+    COALESCE(pt.id::text, ''),
+    COALESCE(pt.pool_id::text, p.id::text),
+    COALESCE(pt.display_name, p.name),
+    COALESCE(pt.logo_url, ''),
+    COALESCE(pt.banner_url, ''),
+    COALESCE(pt.mascot_url, ''),
+    COALESCE(pt.primary_color, '#0F766E'),
+    COALESCE(pt.secondary_color, '#111827'),
+    COALESCE(pt.accent_color, '#F59E0B'),
+    COALESCE(pt.created_at, p.created_at),
+    COALESCE(pt.updated_at, p.updated_at)
 `
 
 const createPoolQuery = `
@@ -211,6 +296,23 @@ WITH created_pool AS (
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
     RETURNING *
 ),
+created_theme AS (
+    INSERT INTO pool_themes (
+        pool_id,
+        display_name,
+        logo_url,
+        banner_url,
+        mascot_url,
+        primary_color,
+        secondary_color,
+        accent_color,
+        created_at,
+        updated_at
+    )
+    SELECT id, $17, $18, $19, $20, $21, $22, $23, $24, $25
+    FROM created_pool
+    RETURNING *
+),
 created_owner AS (
     INSERT INTO pool_participants (
         pool_id,
@@ -227,12 +329,18 @@ created_owner AS (
 SELECT` + poolRowFields + `
 FROM created_pool p
 JOIN created_owner pp ON pp.pool_id = p.id
+JOIN created_owner viewer ON viewer.pool_id = p.id AND viewer.user_id = pp.user_id
+JOIN users u ON u.id = pp.user_id
+LEFT JOIN created_theme pt ON pt.pool_id = p.id
 `
 
 const listPoolsByUserQuery = `
 SELECT` + poolRowFields + `
 FROM pools p
 JOIN pool_participants pp ON pp.pool_id = p.id
+JOIN pool_participants viewer ON viewer.pool_id = p.id AND viewer.user_id = $1
+JOIN users u ON u.id = pp.user_id
+LEFT JOIN pool_themes pt ON pt.pool_id = p.id
 WHERE pp.user_id = $1
 ORDER BY p.created_at DESC, p.name
 `
@@ -240,8 +348,12 @@ ORDER BY p.created_at DESC, p.name
 const poolByIDForUserQuery = `
 SELECT` + poolRowFields + `
 FROM pools p
+JOIN pool_participants viewer ON viewer.pool_id = p.id AND viewer.user_id = $2
 JOIN pool_participants pp ON pp.pool_id = p.id
-WHERE p.id = $1 AND pp.user_id = $2
+JOIN users u ON u.id = pp.user_id
+LEFT JOIN pool_themes pt ON pt.pool_id = p.id
+WHERE p.id = $1
+ORDER BY pp.joined_at ASC
 `
 
 const joinPoolByInviteCodeQuery = `
@@ -266,4 +378,7 @@ joined AS (
 SELECT` + poolRowFields + `
 FROM target_pool p
 JOIN pool_participants pp ON pp.pool_id = p.id AND pp.user_id = $2
+JOIN pool_participants viewer ON viewer.pool_id = p.id AND viewer.user_id = $2
+JOIN users u ON u.id = pp.user_id
+LEFT JOIN pool_themes pt ON pt.pool_id = p.id
 `

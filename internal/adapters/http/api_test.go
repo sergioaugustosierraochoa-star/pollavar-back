@@ -157,7 +157,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/auth/me", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments", "", nil, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments/fifa-world-cup-2026", "", nil, http.StatusOK)
-	assertStatus(t, handler, http.MethodPost, "/api/v1/pools", `{"tournament_slug":"fifa-world-cup-2026","name":"Mundial","description":"Oficina","entry_fee_cents":5000000,"currency":"COP","collection_responsible_user_id":"collector-id","prediction_close_hours_before":6}`, map[string]string{"Authorization": "Bearer token"}, http.StatusCreated)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/pools", `{"tournament_slug":"fifa-world-cup-2026","name":"Mundial","description":"Oficina","entry_fee_cents":5000000,"currency":"COP","collection_responsible_user_id":"collector-id","prediction_close_hours_before":6,"theme":{"display_name":"Oficina FC","logo_url":"https://cdn.example.com/logo.png","banner_url":"/assets/banner.png","mascot_url":"","primary_color":"#0F766E","secondary_color":"#111827","accent_color":"#F59E0B"}}`, map[string]string{"Authorization": "Bearer token"}, http.StatusCreated)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"ABC123"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -173,6 +173,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 	}
 	if createPoolInput.Name != "Mundial" || createPoolInput.CreatedByUserID != "user-id" || createPoolInput.PredictionCloseHoursBefore != 6 {
 		t.Fatalf("create pool input not forwarded: %#v", createPoolInput)
+	}
+	if createPoolInput.Theme.DisplayName != "Oficina FC" || createPoolInput.Theme.LogoURL != "https://cdn.example.com/logo.png" {
+		t.Fatalf("create pool theme input not forwarded: %#v", createPoolInput.Theme)
 	}
 	if listPoolsUserID != "user-id" {
 		t.Fatalf("list pools user id = %q, want user-id", listPoolsUserID)
@@ -494,11 +497,27 @@ func testPool(now time.Time) domain.Pool {
 		CreatedBy:                   "user-id",
 		CreatedAt:                   now,
 		UpdatedAt:                   now,
+		CurrentUserRole:             domain.PoolParticipantRoleAdmin,
+		Theme: domain.PoolTheme{
+			ID:             "theme-id",
+			PoolID:         "pool-id",
+			DisplayName:    "Oficina FC",
+			LogoURL:        "https://cdn.example.com/logo.png",
+			BannerURL:      "/assets/banner.png",
+			MascotURL:      "",
+			PrimaryColor:   "#0F766E",
+			SecondaryColor: "#111827",
+			AccentColor:    "#F59E0B",
+			CreatedAt:      now,
+			UpdatedAt:      now,
+		},
 		Participants: []domain.PoolParticipant{
 			{
 				ID:            "participant-id",
 				PoolID:        "pool-id",
 				UserID:        "user-id",
+				UserName:      "Admin",
+				Username:      "admin",
 				Role:          domain.PoolParticipantRoleAdmin,
 				PaymentStatus: domain.PaymentStatusPending,
 				PrizeEligible: true,

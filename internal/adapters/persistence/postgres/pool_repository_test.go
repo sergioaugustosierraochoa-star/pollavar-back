@@ -49,6 +49,17 @@ func TestPoolRepositoryCreateMapsPool(t *testing.T) {
 		CreatedBy:                   "user-id",
 		CreatedAt:                   now,
 		UpdatedAt:                   now,
+		Theme: domain.PoolTheme{
+			DisplayName:    "Oficina FC",
+			LogoURL:        "https://cdn.example.com/logo.png",
+			BannerURL:      "/assets/banner.png",
+			MascotURL:      "",
+			PrimaryColor:   "#0F766E",
+			SecondaryColor: "#111827",
+			AccentColor:    "#F59E0B",
+			CreatedAt:      now,
+			UpdatedAt:      now,
+		},
 	}, domain.PoolParticipant{
 		UserID:        "user-id",
 		Role:          domain.PoolParticipantRoleAdmin,
@@ -60,13 +71,13 @@ func TestPoolRepositoryCreateMapsPool(t *testing.T) {
 		t.Fatalf("Create returned error: %v", err)
 	}
 
-	if pool.ID != "pool-id" || pool.Participants[0].Role != domain.PoolParticipantRoleAdmin {
+	if pool.ID != "pool-id" || pool.Participants[0].Role != domain.PoolParticipantRoleAdmin || pool.CurrentUserRole != domain.PoolParticipantRoleAdmin {
 		t.Fatalf("Create returned unexpected pool: %#v", pool)
 	}
 	if !strings.Contains(db.queryRow, "INSERT INTO pools") {
 		t.Fatalf("Create query = %q, want insert pools", db.queryRow)
 	}
-	if len(db.queryRowArgs) != 16 || db.queryRowArgs[2] != "Oficina" || db.queryRowArgs[6] != "user-id" {
+	if len(db.queryRowArgs) != 25 || db.queryRowArgs[2] != "Oficina" || db.queryRowArgs[6] != "user-id" || db.queryRowArgs[16] != "Oficina FC" {
 		t.Fatalf("Create args = %#v", db.queryRowArgs)
 	}
 }
@@ -90,7 +101,10 @@ func TestPoolRepositoryCreateUsesNilForBlankOptionalFields(t *testing.T) {
 		t.Fatalf("Create returned error: %v", err)
 	}
 	if db.queryRowArgs[2] != nil || db.queryRowArgs[6] != nil || db.queryRowArgs[8] != nil {
-		t.Fatalf("Create should send nil optional fields, args=%#v", db.queryRowArgs)
+		t.Fatalf("Create should send nil optional pool fields, args=%#v", db.queryRowArgs)
+	}
+	if db.queryRowArgs[16] != "Mundial" || db.queryRowArgs[20] != "#0F766E" || db.queryRowArgs[21] != "#111827" || db.queryRowArgs[22] != "#F59E0B" {
+		t.Fatalf("Create should send default theme fields, args=%#v", db.queryRowArgs)
 	}
 }
 
@@ -167,42 +181,50 @@ func TestPoolRepositoryListByUserErrors(t *testing.T) {
 
 func TestPoolRepositoryGetByIDForUserMapsPool(t *testing.T) {
 	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
-	db := &fakePoolQueryer{row: poolRow(
-		"pool-id", "tournament-id", "Mundial", "Oficina", "ABC123", int64(5000000), "COP", "user-id", 6, "user-id", now, now,
-		"participant-id", "pool-id", "user-id", "pool_admin", "pending", true, now,
-	)}
+	db := &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{
+		poolValues("pool-id", "tournament-id", "Mundial", "Oficina", "ABC123", int64(5000000), "COP", "user-id", 6, "user-id", now, now, "participant-owner", "pool-id", "user-id", "Admin", "admin", "pool_admin", "pending", true, now, "pool_admin", "theme-id", "pool-id", "Oficina FC", "https://cdn.example.com/logo.png", "/assets/banner.png", "", "#0F766E", "#111827", "#F59E0B", now, now),
+		poolValues("pool-id", "tournament-id", "Mundial", "Oficina", "ABC123", int64(5000000), "COP", "user-id", 6, "user-id", now, now, "participant-guest", "pool-id", "guest-id", "Invitado", "guest", "participant", "confirmed", true, now.Add(time.Minute), "pool_admin", "theme-id", "pool-id", "Oficina FC", "https://cdn.example.com/logo.png", "/assets/banner.png", "", "#0F766E", "#111827", "#F59E0B", now, now),
+	}}}
 
 	pool, err := NewPoolRepository(db).GetByIDForUser(context.Background(), " pool-id ", "user-id")
 	if err != nil {
 		t.Fatalf("GetByIDForUser returned error: %v", err)
 	}
-	if pool.ID != "pool-id" || pool.Participants[0].UserID != "user-id" {
+	if pool.ID != "pool-id" || pool.CurrentUserRole != domain.PoolParticipantRoleAdmin || len(pool.Participants) != 2 {
 		t.Fatalf("GetByIDForUser returned unexpected pool: %#v", pool)
 	}
-	if !strings.Contains(db.queryRow, "WHERE p.id = $1 AND pp.user_id = $2") {
-		t.Fatalf("GetByIDForUser query = %q", db.queryRow)
+	if pool.Theme.DisplayName != "Oficina FC" || pool.Theme.LogoURL != "https://cdn.example.com/logo.png" {
+		t.Fatalf("GetByIDForUser returned unexpected theme: %#v", pool.Theme)
 	}
-	if len(db.queryRowArgs) != 2 || db.queryRowArgs[0] != "pool-id" || db.queryRowArgs[1] != "user-id" {
-		t.Fatalf("GetByIDForUser args = %#v", db.queryRowArgs)
+	if pool.Participants[1].UserName != "Invitado" || pool.Participants[1].Username != "guest" {
+		t.Fatalf("GetByIDForUser returned unexpected participants: %#v", pool.Participants)
+	}
+	if !strings.Contains(db.query, "JOIN pool_participants viewer") {
+		t.Fatalf("GetByIDForUser query = %q", db.query)
+	}
+	if len(db.queryArgs) != 2 || db.queryArgs[0] != "pool-id" || db.queryArgs[1] != "user-id" {
+		t.Fatalf("GetByIDForUser args = %#v", db.queryArgs)
 	}
 }
 
 func TestPoolRepositoryGetByIDForUserErrors(t *testing.T) {
 	queryErr := errors.New("query failed")
+	rowsErr := errors.New("rows failed")
+	scanErr := errors.New("scan failed")
 	tests := []struct {
 		name    string
-		rowErr  error
+		db      *fakePoolQueryer
 		wantErr error
 	}{
-		{name: "not found", rowErr: pgx.ErrNoRows, wantErr: domain.ErrPoolNotFound},
-		{name: "query error", rowErr: queryErr, wantErr: queryErr},
+		{name: "not found", db: &fakePoolQueryer{rows: &fakePoolRows{}}, wantErr: domain.ErrPoolNotFound},
+		{name: "query error", db: &fakePoolQueryer{queryErr: queryErr}, wantErr: queryErr},
+		{name: "scan error", db: &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{poolValues()}, scanErr: scanErr}}, wantErr: scanErr},
+		{name: "rows error", db: &fakePoolQueryer{rows: &fakePoolRows{err: rowsErr}}, wantErr: rowsErr},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db := &fakePoolQueryer{row: fakePoolRow{err: tt.rowErr}}
-
-			_, err := NewPoolRepository(db).GetByIDForUser(context.Background(), "pool-id", "user-id")
+			_, err := NewPoolRepository(tt.db).GetByIDForUser(context.Background(), "pool-id", "user-id")
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("GetByIDForUser error = %v, want %v", err, tt.wantErr)
 			}
@@ -314,7 +336,7 @@ type fakePoolRow struct {
 }
 
 func poolRow(values ...any) fakePoolRow {
-	return fakePoolRow{values: values}
+	return fakePoolRow{values: poolValues(values...)}
 }
 
 func (f fakePoolRow) Scan(dest ...any) error {
@@ -326,7 +348,34 @@ func (f fakePoolRow) Scan(dest ...any) error {
 }
 
 func poolValues(values ...any) []any {
-	return values
+	if len(values) != 19 {
+		return values
+	}
+
+	now := values[10].(time.Time)
+	expanded := make([]any, 0, 33)
+	expanded = append(expanded, values[:15]...)
+	expanded = append(expanded,
+		"Participant",
+		"participant",
+		values[15],
+		values[16],
+		values[17],
+		values[18],
+		values[15],
+		"theme-id",
+		values[0],
+		values[2],
+		"",
+		"",
+		"",
+		"#0F766E",
+		"#111827",
+		"#F59E0B",
+		now,
+		now,
+	)
+	return expanded
 }
 
 func assignPoolValues(dest []any, values []any) {

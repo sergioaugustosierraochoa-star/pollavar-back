@@ -35,6 +35,14 @@ func TestPoolRepositoryCreateAndRead(t *testing.T) {
 		InviteCode:   " abc123 ",
 		Currency:     "COP",
 		CreatedAt:    firstCreatedAt,
+		Theme: domain.PoolTheme{
+			DisplayName:    "Oficina FC",
+			PrimaryColor:   "#0F766E",
+			SecondaryColor: "#111827",
+			AccentColor:    "#F59E0B",
+			CreatedAt:      firstCreatedAt,
+			UpdatedAt:      firstCreatedAt,
+		},
 		PrizeRules:   []domain.PrizeRule{{Type: "position", Position: 1}},
 		ScoringRules: []domain.ScoringRule{{Code: "exact", Points: 3, Enabled: true}},
 	}, domain.PoolParticipant{
@@ -52,6 +60,9 @@ func TestPoolRepositoryCreateAndRead(t *testing.T) {
 	}
 	if len(firstPool.Participants) != 1 || firstPool.Participants[0].PoolID != firstPool.ID {
 		t.Fatalf("Create returned unexpected participants: %#v", firstPool.Participants)
+	}
+	if firstPool.CurrentUserRole != domain.PoolParticipantRoleAdmin || firstPool.Theme.PoolID != firstPool.ID || firstPool.Theme.ID == "" {
+		t.Fatalf("Create returned unexpected detail metadata: %#v", firstPool)
 	}
 
 	secondPool, err := repository.Create(context.Background(), domain.Pool{
@@ -71,6 +82,9 @@ func TestPoolRepositoryCreateAndRead(t *testing.T) {
 	if len(pools) != 2 || pools[0].ID != secondPool.ID || pools[1].ID != firstPool.ID {
 		t.Fatalf("ListByUser returned unexpected pools: %#v", pools)
 	}
+	if len(pools[1].Participants) != 1 || pools[1].CurrentUserRole != domain.PoolParticipantRoleAdmin {
+		t.Fatalf("ListByUser should include current membership only, got %#v", pools[1])
+	}
 
 	found, err := repository.GetByIDForUser(context.Background(), firstPool.ID, "user-id")
 	if err != nil {
@@ -78,6 +92,9 @@ func TestPoolRepositoryCreateAndRead(t *testing.T) {
 	}
 	if found.ID != firstPool.ID || found.PrizeRules[0].Position != 1 || found.ScoringRules[0].Code != "exact" {
 		t.Fatalf("GetByIDForUser returned unexpected pool: %#v", found)
+	}
+	if found.Theme.DisplayName != "Oficina FC" || found.CurrentUserRole != domain.PoolParticipantRoleAdmin {
+		t.Fatalf("GetByIDForUser returned unexpected theme or role: %#v", found)
 	}
 
 	found.Participants[0].UserID = "mutated"
@@ -113,6 +130,7 @@ func TestPoolRepositoryCreateReturnsRandomErrors(t *testing.T) {
 	}{
 		{name: "pool id", remaining: 0},
 		{name: "participant id", remaining: 1},
+		{name: "theme id", remaining: 2},
 	}
 
 	for _, tt := range tests {
@@ -169,6 +187,9 @@ func TestPoolRepositoryJoinByInviteCode(t *testing.T) {
 	}
 	if joinedPool.ID != pool.ID || len(joinedPool.Participants) != 2 {
 		t.Fatalf("JoinByInviteCode returned unexpected pool: %#v", joinedPool)
+	}
+	if joinedPool.CurrentUserRole != domain.PoolParticipantRoleParticipant {
+		t.Fatalf("JoinByInviteCode returned unexpected current role: %#v", joinedPool)
 	}
 	participant := joinedPool.Participants[1]
 	if participant.ID == "" || participant.PoolID != pool.ID || participant.UserID != "user-id" || !participant.JoinedAt.Equal(joinedAt) {

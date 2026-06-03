@@ -6,6 +6,7 @@ import (
 	"encoding/base32"
 	"errors"
 	"io"
+	"net/url"
 	"strings"
 	"time"
 
@@ -73,6 +74,12 @@ func (s PoolService) CreatePool(ctx context.Context, input ports.CreatePoolInput
 			CreatedAt:                   now,
 			UpdatedAt:                   now,
 		}
+		theme, err := buildPoolTheme(input.Theme, name, now)
+		if err != nil {
+			return domain.Pool{}, err
+		}
+		pool.Theme = theme
+
 		owner := domain.PoolParticipant{
 			UserID:        createdBy,
 			Role:          domain.PoolParticipantRoleAdmin,
@@ -133,6 +140,75 @@ func normalizePoolCurrency(value string) string {
 
 func normalizeInviteCode(value string) string {
 	return strings.ToUpper(strings.TrimSpace(value))
+}
+
+func buildPoolTheme(input ports.PoolThemeInput, poolName string, now time.Time) (domain.PoolTheme, error) {
+	theme := domain.PoolTheme{
+		DisplayName:    strings.TrimSpace(input.DisplayName),
+		LogoURL:        strings.TrimSpace(input.LogoURL),
+		BannerURL:      strings.TrimSpace(input.BannerURL),
+		MascotURL:      strings.TrimSpace(input.MascotURL),
+		PrimaryColor:   normalizeThemeColor(input.PrimaryColor, "#0F766E"),
+		SecondaryColor: normalizeThemeColor(input.SecondaryColor, "#111827"),
+		AccentColor:    normalizeThemeColor(input.AccentColor, "#F59E0B"),
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if theme.DisplayName == "" {
+		theme.DisplayName = poolName
+	}
+	if strings.ContainsAny(theme.DisplayName, "<>") {
+		return domain.PoolTheme{}, domain.ErrInvalidInput
+	}
+	if !isValidThemeColor(theme.PrimaryColor) || !isValidThemeColor(theme.SecondaryColor) || !isValidThemeColor(theme.AccentColor) {
+		return domain.PoolTheme{}, domain.ErrInvalidInput
+	}
+	if !isValidThemeAssetURL(theme.LogoURL) || !isValidThemeAssetURL(theme.BannerURL) || !isValidThemeAssetURL(theme.MascotURL) {
+		return domain.PoolTheme{}, domain.ErrInvalidInput
+	}
+
+	return theme, nil
+}
+
+func normalizeThemeColor(value string, fallback string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return fallback
+	}
+
+	return strings.ToUpper(trimmed)
+}
+
+func isValidThemeColor(value string) bool {
+	if len(value) != 4 && len(value) != 7 {
+		return false
+	}
+	if value[0] != '#' {
+		return false
+	}
+	for _, char := range value[1:] {
+		if (char < '0' || char > '9') && (char < 'A' || char > 'F') {
+			return false
+		}
+	}
+
+	return true
+}
+
+func isValidThemeAssetURL(value string) bool {
+	if value == "" {
+		return true
+	}
+	if strings.HasPrefix(value, "/") {
+		return !strings.HasPrefix(value, "//")
+	}
+
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return false
+	}
+
+	return (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != ""
 }
 
 func newInviteCode() (string, error) {
