@@ -1,0 +1,13 @@
+package ports
+
+import (
+	"context"
+
+	"pollavar-back/internal/core/domain"
+)
+
+type PredictionRepository interface {
+	GetMatch(ctx context.Context, tournamentID string, matchID string) (domain.Match, error)
+	Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error)
+	ListByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error)
+}

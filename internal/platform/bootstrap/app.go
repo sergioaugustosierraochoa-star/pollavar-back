@@ -25,7 +25,7 @@ type App struct {
 
 func NewApp(ctx context.Context, cfg config.Config) (App, error) {
 	passwordHasher := security.NewPBKDF2PasswordHasher()
-	userRepository, sessionRepository, tournamentRepository, poolRepository, closeRepository, err := newRepositories(ctx, cfg)
+	userRepository, sessionRepository, tournamentRepository, poolRepository, predictionRepository, closeRepository, err := newRepositories(ctx, cfg)
 	if err != nil {
 		return App{}, err
 	}
@@ -33,25 +33,26 @@ func NewApp(ctx context.Context, cfg config.Config) (App, error) {
 	authService := usecases.NewAuthService(userRepository, sessionRepository, passwordHasher)
 	tournamentService := usecases.NewTournamentService(tournamentRepository)
 	poolService := usecases.NewPoolService(poolRepository, tournamentRepository)
+	predictionService := usecases.NewPredictionService(poolRepository, predictionRepository)
 
 	return App{
-		Handler: httpadapter.NewAPI(cfg, authService, tournamentService, poolService),
+		Handler: httpadapter.NewAPI(cfg, authService, tournamentService, poolService, predictionService),
 		Close:   closeRepository,
 	}, nil
 }
 
-func newRepositories(ctx context.Context, cfg config.Config) (ports.UserRepository, ports.SessionRepository, ports.TournamentRepository, ports.PoolRepository, func(), error) {
+func newRepositories(ctx context.Context, cfg config.Config) (ports.UserRepository, ports.SessionRepository, ports.TournamentRepository, ports.PoolRepository, ports.PredictionRepository, func(), error) {
 	if strings.TrimSpace(cfg.DatabaseURL) == "" {
-		return memory.NewUserRepository(), memory.NewSessionRepository(), memory.NewTournamentRepository(), memory.NewPoolRepository(), func() {}, nil
+		return memory.NewUserRepository(), memory.NewSessionRepository(), memory.NewTournamentRepository(), memory.NewPoolRepository(), memory.NewPredictionRepository(), func() {}, nil
 	}
 
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
-		return nil, nil, nil, nil, nil, fmt.Errorf("create postgres pool: %w", err)
+		return nil, nil, nil, nil, nil, nil, fmt.Errorf("create postgres pool: %w", err)
 	}
 
 	queryer := pgxPoolQueryer{pool: pool}
-	return postgres.NewUserRepository(queryer), postgres.NewSessionRepository(queryer), postgres.NewTournamentRepository(queryer), postgres.NewPoolRepository(queryer), pool.Close, nil
+	return postgres.NewUserRepository(queryer), postgres.NewSessionRepository(queryer), postgres.NewTournamentRepository(queryer), postgres.NewPoolRepository(queryer), postgres.NewPredictionRepository(queryer), pool.Close, nil
 }
 
 type pgxPool interface {

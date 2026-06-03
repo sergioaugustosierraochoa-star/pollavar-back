@@ -96,6 +96,25 @@ func (s poolUseCaseStub) JoinPool(ctx context.Context, input ports.JoinPoolInput
 	return s.join(ctx, input)
 }
 
+type predictionUseCaseStub struct {
+	save func(context.Context, ports.SaveMatchPredictionInput) (domain.Prediction, error)
+	list func(context.Context, string, string) ([]domain.Prediction, error)
+}
+
+func (s predictionUseCaseStub) SaveMatchPrediction(ctx context.Context, input ports.SaveMatchPredictionInput) (domain.Prediction, error) {
+	if s.save == nil {
+		return domain.Prediction{}, errors.New("unexpected save prediction")
+	}
+	return s.save(ctx, input)
+}
+
+func (s predictionUseCaseStub) ListUserPredictions(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error) {
+	if s.list == nil {
+		return nil, errors.New("unexpected list predictions")
+	}
+	return s.list(ctx, poolID, userID)
+}
+
 func TestAPISuccessRoutes(t *testing.T) {
 	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
 	var registerInput ports.RegisterUserInput
@@ -106,6 +125,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var getPoolID string
 	var getPoolUserID string
 	var joinPoolInput ports.JoinPoolInput
+	var savePredictionInput ports.SaveMatchPredictionInput
+	var listPredictionsPoolID string
+	var listPredictionsUserID string
 
 	handler := NewAPI(config.Config{AppEnv: "test"}, authUseCaseStub{
 		register: func(_ context.Context, input ports.RegisterUserInput) (ports.AuthResult, error) {
@@ -148,6 +170,16 @@ func TestAPISuccessRoutes(t *testing.T) {
 			joinPoolInput = input
 			return testPool(now), nil
 		},
+	}, predictionUseCaseStub{
+		save: func(_ context.Context, input ports.SaveMatchPredictionInput) (domain.Prediction, error) {
+			savePredictionInput = input
+			return testPrediction(now), nil
+		},
+		list: func(_ context.Context, poolID string, userID string) ([]domain.Prediction, error) {
+			listPredictionsPoolID = poolID
+			listPredictionsUserID = userID
+			return []domain.Prediction{testPrediction(now)}, nil
+		},
 	})
 
 	assertPing(t, handler)
@@ -161,6 +193,8 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"ABC123"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/predictions/match-id", `{"home_score":2,"away_score":1}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 
 	if registerInput.Username != "admin" || registerInput.Email != "admin@example.com" {
 		t.Fatalf("register input not forwarded: %#v", registerInput)
@@ -185,6 +219,12 @@ func TestAPISuccessRoutes(t *testing.T) {
 	}
 	if joinPoolInput.InviteCode != "ABC123" || joinPoolInput.UserID != "user-id" {
 		t.Fatalf("join pool input not forwarded: %#v", joinPoolInput)
+	}
+	if savePredictionInput.PoolID != "pool-id" || savePredictionInput.UserID != "user-id" || savePredictionInput.MatchID != "match-id" || savePredictionInput.HomeScore != 2 || savePredictionInput.AwayScore != 1 {
+		t.Fatalf("save prediction input not forwarded: %#v", savePredictionInput)
+	}
+	if listPredictionsPoolID != "pool-id" || listPredictionsUserID != "user-id" {
+		t.Fatalf("list predictions input = %q/%q, want pool-id/user-id", listPredictionsPoolID, listPredictionsUserID)
 	}
 }
 
@@ -222,6 +262,13 @@ func TestAPIErrorRoutes(t *testing.T) {
 		join: func(context.Context, ports.JoinPoolInput) (domain.Pool, error) {
 			return domain.Pool{}, domain.ErrPoolNotFound
 		},
+	}, predictionUseCaseStub{
+		save: func(context.Context, ports.SaveMatchPredictionInput) (domain.Prediction, error) {
+			return domain.Prediction{}, domain.ErrUnauthorized
+		},
+		list: func(context.Context, string, string) ([]domain.Prediction, error) {
+			return nil, domain.ErrUnauthorized
+		},
 	})
 
 	assertStatus(t, handler, http.MethodPost, "/api/v1/auth/register", "{", nil, http.StatusBadRequest)
@@ -236,6 +283,8 @@ func TestAPIErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"ABC123"}`, nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/predictions/match-id", `{"home_score":1,"away_score":0}`, nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions", "", nil, http.StatusUnauthorized)
 }
 
 func TestAPIPoolErrorRoutes(t *testing.T) {
@@ -270,6 +319,13 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 		join: func(context.Context, ports.JoinPoolInput) (domain.Pool, error) {
 			return domain.Pool{}, domain.ErrPoolNotFound
 		},
+	}, predictionUseCaseStub{
+		save: func(context.Context, ports.SaveMatchPredictionInput) (domain.Prediction, error) {
+			return domain.Prediction{}, domain.ErrPoolNotFound
+		},
+		list: func(context.Context, string, string) ([]domain.Prediction, error) {
+			return nil, domain.ErrPoolNotFound
+		},
 	})
 
 	headers := map[string]string{"Authorization": "Bearer token"}
@@ -279,6 +335,10 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/missing", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", "{", headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"missing"}`, headers, http.StatusNotFound)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/predictions/match-id", "{", headers, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/predictions/match-id", `{"home_score":1}`, headers, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/predictions/match-id", `{"home_score":1,"away_score":0}`, headers, http.StatusNotFound)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions", "", headers, http.StatusNotFound)
 }
 
 func TestWriteAuthError(t *testing.T) {
@@ -317,6 +377,30 @@ func TestWritePoolError(t *testing.T) {
 	for _, tt := range tests {
 		recorder := httptest.NewRecorder()
 		writePoolError(recorder, tt.err)
+		if recorder.Code != tt.status {
+			t.Fatalf("status = %d, want %d", recorder.Code, tt.status)
+		}
+		assertErrorCode(t, recorder.Body.String(), tt.code)
+	}
+}
+
+func TestWritePredictionError(t *testing.T) {
+	tests := []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{err: domain.ErrInvalidInput, status: http.StatusBadRequest, code: "invalid_input"},
+		{err: domain.ErrUnauthorized, status: http.StatusUnauthorized, code: "unauthorized"},
+		{err: domain.ErrPoolNotFound, status: http.StatusNotFound, code: "pool_not_found"},
+		{err: domain.ErrMatchNotFound, status: http.StatusNotFound, code: "match_not_found"},
+		{err: domain.ErrPredictionClosed, status: http.StatusConflict, code: "prediction_closed"},
+		{err: errors.New("other"), status: http.StatusInternalServerError, code: "internal_error"},
+	}
+
+	for _, tt := range tests {
+		recorder := httptest.NewRecorder()
+		writePredictionError(recorder, tt.err)
 		if recorder.Code != tt.status {
 			t.Fatalf("status = %d, want %d", recorder.Code, tt.status)
 		}
@@ -394,7 +478,7 @@ func assertCORSHeaders(t *testing.T, recorder *httptest.ResponseRecorder, origin
 	if recorder.Header().Get("Access-Control-Allow-Origin") != origin {
 		t.Fatalf("allow-origin = %q, want %q", recorder.Header().Get("Access-Control-Allow-Origin"), origin)
 	}
-	if recorder.Header().Get("Access-Control-Allow-Methods") != "GET, POST, OPTIONS" {
+	if recorder.Header().Get("Access-Control-Allow-Methods") != "GET, POST, PUT, OPTIONS" {
 		t.Fatalf("allow-methods = %q", recorder.Header().Get("Access-Control-Allow-Methods"))
 	}
 	if recorder.Header().Get("Access-Control-Allow-Headers") != "Authorization, Content-Type" {
@@ -541,5 +625,18 @@ func testPool(now time.Time) domain.Pool {
 				JoinedAt:      now,
 			},
 		},
+	}
+}
+
+func testPrediction(now time.Time) domain.Prediction {
+	return domain.Prediction{
+		ID:        "prediction-id",
+		PoolID:    "pool-id",
+		UserID:    "user-id",
+		MatchID:   "match-id",
+		HomeScore: 2,
+		AwayScore: 1,
+		CreatedAt: now,
+		UpdatedAt: now,
 	}
 }

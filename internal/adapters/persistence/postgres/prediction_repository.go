@@ -1,0 +1,244 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"pollavar-back/internal/core/domain"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+type PredictionQueryer interface {
+	Queryer
+	AuthQueryer
+}
+
+type PredictionRepository struct {
+	db PredictionQueryer
+}
+
+func NewPredictionRepository(db PredictionQueryer) PredictionRepository {
+	return PredictionRepository{db: db}
+}
+
+func (r PredictionRepository) GetMatch(ctx context.Context, tournamentID string, matchID string) (domain.Match, error) {
+	match, err := scanPredictionMatch(r.db.QueryRow(ctx, predictionMatchByIDQuery, tournamentID, matchID))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.Match{}, domain.ErrMatchNotFound
+		}
+
+		return domain.Match{}, err
+	}
+
+	return match, nil
+}
+
+func (r PredictionRepository) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
+	savedPrediction, err := scanPrediction(r.db.QueryRow(ctx, upsertPredictionQuery,
+		prediction.PoolID,
+		prediction.UserID,
+		prediction.MatchID,
+		prediction.HomeScore,
+		prediction.AwayScore,
+		prediction.CreatedAt,
+		prediction.UpdatedAt,
+	))
+	if err != nil {
+		return domain.Prediction{}, mapPredictionWriteError(err)
+	}
+
+	return savedPrediction, nil
+}
+
+func (r PredictionRepository) ListByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error) {
+	rows, err := r.db.Query(ctx, predictionsByPoolUserQuery, poolID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	predictions, err := scanPredictions(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return predictions, nil
+}
+
+func scanPredictions(rows Rows) ([]domain.Prediction, error) {
+	predictions := make([]domain.Prediction, 0)
+	for rows.Next() {
+		prediction, err := scanPrediction(rows)
+		if err != nil {
+			return nil, err
+		}
+		predictions = append(predictions, prediction)
+	}
+
+	return predictions, nil
+}
+
+func scanPrediction(row Row) (domain.Prediction, error) {
+	var prediction domain.Prediction
+	err := row.Scan(
+		&prediction.ID,
+		&prediction.PoolID,
+		&prediction.UserID,
+		&prediction.MatchID,
+		&prediction.HomeScore,
+		&prediction.AwayScore,
+		&prediction.CreatedAt,
+		&prediction.UpdatedAt,
+	)
+	if err != nil {
+		return domain.Prediction{}, err
+	}
+
+	return prediction, nil
+}
+
+func scanPredictionMatch(row Row) (domain.Match, error) {
+	var match domain.Match
+	var groupID sql.NullString
+	var groupName sql.NullString
+	var matchNumber sql.NullInt64
+	var homeTeamID sql.NullString
+	var homeTeamName sql.NullString
+	var homeTeamShortName sql.NullString
+	var homeTeamCountryCode sql.NullString
+	var awayTeamID sql.NullString
+	var awayTeamName sql.NullString
+	var awayTeamShortName sql.NullString
+	var awayTeamCountryCode sql.NullString
+	var homeSlot sql.NullString
+	var awaySlot sql.NullString
+	var startsAt sql.NullTime
+	var venue sql.NullString
+
+	err := row.Scan(
+		&match.ID,
+		&match.TournamentID,
+		&match.StageID,
+		&groupID,
+		&groupName,
+		&matchNumber,
+		&homeTeamID,
+		&homeTeamName,
+		&homeTeamShortName,
+		&homeTeamCountryCode,
+		&awayTeamID,
+		&awayTeamName,
+		&awayTeamShortName,
+		&awayTeamCountryCode,
+		&homeSlot,
+		&awaySlot,
+		&startsAt,
+		&venue,
+		&match.Status,
+	)
+	if err != nil {
+		return domain.Match{}, err
+	}
+
+	match.GroupID = stringValue(groupID)
+	match.GroupName = stringValue(groupName)
+	match.MatchNumber = intValue(matchNumber)
+	match.HomeTeam = teamValue(homeTeamID, homeTeamName, homeTeamShortName, homeTeamCountryCode)
+	match.AwayTeam = teamValue(awayTeamID, awayTeamName, awayTeamShortName, awayTeamCountryCode)
+	match.HomeSlot = stringValue(homeSlot)
+	match.AwaySlot = stringValue(awaySlot)
+	match.StartsAt = timeValue(startsAt)
+	match.Venue = stringValue(venue)
+
+	return match, nil
+}
+
+func mapPredictionWriteError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+		return domain.ErrInvalidInput
+	}
+
+	return err
+}
+
+const predictionRowFields = `
+    id::text,
+    pool_id::text,
+    user_id::text,
+    match_id::text,
+    home_score,
+    away_score,
+    created_at,
+    updated_at
+`
+
+const predictionMatchByIDQuery = `
+SELECT
+    m.id::text,
+    m.tournament_id::text,
+    m.stage_id::text,
+    m.group_id::text,
+    g.name,
+    m.match_number,
+    ht.id::text,
+    ht.name,
+    ht.short_name,
+    ht.country_code,
+    at.id::text,
+    at.name,
+    at.short_name,
+    at.country_code,
+    m.home_slot,
+    m.away_slot,
+    m.starts_at,
+    m.venue,
+    m.status
+FROM matches m
+LEFT JOIN tournament_groups g ON g.id = m.group_id
+LEFT JOIN teams ht ON ht.id = m.home_team_id
+LEFT JOIN teams at ON at.id = m.away_team_id
+WHERE m.tournament_id = $1 AND m.id = $2
+`
+
+const upsertPredictionQuery = `
+INSERT INTO predictions (
+    pool_id,
+    user_id,
+    match_id,
+    home_score,
+    away_score,
+    created_at,
+    updated_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (pool_id, user_id, match_id) DO UPDATE
+SET
+    home_score = EXCLUDED.home_score,
+    away_score = EXCLUDED.away_score,
+    updated_at = EXCLUDED.updated_at
+RETURNING` + predictionRowFields + `
+`
+
+const predictionsByPoolUserQuery = `
+SELECT
+    p.id::text,
+    p.pool_id::text,
+    p.user_id::text,
+    p.match_id::text,
+    p.home_score,
+    p.away_score,
+    p.created_at,
+    p.updated_at
+FROM predictions p
+JOIN matches m ON m.id = p.match_id
+WHERE p.pool_id = $1 AND p.user_id = $2
+ORDER BY m.match_number NULLS LAST, p.updated_at DESC
+`

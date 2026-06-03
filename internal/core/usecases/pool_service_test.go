@@ -204,6 +204,12 @@ func TestPoolServiceCreatePoolErrors(t *testing.T) {
 			wantErr: domain.ErrInvalidInput,
 		},
 		{
+			name:    "prediction close hours too large",
+			input:   ports.CreatePoolInput{TournamentSlug: "world-cup", Name: "Pool", PredictionCloseHoursBefore: domain.MaxPredictionCloseHoursBefore + 1, CreatedByUserID: "user-id"},
+			service: NewPoolService(poolRepositoryStub{}, tournamentRepositoryStub{}),
+			wantErr: domain.ErrInvalidInput,
+		},
+		{
 			name:  "tournament error",
 			input: ports.CreatePoolInput{TournamentSlug: "missing", Name: "Pool", CreatedByUserID: "user-id"},
 			service: NewPoolService(poolRepositoryStub{}, tournamentRepositoryStub{

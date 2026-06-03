@@ -15,6 +15,8 @@ tags:
     description: Consulta de torneos disponibles.
   - name: Pools
     description: Creacion y consulta de pollas privadas.
+  - name: Predictions
+    description: Pronosticos del usuario autenticado dentro de una polla.
 paths:
   /ping:
     get:
@@ -326,6 +328,130 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
               example:
                 code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/predictions:
+    get:
+      tags:
+        - Predictions
+      summary: Lista los pronosticos del usuario autenticado en una polla.
+      operationId: listUserPredictions
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Pronosticos del usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PredictionListEnvelope"
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/predictions/{match_id}:
+    put:
+      tags:
+        - Predictions
+      summary: Crea o edita el pronostico de marcador de un partido.
+      operationId: saveMatchPrediction
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+        - name: match_id
+          in: path
+          required: true
+          description: ID del partido.
+          schema:
+            type: string
+          example: fifa-world-cup-2026-match-001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SavePredictionRequest"
+            example:
+              home_score: 2
+              away_score: 1
+      responses:
+        "200":
+          description: Pronostico guardado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PredictionEnvelope"
+        "400":
+          description: Request invalido o datos invalidos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalid_request:
+                  value:
+                    code: invalid_request
+                invalid_input:
+                  value:
+                    code: invalid_input
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla o partido no encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                pool_not_found:
+                  value:
+                    code: pool_not_found
+                match_not_found:
+                  value:
+                    code: match_not_found
+        "409":
+          description: El pronostico ya esta cerrado para el partido.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: prediction_closed
         "500":
           $ref: "#/components/responses/InternalError"
   /api/v1/pools/join:
@@ -748,6 +874,7 @@ components:
           type: integer
           format: int32
           minimum: 0
+          maximum: 720
           example: 6
         theme:
           $ref: "#/components/schemas/PoolThemeInput"
@@ -788,6 +915,82 @@ components:
         invite_code:
           type: string
           example: ABC123
+    SavePredictionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - home_score
+        - away_score
+      properties:
+        home_score:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 2
+        away_score:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 1
+    PredictionListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Prediction"
+    PredictionEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/Prediction"
+    Prediction:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - user_id
+        - match_id
+        - home_score
+        - away_score
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          example: prediction-id
+        pool_id:
+          type: string
+          example: pool-id
+        user_id:
+          type: string
+          example: user-id
+        match_id:
+          type: string
+          example: fifa-world-cup-2026-match-001
+        home_score:
+          type: integer
+          format: int32
+          example: 2
+        away_score:
+          type: integer
+          format: int32
+          example: 1
+        created_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T12:00:00Z
+        updated_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T12:30:00Z
     PoolListEnvelope:
       type: object
       additionalProperties: false
@@ -854,6 +1057,8 @@ components:
         prediction_close_hours_before:
           type: integer
           format: int32
+          minimum: 0
+          maximum: 720
           example: 6
         created_by:
           type: string

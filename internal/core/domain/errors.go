@@ -12,3 +12,6 @@ var ErrUserNotFound = errors.New("user not found")
 
 var ErrPoolNotFound = errors.New("pool not found")
 var ErrPoolInviteCodeAlreadyExists = errors.New("pool invite code already exists")
+
+var ErrMatchNotFound = errors.New("match not found")
+var ErrPredictionClosed = errors.New("prediction closed")

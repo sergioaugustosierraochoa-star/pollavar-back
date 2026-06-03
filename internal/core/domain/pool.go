@@ -2,6 +2,8 @@ package domain
 
 import "time"
 
+const MaxPredictionCloseHoursBefore = 720
+
 type Pool struct {
 	ID                          string
 	TournamentID                string

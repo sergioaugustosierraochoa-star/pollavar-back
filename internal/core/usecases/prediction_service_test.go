@@ -1,0 +1,284 @@
+package usecases
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"pollavar-back/internal/core/domain"
+	"pollavar-back/internal/core/ports"
+)
+
+type predictionPoolRepositoryStub struct {
+	get func(context.Context, string, string) (domain.Pool, error)
+}
+
+func (s predictionPoolRepositoryStub) Create(context.Context, domain.Pool, domain.PoolParticipant) (domain.Pool, error) {
+	return domain.Pool{}, errors.New("unexpected create")
+}
+
+func (s predictionPoolRepositoryStub) ListByUser(context.Context, string) ([]domain.Pool, error) {
+	return nil, errors.New("unexpected list")
+}
+
+func (s predictionPoolRepositoryStub) GetByIDForUser(ctx context.Context, id string, userID string) (domain.Pool, error) {
+	if s.get == nil {
+		return domain.Pool{}, errors.New("unexpected get")
+	}
+	return s.get(ctx, id, userID)
+}
+
+func (s predictionPoolRepositoryStub) JoinByInviteCode(context.Context, string, string, time.Time) (domain.Pool, error) {
+	return domain.Pool{}, errors.New("unexpected join")
+}
+
+type predictionRepositoryStub struct {
+	getMatch func(context.Context, string, string) (domain.Match, error)
+	upsert   func(context.Context, domain.Prediction) (domain.Prediction, error)
+	list     func(context.Context, string, string) ([]domain.Prediction, error)
+}
+
+func (s predictionRepositoryStub) GetMatch(ctx context.Context, tournamentID string, matchID string) (domain.Match, error) {
+	if s.getMatch == nil {
+		return domain.Match{}, errors.New("unexpected get match")
+	}
+	return s.getMatch(ctx, tournamentID, matchID)
+}
+
+func (s predictionRepositoryStub) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
+	if s.upsert == nil {
+		return domain.Prediction{}, errors.New("unexpected upsert")
+	}
+	return s.upsert(ctx, prediction)
+}
+
+func (s predictionRepositoryStub) ListByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error) {
+	if s.list == nil {
+		return nil, errors.New("unexpected list")
+	}
+	return s.list(ctx, poolID, userID)
+}
+
+func TestPredictionServiceSaveMatchPrediction(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	matchStartsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
+	var gotPrediction domain.Prediction
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "user-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/user-id", id, userID)
+			}
+			return domain.Pool{ID: id, TournamentID: "tournament-id", PredictionCloseHoursBefore: 6}, nil
+		},
+	}, predictionRepositoryStub{
+		getMatch: func(_ context.Context, tournamentID string, matchID string) (domain.Match, error) {
+			if tournamentID != "tournament-id" || matchID != "match-id" {
+				t.Fatalf("GetMatch = %q/%q, want tournament-id/match-id", tournamentID, matchID)
+			}
+			return domain.Match{ID: matchID, TournamentID: tournamentID, StartsAt: matchStartsAt}, nil
+		},
+		upsert: func(_ context.Context, prediction domain.Prediction) (domain.Prediction, error) {
+			gotPrediction = prediction
+			prediction.ID = "prediction-id"
+			return prediction, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	prediction, err := service.SaveMatchPrediction(context.Background(), ports.SaveMatchPredictionInput{
+		PoolID:    " pool-id ",
+		UserID:    " user-id ",
+		MatchID:   " match-id ",
+		HomeScore: 2,
+		AwayScore: 1,
+	})
+	if err != nil {
+		t.Fatalf("SaveMatchPrediction returned error: %v", err)
+	}
+
+	if prediction.ID != "prediction-id" || prediction.HomeScore != 2 || prediction.AwayScore != 1 {
+		t.Fatalf("unexpected prediction: %#v", prediction)
+	}
+	if gotPrediction.PoolID != "pool-id" || gotPrediction.UserID != "user-id" || gotPrediction.MatchID != "match-id" {
+		t.Fatalf("upsert prediction not normalized: %#v", gotPrediction)
+	}
+	if !gotPrediction.CreatedAt.Equal(now) || !gotPrediction.UpdatedAt.Equal(now) {
+		t.Fatalf("upsert timestamps = %v/%v, want %v", gotPrediction.CreatedAt, gotPrediction.UpdatedAt, now)
+	}
+}
+
+func TestPredictionServiceSaveMatchPredictionRejectsInvalidInput(t *testing.T) {
+	service := NewPredictionService(predictionPoolRepositoryStub{}, predictionRepositoryStub{})
+
+	tests := []ports.SaveMatchPredictionInput{
+		{},
+		{PoolID: "pool-id", UserID: "user-id", MatchID: "match-id", HomeScore: -1},
+		{PoolID: "pool-id", UserID: "user-id", MatchID: "match-id", AwayScore: -1},
+	}
+
+	for _, input := range tests {
+		_, err := service.SaveMatchPrediction(context.Background(), input)
+		if !errors.Is(err, domain.ErrInvalidInput) {
+			t.Fatalf("SaveMatchPrediction(%#v) error = %v, want ErrInvalidInput", input, err)
+		}
+	}
+}
+
+func TestPredictionServiceSaveMatchPredictionRejectsClosedMatch(t *testing.T) {
+	closesAt := time.Date(2026, time.June, 11, 13, 0, 0, 0, time.UTC)
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{ID: "pool-id", TournamentID: "tournament-id", PredictionCloseHoursBefore: 6}, nil
+		},
+	}, predictionRepositoryStub{
+		getMatch: func(context.Context, string, string) (domain.Match, error) {
+			return domain.Match{ID: "match-id", StartsAt: closesAt.Add(6 * time.Hour)}, nil
+		},
+	})
+	service.now = func() time.Time { return closesAt }
+
+	_, err := service.SaveMatchPrediction(context.Background(), ports.SaveMatchPredictionInput{
+		PoolID:    "pool-id",
+		UserID:    "user-id",
+		MatchID:   "match-id",
+		HomeScore: 1,
+		AwayScore: 1,
+	})
+	if !errors.Is(err, domain.ErrPredictionClosed) {
+		t.Fatalf("err = %v, want ErrPredictionClosed", err)
+	}
+}
+
+func TestPredictionServiceSaveMatchPredictionPropagatesErrors(t *testing.T) {
+	repositoryErr := errors.New("repository failed")
+	tests := []struct {
+		name        string
+		pools       ports.PoolRepository
+		predictions ports.PredictionRepository
+		wantErr     error
+	}{
+		{
+			name: "pool error",
+			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
+				return domain.Pool{}, domain.ErrPoolNotFound
+			}},
+			predictions: predictionRepositoryStub{},
+			wantErr:     domain.ErrPoolNotFound,
+		},
+		{
+			name: "match error",
+			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
+				return domain.Pool{ID: "pool-id", TournamentID: "tournament-id"}, nil
+			}},
+			predictions: predictionRepositoryStub{getMatch: func(context.Context, string, string) (domain.Match, error) {
+				return domain.Match{}, domain.ErrMatchNotFound
+			}},
+			wantErr: domain.ErrMatchNotFound,
+		},
+		{
+			name: "negative closure rule",
+			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
+				return domain.Pool{ID: "pool-id", TournamentID: "tournament-id", PredictionCloseHoursBefore: -1}, nil
+			}},
+			predictions: predictionRepositoryStub{},
+			wantErr:     domain.ErrInvalidInput,
+		},
+		{
+			name: "closure rule too large",
+			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
+				return domain.Pool{ID: "pool-id", TournamentID: "tournament-id", PredictionCloseHoursBefore: domain.MaxPredictionCloseHoursBefore + 1}, nil
+			}},
+			predictions: predictionRepositoryStub{},
+			wantErr:     domain.ErrInvalidInput,
+		},
+		{
+			name: "zero match start",
+			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
+				return domain.Pool{ID: "pool-id", TournamentID: "tournament-id"}, nil
+			}},
+			predictions: predictionRepositoryStub{getMatch: func(context.Context, string, string) (domain.Match, error) {
+				return domain.Match{ID: "match-id"}, nil
+			}},
+			wantErr: domain.ErrInvalidInput,
+		},
+		{
+			name: "upsert error",
+			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
+				return domain.Pool{ID: "pool-id", TournamentID: "tournament-id"}, nil
+			}},
+			predictions: predictionRepositoryStub{
+				getMatch: func(context.Context, string, string) (domain.Match, error) {
+					return domain.Match{ID: "match-id", StartsAt: time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)}, nil
+				},
+				upsert: func(context.Context, domain.Prediction) (domain.Prediction, error) {
+					return domain.Prediction{}, repositoryErr
+				},
+			},
+			wantErr: repositoryErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			service := NewPredictionService(tt.pools, tt.predictions)
+			service.now = func() time.Time { return time.Date(2026, time.June, 11, 1, 0, 0, 0, time.UTC) }
+
+			_, err := service.SaveMatchPrediction(context.Background(), ports.SaveMatchPredictionInput{
+				PoolID:    "pool-id",
+				UserID:    "user-id",
+				MatchID:   "match-id",
+				HomeScore: 1,
+				AwayScore: 0,
+			})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPredictionServiceListUserPredictions(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "user-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/user-id", id, userID)
+			}
+			return domain.Pool{ID: id}, nil
+		},
+	}, predictionRepositoryStub{
+		list: func(_ context.Context, poolID string, userID string) ([]domain.Prediction, error) {
+			if poolID != "pool-id" || userID != "user-id" {
+				t.Fatalf("ListByPoolUser = %q/%q, want pool-id/user-id", poolID, userID)
+			}
+			return []domain.Prediction{{ID: "prediction-id", UpdatedAt: now}}, nil
+		},
+	})
+
+	predictions, err := service.ListUserPredictions(context.Background(), " pool-id ", " user-id ")
+	if err != nil {
+		t.Fatalf("ListUserPredictions returned error: %v", err)
+	}
+	if len(predictions) != 1 || predictions[0].ID != "prediction-id" {
+		t.Fatalf("unexpected predictions: %#v", predictions)
+	}
+}
+
+func TestPredictionServiceListUserPredictionsErrors(t *testing.T) {
+	_, err := NewPredictionService(predictionPoolRepositoryStub{}, predictionRepositoryStub{}).ListUserPredictions(context.Background(), "", "user-id")
+	if !errors.Is(err, domain.ErrUnauthorized) {
+		t.Fatalf("blank input error = %v, want ErrUnauthorized", err)
+	}
+
+	repositoryErr := errors.New("repository failed")
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{}, repositoryErr
+		},
+	}, predictionRepositoryStub{})
+	_, err = service.ListUserPredictions(context.Background(), "pool-id", "user-id")
+	if !errors.Is(err, repositoryErr) {
+		t.Fatalf("pool error = %v, want %v", err, repositoryErr)
+	}
+}

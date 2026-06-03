@@ -15,15 +15,17 @@ type API struct {
 	auth        ports.AuthUseCase
 	tournaments ports.TournamentUseCase
 	pools       ports.PoolUseCase
+	predictions ports.PredictionUseCase
 }
 
-func NewAPI(cfg config.Config, auth ports.AuthUseCase, tournaments ports.TournamentUseCase, pools ports.PoolUseCase) http.Handler {
+func NewAPI(cfg config.Config, auth ports.AuthUseCase, tournaments ports.TournamentUseCase, pools ports.PoolUseCase, predictions ports.PredictionUseCase) http.Handler {
 	api := &API{
 		mux:         http.NewServeMux(),
 		cfg:         cfg,
 		auth:        auth,
 		tournaments: tournaments,
 		pools:       pools,
+		predictions: predictions,
 	}
 
 	api.routes()
@@ -45,6 +47,8 @@ func (a *API) routes() {
 	a.mux.HandleFunc("POST /api/v1/pools", a.createPool)
 	a.mux.HandleFunc("GET /api/v1/pools", a.listPools)
 	a.mux.HandleFunc("POST /api/v1/pools/join", a.joinPool)
+	a.mux.HandleFunc("GET /api/v1/pools/{id}/predictions", a.listPredictions)
+	a.mux.HandleFunc("PUT /api/v1/pools/{id}/predictions/{match_id}", a.savePrediction)
 	a.mux.HandleFunc("GET /api/v1/pools/{id}", a.getPool)
 }
 

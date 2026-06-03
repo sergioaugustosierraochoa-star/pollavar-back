@@ -1,0 +1,104 @@
+package memory
+
+import (
+	"context"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+
+	"pollavar-back/internal/core/domain"
+)
+
+type PredictionRepository struct {
+	mu          sync.RWMutex
+	predictions map[string]domain.Prediction
+	matches     map[string]domain.Match
+}
+
+func NewPredictionRepository() *PredictionRepository {
+	repository := &PredictionRepository{
+		predictions: make(map[string]domain.Prediction),
+		matches:     make(map[string]domain.Match),
+	}
+	for _, match := range worldCup2026Matches() {
+		repository.matches[matchKey(match.TournamentID, match.ID)] = match
+	}
+
+	return repository
+}
+
+func (r *PredictionRepository) GetMatch(ctx context.Context, tournamentID string, matchID string) (domain.Match, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Match{}, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	match, exists := r.matches[matchKey(tournamentID, matchID)]
+	if !exists {
+		return domain.Match{}, domain.ErrMatchNotFound
+	}
+
+	return match, nil
+}
+
+func (r *PredictionRepository) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Prediction{}, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	key := predictionKey(prediction.PoolID, prediction.UserID, prediction.MatchID)
+	existing, exists := r.predictions[key]
+	if exists {
+		prediction.ID = existing.ID
+		prediction.CreatedAt = existing.CreatedAt
+	} else {
+		id, err := newID()
+		if err != nil {
+			return domain.Prediction{}, err
+		}
+		prediction.ID = id
+	}
+	r.predictions[key] = prediction
+
+	return prediction, nil
+}
+
+func (r *PredictionRepository) ListByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	predictions := make([]domain.Prediction, 0)
+	prefix := predictionKeyPrefix(poolID, userID)
+	for key, prediction := range r.predictions {
+		if strings.HasPrefix(key, prefix) {
+			predictions = append(predictions, prediction)
+		}
+	}
+	sort.Slice(predictions, func(i int, j int) bool {
+		return predictions[i].MatchID < predictions[j].MatchID
+	})
+
+	return slices.Clone(predictions), nil
+}
+
+func matchKey(tournamentID string, matchID string) string {
+	return strings.TrimSpace(tournamentID) + ":" + strings.TrimSpace(matchID)
+}
+
+func predictionKey(poolID string, userID string, matchID string) string {
+	return predictionKeyPrefix(poolID, userID) + strings.TrimSpace(matchID)
+}
+
+func predictionKeyPrefix(poolID string, userID string) string {
+	return strings.TrimSpace(poolID) + ":" + strings.TrimSpace(userID) + ":"
+}

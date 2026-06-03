@@ -40,7 +40,7 @@ func (s PoolService) CreatePool(ctx context.Context, input ports.CreatePoolInput
 	tournamentSlug := strings.ToLower(strings.TrimSpace(input.TournamentSlug))
 	currency := normalizePoolCurrency(input.Currency)
 
-	if createdBy == "" || name == "" || tournamentSlug == "" || input.EntryFeeCents < 0 || input.PredictionCloseHoursBefore < 0 {
+	if createdBy == "" || name == "" || tournamentSlug == "" || input.EntryFeeCents < 0 || input.PredictionCloseHoursBefore < 0 || input.PredictionCloseHoursBefore > domain.MaxPredictionCloseHoursBefore {
 		return domain.Pool{}, domain.ErrInvalidInput
 	}
 
