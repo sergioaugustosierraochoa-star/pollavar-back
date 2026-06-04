@@ -23,6 +23,16 @@ type joinPoolRequest struct {
 	InviteCode string `json:"invite_code"`
 }
 
+type scoringRuleRequest struct {
+	Code    string `json:"code"`
+	Points  *int   `json:"points"`
+	Enabled *bool  `json:"enabled"`
+}
+
+type updateScoringRulesRequest struct {
+	Rules []scoringRuleRequest `json:"rules"`
+}
+
 type poolThemeRequest struct {
 	DisplayName    string `json:"display_name"`
 	LogoURL        string `json:"logo_url"`
@@ -132,6 +142,81 @@ func (a *API) joinPool(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"data": mapPool(pool),
 	})
+}
+
+func (a *API) listScoringRules(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	rules, err := a.pools.ListPoolScoringRules(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapScoringRules(rules),
+	})
+}
+
+func (a *API) updateScoringRules(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload updateScoringRulesRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	inputRules, ok := mapScoringRuleInputs(payload.Rules)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_input")
+		return
+	}
+
+	rules, err := a.pools.UpdatePoolScoringRules(req.Context(), ports.UpdateScoringRulesInput{
+		PoolID: req.PathValue("id"),
+		UserID: user.ID,
+		Rules:  inputRules,
+	})
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapScoringRules(rules),
+	})
+}
+
+func mapScoringRuleInputs(payload []scoringRuleRequest) ([]ports.ScoringRuleInput, bool) {
+	if len(payload) == 0 {
+		return nil, false
+	}
+
+	rules := make([]ports.ScoringRuleInput, 0, len(payload))
+	for _, rule := range payload {
+		if rule.Points == nil {
+			return nil, false
+		}
+
+		enabled := true
+		if rule.Enabled != nil {
+			enabled = *rule.Enabled
+		}
+		rules = append(rules, ports.ScoringRuleInput{
+			Code:    rule.Code,
+			Points:  *rule.Points,
+			Enabled: enabled,
+		})
+	}
+
+	return rules, true
 }
 
 func (a *API) authenticatedUser(w http.ResponseWriter, req *http.Request) (domain.User, bool) {

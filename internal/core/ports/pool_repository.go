@@ -12,4 +12,6 @@ type PoolRepository interface {
 	ListByUser(ctx context.Context, userID string) ([]domain.Pool, error)
 	GetByIDForUser(ctx context.Context, id string, userID string) (domain.Pool, error)
 	JoinByInviteCode(ctx context.Context, inviteCode string, userID string, joinedAt time.Time) (domain.Pool, error)
+	ListScoringRules(ctx context.Context, poolID string) ([]domain.ScoringRule, error)
+	ReplaceScoringRules(ctx context.Context, poolID string, rules []domain.ScoringRule) ([]domain.ScoringRule, error)
 }

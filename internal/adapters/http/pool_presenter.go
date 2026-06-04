@@ -50,6 +50,12 @@ type poolParticipantResponse struct {
 	JoinedAt      time.Time `json:"joined_at"`
 }
 
+type scoringRuleResponse struct {
+	Code    string `json:"code"`
+	Points  int    `json:"points"`
+	Enabled bool   `json:"enabled"`
+}
+
 func mapPools(pools []domain.Pool) []poolResponse {
 	responses := make([]poolResponse, 0, len(pools))
 	for _, pool := range pools {
@@ -120,5 +126,22 @@ func mapPoolParticipant(participant domain.PoolParticipant) poolParticipantRespo
 		PaymentStatus: string(participant.PaymentStatus),
 		PrizeEligible: participant.PrizeEligible,
 		JoinedAt:      participant.JoinedAt,
+	}
+}
+
+func mapScoringRules(rules []domain.ScoringRule) []scoringRuleResponse {
+	responses := make([]scoringRuleResponse, 0, len(rules))
+	for _, rule := range rules {
+		responses = append(responses, mapScoringRule(rule))
+	}
+
+	return responses
+}
+
+func mapScoringRule(rule domain.ScoringRule) scoringRuleResponse {
+	return scoringRuleResponse{
+		Code:    rule.Code,
+		Points:  rule.Points,
+		Enabled: rule.Enabled,
 	}
 }

@@ -145,6 +145,41 @@ func (r *PoolRepository) JoinByInviteCode(ctx context.Context, inviteCode string
 	return clonedPool, nil
 }
 
+func (r *PoolRepository) ListScoringRules(ctx context.Context, poolID string) ([]domain.ScoringRule, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	pool, exists := r.pools[strings.TrimSpace(poolID)]
+	if !exists {
+		return nil, domain.ErrPoolNotFound
+	}
+
+	return slices.Clone(pool.ScoringRules), nil
+}
+
+func (r *PoolRepository) ReplaceScoringRules(ctx context.Context, poolID string, rules []domain.ScoringRule) ([]domain.ScoringRule, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	pool, exists := r.pools[strings.TrimSpace(poolID)]
+	if !exists {
+		return nil, domain.ErrPoolNotFound
+	}
+
+	pool.ScoringRules = slices.Clone(rules)
+	r.pools[pool.ID] = clonePool(pool)
+
+	return slices.Clone(pool.ScoringRules), nil
+}
+
 func hasPoolParticipant(pool domain.Pool, userID string) bool {
 	_, ok := findPoolParticipant(pool, userID)
 	return ok

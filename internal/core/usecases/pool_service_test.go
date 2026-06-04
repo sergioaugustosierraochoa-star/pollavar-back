@@ -11,10 +11,12 @@ import (
 )
 
 type poolRepositoryStub struct {
-	create func(context.Context, domain.Pool, domain.PoolParticipant) (domain.Pool, error)
-	list   func(context.Context, string) ([]domain.Pool, error)
-	get    func(context.Context, string, string) (domain.Pool, error)
-	join   func(context.Context, string, string, time.Time) (domain.Pool, error)
+	create         func(context.Context, domain.Pool, domain.PoolParticipant) (domain.Pool, error)
+	list           func(context.Context, string) ([]domain.Pool, error)
+	get            func(context.Context, string, string) (domain.Pool, error)
+	join           func(context.Context, string, string, time.Time) (domain.Pool, error)
+	listScoring    func(context.Context, string) ([]domain.ScoringRule, error)
+	replaceScoring func(context.Context, string, []domain.ScoringRule) ([]domain.ScoringRule, error)
 }
 
 type failingInviteReader struct{}
@@ -37,6 +39,14 @@ func (s poolRepositoryStub) GetByIDForUser(ctx context.Context, id string, userI
 
 func (s poolRepositoryStub) JoinByInviteCode(ctx context.Context, inviteCode string, userID string, joinedAt time.Time) (domain.Pool, error) {
 	return s.join(ctx, inviteCode, userID, joinedAt)
+}
+
+func (s poolRepositoryStub) ListScoringRules(ctx context.Context, poolID string) ([]domain.ScoringRule, error) {
+	return s.listScoring(ctx, poolID)
+}
+
+func (s poolRepositoryStub) ReplaceScoringRules(ctx context.Context, poolID string, rules []domain.ScoringRule) ([]domain.ScoringRule, error) {
+	return s.replaceScoring(ctx, poolID, rules)
 }
 
 func TestPoolServiceCreatePool(t *testing.T) {
@@ -111,6 +121,15 @@ func TestPoolServiceCreatePool(t *testing.T) {
 	}
 	if createdPool.Theme.LogoURL != "https://cdn.example.com/logo.png" || createdPool.Theme.BannerURL != "/assets/banner.png" {
 		t.Fatalf("CreatePool assigned unexpected theme assets: %#v", createdPool.Theme)
+	}
+	if len(createdPool.ScoringRules) != 2 ||
+		createdPool.ScoringRules[0].Code != domain.ScoringRuleExactScore ||
+		createdPool.ScoringRules[0].Points != 5 ||
+		!createdPool.ScoringRules[0].Enabled ||
+		createdPool.ScoringRules[1].Code != domain.ScoringRuleMatchResult ||
+		createdPool.ScoringRules[1].Points != 3 ||
+		!createdPool.ScoringRules[1].Enabled {
+		t.Fatalf("CreatePool assigned unexpected scoring rules: %#v", createdPool.ScoringRules)
 	}
 	if !createdPool.Theme.CreatedAt.Equal(now) || !createdPool.Theme.UpdatedAt.Equal(now) {
 		t.Fatalf("CreatePool assigned unexpected theme timestamps: %#v", createdPool.Theme)
@@ -407,6 +426,209 @@ func TestPoolServiceGetUserPoolErrors(t *testing.T) {
 	}
 	if _, err := service.GetUserPool(context.Background(), "pool-id", "user-id"); !errors.Is(err, repositoryErr) {
 		t.Fatalf("repository error = %v", err)
+	}
+}
+
+func TestPoolServiceListPoolScoringRules(t *testing.T) {
+	service := NewPoolService(poolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "user-id" {
+				t.Fatalf("ListPoolScoringRules did not trim inputs: %q %q", id, userID)
+			}
+			return domain.Pool{ID: id}, nil
+		},
+		listScoring: func(_ context.Context, poolID string) ([]domain.ScoringRule, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListScoringRules pool id = %q, want pool-id", poolID)
+			}
+			return []domain.ScoringRule{{Code: domain.ScoringRuleExactScore, Points: 7, Enabled: false}}, nil
+		},
+	}, tournamentRepositoryStub{})
+
+	rules, err := service.ListPoolScoringRules(context.Background(), " pool-id ", " user-id ")
+	if err != nil {
+		t.Fatalf("ListPoolScoringRules returned error: %v", err)
+	}
+	if len(rules) != 2 ||
+		rules[0].Code != domain.ScoringRuleExactScore ||
+		rules[0].Points != 7 ||
+		rules[0].Enabled ||
+		rules[1].Code != domain.ScoringRuleMatchResult ||
+		rules[1].Points != 3 ||
+		!rules[1].Enabled {
+		t.Fatalf("ListPoolScoringRules returned unexpected rules: %#v", rules)
+	}
+}
+
+func TestPoolServiceListPoolScoringRulesDefaultsWhenEmpty(t *testing.T) {
+	service := NewPoolService(poolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{ID: "pool-id"}, nil
+		},
+		listScoring: func(context.Context, string) ([]domain.ScoringRule, error) {
+			return nil, nil
+		},
+	}, tournamentRepositoryStub{})
+
+	rules, err := service.ListPoolScoringRules(context.Background(), "pool-id", "user-id")
+	if err != nil {
+		t.Fatalf("ListPoolScoringRules returned error: %v", err)
+	}
+	if len(rules) != 2 || rules[0].Points != 5 || rules[1].Points != 3 {
+		t.Fatalf("ListPoolScoringRules defaults = %#v", rules)
+	}
+}
+
+func TestPoolServiceListPoolScoringRulesErrors(t *testing.T) {
+	repositoryErr := errors.New("repository failed")
+	service := NewPoolService(poolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{ID: "pool-id"}, nil
+		},
+		listScoring: func(context.Context, string) ([]domain.ScoringRule, error) {
+			return nil, repositoryErr
+		},
+	}, tournamentRepositoryStub{})
+
+	if _, err := service.ListPoolScoringRules(context.Background(), " ", "user-id"); !errors.Is(err, domain.ErrUnauthorized) {
+		t.Fatalf("blank pool id error = %v", err)
+	}
+	if _, err := service.ListPoolScoringRules(context.Background(), "pool-id", " "); !errors.Is(err, domain.ErrUnauthorized) {
+		t.Fatalf("blank user id error = %v", err)
+	}
+	if _, err := service.ListPoolScoringRules(context.Background(), "pool-id", "user-id"); !errors.Is(err, repositoryErr) {
+		t.Fatalf("repository error = %v", err)
+	}
+}
+
+func TestPoolServiceUpdatePoolScoringRules(t *testing.T) {
+	var replacedRules []domain.ScoringRule
+	service := NewPoolService(poolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "user-id" {
+				t.Fatalf("UpdatePoolScoringRules did not trim inputs: %q %q", id, userID)
+			}
+			return domain.Pool{ID: id, CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+		},
+		replaceScoring: func(_ context.Context, poolID string, rules []domain.ScoringRule) ([]domain.ScoringRule, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ReplaceScoringRules pool id = %q, want pool-id", poolID)
+			}
+			replacedRules = rules
+			return rules, nil
+		},
+	}, tournamentRepositoryStub{})
+
+	rules, err := service.UpdatePoolScoringRules(context.Background(), ports.UpdateScoringRulesInput{
+		PoolID: " pool-id ",
+		UserID: " user-id ",
+		Rules: []ports.ScoringRuleInput{
+			{Code: " exact_score ", Points: 7, Enabled: false},
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpdatePoolScoringRules returned error: %v", err)
+	}
+	if len(rules) != 2 || len(replacedRules) != 2 {
+		t.Fatalf("UpdatePoolScoringRules returned unexpected rules: %#v replaced=%#v", rules, replacedRules)
+	}
+	if rules[0].Code != domain.ScoringRuleExactScore || rules[0].Points != 7 || rules[0].Enabled {
+		t.Fatalf("UpdatePoolScoringRules did not apply custom exact score: %#v", rules)
+	}
+	if rules[1].Code != domain.ScoringRuleMatchResult || rules[1].Points != 3 || !rules[1].Enabled {
+		t.Fatalf("UpdatePoolScoringRules did not preserve default match result: %#v", rules)
+	}
+}
+
+func TestPoolServiceUpdatePoolScoringRulesErrors(t *testing.T) {
+	repositoryErr := errors.New("repository failed")
+	tests := []struct {
+		name    string
+		service PoolService
+		input   ports.UpdateScoringRulesInput
+		wantErr error
+	}{
+		{
+			name:    "blank input",
+			service: NewPoolService(poolRepositoryStub{}, tournamentRepositoryStub{}),
+			input:   ports.UpdateScoringRulesInput{},
+			wantErr: domain.ErrUnauthorized,
+		},
+		{
+			name: "not admin",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleParticipant}, nil
+				},
+			}, tournamentRepositoryStub{}),
+			input:   ports.UpdateScoringRulesInput{PoolID: "pool-id", UserID: "user-id", Rules: []ports.ScoringRuleInput{{Code: domain.ScoringRuleExactScore, Points: 7, Enabled: true}}},
+			wantErr: domain.ErrUnauthorized,
+		},
+		{
+			name: "invalid code",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+				},
+			}, tournamentRepositoryStub{}),
+			input:   ports.UpdateScoringRulesInput{PoolID: "pool-id", UserID: "user-id", Rules: []ports.ScoringRuleInput{{Code: "unknown", Points: 7, Enabled: true}}},
+			wantErr: domain.ErrInvalidInput,
+		},
+		{
+			name: "duplicate code",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+				},
+			}, tournamentRepositoryStub{}),
+			input: ports.UpdateScoringRulesInput{PoolID: "pool-id", UserID: "user-id", Rules: []ports.ScoringRuleInput{
+				{Code: domain.ScoringRuleExactScore, Points: 7, Enabled: true},
+				{Code: domain.ScoringRuleExactScore, Points: 8, Enabled: true},
+			}},
+			wantErr: domain.ErrInvalidInput,
+		},
+		{
+			name: "invalid points",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+				},
+			}, tournamentRepositoryStub{}),
+			input:   ports.UpdateScoringRulesInput{PoolID: "pool-id", UserID: "user-id", Rules: []ports.ScoringRuleInput{{Code: domain.ScoringRuleExactScore, Points: domain.MaxScoringRulePoints + 1, Enabled: true}}},
+			wantErr: domain.ErrInvalidInput,
+		},
+		{
+			name: "repository get",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{}, repositoryErr
+				},
+			}, tournamentRepositoryStub{}),
+			input:   ports.UpdateScoringRulesInput{PoolID: "pool-id", UserID: "user-id", Rules: []ports.ScoringRuleInput{{Code: domain.ScoringRuleExactScore, Points: 7, Enabled: true}}},
+			wantErr: repositoryErr,
+		},
+		{
+			name: "repository replace",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+				},
+				replaceScoring: func(context.Context, string, []domain.ScoringRule) ([]domain.ScoringRule, error) {
+					return nil, repositoryErr
+				},
+			}, tournamentRepositoryStub{}),
+			input:   ports.UpdateScoringRulesInput{PoolID: "pool-id", UserID: "user-id", Rules: []ports.ScoringRuleInput{{Code: domain.ScoringRuleExactScore, Points: 7, Enabled: true}}},
+			wantErr: repositoryErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.service.UpdatePoolScoringRules(context.Background(), tt.input)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("UpdatePoolScoringRules error = %v, want %v", err, tt.wantErr)
+			}
+		})
 	}
 }
 

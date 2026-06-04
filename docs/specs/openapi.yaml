@@ -330,6 +330,101 @@ paths:
                 code: pool_not_found
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/scoring-rules:
+    get:
+      tags:
+        - Pools
+      summary: Lista las reglas de puntaje activas o configuradas de una polla.
+      operationId: listPoolScoringRules
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Reglas de puntaje de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScoringRuleListEnvelope"
+        "401":
+          description: Usuario no autenticado o sin permisos de administracion para editar.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags:
+        - Pools
+      summary: Reemplaza las reglas de puntaje configurables de una polla.
+      operationId: updatePoolScoringRules
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateScoringRulesRequest"
+      responses:
+        "200":
+          description: Reglas de puntaje actualizadas.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScoringRuleListEnvelope"
+        "400":
+          description: Solicitud invalida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: invalid_input
+        "401":
+          description: Usuario no autenticado o sin permisos de administracion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/predictions:
     get:
       tags:
@@ -1118,6 +1213,40 @@ components:
         invite_code:
           type: string
           example: ABC123
+    UpdateScoringRulesRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - rules
+      properties:
+        rules:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/ScoringRuleInput"
+    ScoringRuleInput:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - points
+      properties:
+        code:
+          type: string
+          enum:
+            - exact_score
+            - match_result
+          example: exact_score
+        points:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 1000
+          example: 5
+        enabled:
+          type: boolean
+          default: true
+          example: true
     SavePredictionRequest:
       type: object
       additionalProperties: false
@@ -1161,6 +1290,16 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Prediction"
+    ScoringRuleListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScoringRule"
     PredictionEnvelope:
       type: object
       additionalProperties: false
@@ -1325,6 +1464,29 @@ components:
           nullable: true
           allOf:
             - $ref: "#/components/schemas/MatchResult"
+    ScoringRule:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - points
+        - enabled
+      properties:
+        code:
+          type: string
+          enum:
+            - exact_score
+            - match_result
+          example: exact_score
+        points:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 1000
+          example: 5
+        enabled:
+          type: boolean
+          example: true
     Prediction:
       type: object
       additionalProperties: false

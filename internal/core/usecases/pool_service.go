@@ -73,6 +73,7 @@ func (s PoolService) CreatePool(ctx context.Context, input ports.CreatePoolInput
 			CreatedBy:                   createdBy,
 			CreatedAt:                   now,
 			UpdatedAt:                   now,
+			ScoringRules:                domain.DefaultScoringRules(),
 		}
 		theme, err := buildPoolTheme(input.Theme, name, now)
 		if err != nil {
@@ -129,6 +130,49 @@ func (s PoolService) JoinPool(ctx context.Context, input ports.JoinPoolInput) (d
 	return s.pools.JoinByInviteCode(ctx, inviteCode, userID, s.now().UTC())
 }
 
+func (s PoolService) ListPoolScoringRules(ctx context.Context, poolID string, userID string) ([]domain.ScoringRule, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	rules, err := s.pools.ListScoringRules(ctx, pool.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	return scoringRulesWithDefaults(rules), nil
+}
+
+func (s PoolService) UpdatePoolScoringRules(ctx context.Context, input ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	if poolID == "" || userID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if pool.CurrentUserRole != domain.PoolParticipantRoleAdmin {
+		return nil, domain.ErrUnauthorized
+	}
+
+	rules, err := normalizeScoringRuleInputs(input.Rules)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.pools.ReplaceScoringRules(ctx, pool.ID, rules)
+}
+
 func normalizePoolCurrency(value string) string {
 	normalized := strings.ToUpper(strings.TrimSpace(value))
 	if normalized == "" {
@@ -136,6 +180,79 @@ func normalizePoolCurrency(value string) string {
 	}
 
 	return normalized
+}
+
+func normalizeScoringRuleInputs(inputs []ports.ScoringRuleInput) ([]domain.ScoringRule, error) {
+	if len(inputs) == 0 {
+		return nil, domain.ErrInvalidInput
+	}
+
+	rulesByCode := make(map[string]domain.ScoringRule, len(domain.DefaultScoringRules()))
+	for _, rule := range domain.DefaultScoringRules() {
+		rulesByCode[rule.Code] = rule
+	}
+
+	seen := make(map[string]struct{}, len(inputs))
+	for _, input := range inputs {
+		code := strings.TrimSpace(input.Code)
+		if !isKnownScoringRule(code) {
+			return nil, domain.ErrInvalidInput
+		}
+		if _, exists := seen[code]; exists {
+			return nil, domain.ErrInvalidInput
+		}
+		if input.Points < 0 || input.Points > domain.MaxScoringRulePoints {
+			return nil, domain.ErrInvalidInput
+		}
+
+		seen[code] = struct{}{}
+		rulesByCode[code] = domain.ScoringRule{
+			Code:    code,
+			Points:  input.Points,
+			Enabled: input.Enabled,
+		}
+	}
+
+	return scoringRulesInDefaultOrder(rulesByCode), nil
+}
+
+func scoringRulesWithDefaults(rules []domain.ScoringRule) []domain.ScoringRule {
+	rulesByCode := make(map[string]domain.ScoringRule, len(domain.DefaultScoringRules()))
+	for _, rule := range domain.DefaultScoringRules() {
+		rulesByCode[rule.Code] = rule
+	}
+	for _, rule := range rules {
+		code := strings.TrimSpace(rule.Code)
+		if !isKnownScoringRule(code) || rule.Points < 0 || rule.Points > domain.MaxScoringRulePoints {
+			continue
+		}
+		rulesByCode[code] = domain.ScoringRule{
+			Code:    code,
+			Points:  rule.Points,
+			Enabled: rule.Enabled,
+		}
+	}
+
+	return scoringRulesInDefaultOrder(rulesByCode)
+}
+
+func scoringRulesInDefaultOrder(rulesByCode map[string]domain.ScoringRule) []domain.ScoringRule {
+	defaults := domain.DefaultScoringRules()
+	rules := make([]domain.ScoringRule, 0, len(defaults))
+	for _, defaultRule := range defaults {
+		rules = append(rules, rulesByCode[defaultRule.Code])
+	}
+
+	return rules
+}
+
+func isKnownScoringRule(code string) bool {
+	switch code {
+	case domain.ScoringRuleExactScore, domain.ScoringRuleMatchResult:
+		return true
+	default:
+		return false
+	}
 }
 
 func normalizeInviteCode(value string) string {

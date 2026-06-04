@@ -33,9 +33,23 @@ type JoinPoolInput struct {
 	UserID     string
 }
 
+type ScoringRuleInput struct {
+	Code    string
+	Points  int
+	Enabled bool
+}
+
+type UpdateScoringRulesInput struct {
+	PoolID string
+	UserID string
+	Rules  []ScoringRuleInput
+}
+
 type PoolUseCase interface {
 	CreatePool(ctx context.Context, input CreatePoolInput) (domain.Pool, error)
 	ListUserPools(ctx context.Context, userID string) ([]domain.Pool, error)
 	GetUserPool(ctx context.Context, id string, userID string) (domain.Pool, error)
 	JoinPool(ctx context.Context, input JoinPoolInput) (domain.Pool, error)
+	ListPoolScoringRules(ctx context.Context, poolID string, userID string) ([]domain.ScoringRule, error)
+	UpdatePoolScoringRules(ctx context.Context, input UpdateScoringRulesInput) ([]domain.ScoringRule, error)
 }

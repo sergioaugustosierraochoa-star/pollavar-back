@@ -107,6 +107,49 @@ func TestPoolRepositoryCreateAndRead(t *testing.T) {
 	}
 }
 
+func TestPoolRepositoryScoringRules(t *testing.T) {
+	repository := NewPoolRepository()
+	pool, err := repository.Create(context.Background(), domain.Pool{
+		InviteCode:                 "invite",
+		ScoringRules:               domain.DefaultScoringRules(),
+		TournamentID:               "tournament-id",
+		Name:                       "Pool",
+		CreatedAt:                  time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC),
+		PredictionCloseHoursBefore: 6,
+	}, domain.PoolParticipant{UserID: "owner-id", Role: domain.PoolParticipantRoleAdmin})
+	if err != nil {
+		t.Fatalf("Create returned error: %v", err)
+	}
+
+	rules, err := repository.ListScoringRules(context.Background(), pool.ID)
+	if err != nil {
+		t.Fatalf("ListScoringRules returned error: %v", err)
+	}
+	if len(rules) != 2 || rules[0].Code != domain.ScoringRuleExactScore || rules[1].Code != domain.ScoringRuleMatchResult {
+		t.Fatalf("ListScoringRules returned unexpected rules: %#v", rules)
+	}
+
+	updatedRules, err := repository.ReplaceScoringRules(context.Background(), pool.ID, []domain.ScoringRule{
+		{Code: domain.ScoringRuleExactScore, Points: 7, Enabled: true},
+		{Code: domain.ScoringRuleMatchResult, Points: 2, Enabled: false},
+	})
+	if err != nil {
+		t.Fatalf("ReplaceScoringRules returned error: %v", err)
+	}
+	if len(updatedRules) != 2 || updatedRules[0].Points != 7 || updatedRules[1].Enabled {
+		t.Fatalf("ReplaceScoringRules returned unexpected rules: %#v", updatedRules)
+	}
+
+	updatedRules[0].Points = 99
+	rulesAgain, err := repository.ListScoringRules(context.Background(), pool.ID)
+	if err != nil {
+		t.Fatalf("ListScoringRules after mutation returned error: %v", err)
+	}
+	if rulesAgain[0].Points != 7 {
+		t.Fatalf("repository should return scoring rule clones, got %#v", rulesAgain)
+	}
+}
+
 func TestPoolRepositoryCreateErrors(t *testing.T) {
 	repository := NewPoolRepository()
 	ctx, cancel := context.WithCancel(context.Background())

@@ -60,6 +60,7 @@ func TestPoolRepositoryCreateMapsPool(t *testing.T) {
 			CreatedAt:      now,
 			UpdatedAt:      now,
 		},
+		ScoringRules: domain.DefaultScoringRules(),
 	}, domain.PoolParticipant{
 		UserID:        "user-id",
 		Role:          domain.PoolParticipantRoleAdmin,
@@ -77,8 +78,164 @@ func TestPoolRepositoryCreateMapsPool(t *testing.T) {
 	if !strings.Contains(db.queryRow, "INSERT INTO pools") {
 		t.Fatalf("Create query = %q, want insert pools", db.queryRow)
 	}
-	if len(db.queryRowArgs) != 25 || db.queryRowArgs[2] != "Oficina" || db.queryRowArgs[6] != "user-id" || db.queryRowArgs[16] != "Oficina FC" {
+	if len(db.queryRowArgs) != 28 || db.queryRowArgs[2] != "Oficina" || db.queryRowArgs[6] != "user-id" || db.queryRowArgs[16] != "Oficina FC" {
 		t.Fatalf("Create args = %#v", db.queryRowArgs)
+	}
+	codes, ok := db.queryRowArgs[25].([]string)
+	if !ok || len(codes) != 2 || codes[0] != domain.ScoringRuleExactScore || codes[1] != domain.ScoringRuleMatchResult {
+		t.Fatalf("Create scoring rule codes = %#v", db.queryRowArgs[25])
+	}
+	points, ok := db.queryRowArgs[26].([]int)
+	if !ok || len(points) != 2 || points[0] != 5 || points[1] != 3 {
+		t.Fatalf("Create scoring rule points = %#v", db.queryRowArgs[26])
+	}
+	enabled, ok := db.queryRowArgs[27].([]bool)
+	if !ok || len(enabled) != 2 || !enabled[0] || !enabled[1] {
+		t.Fatalf("Create scoring rule enabled flags = %#v", db.queryRowArgs[27])
+	}
+	if !strings.Contains(db.queryRow, "INSERT INTO scoring_rules") {
+		t.Fatalf("Create query = %q, want insert scoring rules", db.queryRow)
+	}
+}
+
+func TestPoolRepositoryListScoringRulesMapsRules(t *testing.T) {
+	db := &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{
+		poolValues(domain.ScoringRuleExactScore, 5, true),
+		poolValues(domain.ScoringRuleMatchResult, 3, false),
+	}}}
+
+	rules, err := NewPoolRepository(db).ListScoringRules(context.Background(), " pool-id ")
+	if err != nil {
+		t.Fatalf("ListScoringRules returned error: %v", err)
+	}
+
+	if len(rules) != 2 ||
+		rules[0].Code != domain.ScoringRuleExactScore ||
+		rules[0].Points != 5 ||
+		!rules[0].Enabled ||
+		rules[1].Code != domain.ScoringRuleMatchResult ||
+		rules[1].Points != 3 ||
+		rules[1].Enabled {
+		t.Fatalf("ListScoringRules returned unexpected rules: %#v", rules)
+	}
+	if !strings.Contains(db.query, "FROM scoring_rules") {
+		t.Fatalf("ListScoringRules query = %q, want scoring_rules", db.query)
+	}
+	if len(db.queryArgs) != 1 || db.queryArgs[0] != "pool-id" {
+		t.Fatalf("ListScoringRules args = %#v", db.queryArgs)
+	}
+}
+
+func TestPoolRepositoryReplaceScoringRulesMapsRules(t *testing.T) {
+	db := &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{
+		poolValues(domain.ScoringRuleExactScore, 7, true),
+		poolValues(domain.ScoringRuleMatchResult, 2, false),
+	}}}
+
+	rules, err := NewPoolRepository(db).ReplaceScoringRules(context.Background(), " pool-id ", []domain.ScoringRule{
+		{Code: domain.ScoringRuleExactScore, Points: 7, Enabled: true},
+		{Code: domain.ScoringRuleMatchResult, Points: 2, Enabled: false},
+	})
+	if err != nil {
+		t.Fatalf("ReplaceScoringRules returned error: %v", err)
+	}
+
+	if len(rules) != 2 ||
+		rules[0].Code != domain.ScoringRuleExactScore ||
+		rules[0].Points != 7 ||
+		!rules[0].Enabled ||
+		rules[1].Code != domain.ScoringRuleMatchResult ||
+		rules[1].Points != 2 ||
+		rules[1].Enabled {
+		t.Fatalf("ReplaceScoringRules returned unexpected rules: %#v", rules)
+	}
+	if !strings.Contains(db.query, "INSERT INTO scoring_rules") || !strings.Contains(db.query, "ON CONFLICT (pool_id, code) DO UPDATE") {
+		t.Fatalf("ReplaceScoringRules query = %q, want upsert", db.query)
+	}
+	if len(db.queryArgs) != 4 || db.queryArgs[0] != "pool-id" {
+		t.Fatalf("ReplaceScoringRules args = %#v", db.queryArgs)
+	}
+	codes, ok := db.queryArgs[1].([]string)
+	if !ok || len(codes) != 2 || codes[0] != domain.ScoringRuleExactScore || codes[1] != domain.ScoringRuleMatchResult {
+		t.Fatalf("ReplaceScoringRules codes = %#v", db.queryArgs[1])
+	}
+	points, ok := db.queryArgs[2].([]int)
+	if !ok || len(points) != 2 || points[0] != 7 || points[1] != 2 {
+		t.Fatalf("ReplaceScoringRules points = %#v", db.queryArgs[2])
+	}
+	enabled, ok := db.queryArgs[3].([]bool)
+	if !ok || len(enabled) != 2 || !enabled[0] || enabled[1] {
+		t.Fatalf("ReplaceScoringRules enabled flags = %#v", db.queryArgs[3])
+	}
+}
+
+func TestPoolRepositoryScoringRulesErrors(t *testing.T) {
+	queryErr := errors.New("query failed")
+	scanErr := errors.New("scan failed")
+	rowsErr := errors.New("rows failed")
+	tests := []struct {
+		name    string
+		run     func(*fakePoolQueryer) ([]domain.ScoringRule, error)
+		db      *fakePoolQueryer
+		wantErr error
+	}{
+		{
+			name: "list query",
+			run: func(db *fakePoolQueryer) ([]domain.ScoringRule, error) {
+				return NewPoolRepository(db).ListScoringRules(context.Background(), "pool-id")
+			},
+			db:      &fakePoolQueryer{queryErr: queryErr},
+			wantErr: queryErr,
+		},
+		{
+			name: "list scan",
+			run: func(db *fakePoolQueryer) ([]domain.ScoringRule, error) {
+				return NewPoolRepository(db).ListScoringRules(context.Background(), "pool-id")
+			},
+			db:      &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{poolValues(domain.ScoringRuleExactScore, 5, true)}, scanErr: scanErr}},
+			wantErr: scanErr,
+		},
+		{
+			name: "list rows",
+			run: func(db *fakePoolQueryer) ([]domain.ScoringRule, error) {
+				return NewPoolRepository(db).ListScoringRules(context.Background(), "pool-id")
+			},
+			db:      &fakePoolQueryer{rows: &fakePoolRows{err: rowsErr}},
+			wantErr: rowsErr,
+		},
+		{
+			name: "replace query",
+			run: func(db *fakePoolQueryer) ([]domain.ScoringRule, error) {
+				return NewPoolRepository(db).ReplaceScoringRules(context.Background(), "pool-id", domain.DefaultScoringRules())
+			},
+			db:      &fakePoolQueryer{queryErr: queryErr},
+			wantErr: queryErr,
+		},
+		{
+			name: "replace scan",
+			run: func(db *fakePoolQueryer) ([]domain.ScoringRule, error) {
+				return NewPoolRepository(db).ReplaceScoringRules(context.Background(), "pool-id", domain.DefaultScoringRules())
+			},
+			db:      &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{poolValues(domain.ScoringRuleExactScore, 5, true)}, scanErr: scanErr}},
+			wantErr: scanErr,
+		},
+		{
+			name: "replace rows",
+			run: func(db *fakePoolQueryer) ([]domain.ScoringRule, error) {
+				return NewPoolRepository(db).ReplaceScoringRules(context.Background(), "pool-id", domain.DefaultScoringRules())
+			},
+			db:      &fakePoolQueryer{rows: &fakePoolRows{err: rowsErr}},
+			wantErr: rowsErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.run(tt.db)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("scoring rules error = %v, want %v", err, tt.wantErr)
+			}
+		})
 	}
 }
 

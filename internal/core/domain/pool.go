@@ -2,7 +2,15 @@ package domain
 
 import "time"
 
-const MaxPredictionCloseHoursBefore = 720
+const (
+	MaxPredictionCloseHoursBefore = 720
+	MaxScoringRulePoints          = 1000
+)
+
+const (
+	ScoringRuleExactScore  = "exact_score"
+	ScoringRuleMatchResult = "match_result"
+)
 
 type Pool struct {
 	ID                          string
@@ -69,6 +77,13 @@ type ScoringRule struct {
 	Code    string
 	Points  int
 	Enabled bool
+}
+
+func DefaultScoringRules() []ScoringRule {
+	return []ScoringRule{
+		{Code: ScoringRuleExactScore, Points: 5, Enabled: true},
+		{Code: ScoringRuleMatchResult, Points: 3, Enabled: true},
+	}
 }
 
 type PrizeRule struct {

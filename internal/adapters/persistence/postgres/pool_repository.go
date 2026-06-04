@@ -27,6 +27,7 @@ func NewPoolRepository(db PoolQueryer) PoolRepository {
 
 func (r PoolRepository) Create(ctx context.Context, pool domain.Pool, owner domain.PoolParticipant) (domain.Pool, error) {
 	theme := normalizedPoolTheme(pool)
+	scoringRuleCodes, scoringRulePoints, scoringRuleEnabled := splitScoringRules(pool.ScoringRules)
 	createdPool, err := scanPool(r.db.QueryRow(ctx, createPoolQuery,
 		pool.TournamentID,
 		pool.Name,
@@ -53,6 +54,9 @@ func (r PoolRepository) Create(ctx context.Context, pool domain.Pool, owner doma
 		theme.AccentColor,
 		theme.CreatedAt,
 		theme.UpdatedAt,
+		scoringRuleCodes,
+		scoringRulePoints,
+		scoringRuleEnabled,
 	))
 	if err != nil {
 		return domain.Pool{}, mapCreatePoolError(err)
@@ -119,6 +123,43 @@ func (r PoolRepository) JoinByInviteCode(ctx context.Context, inviteCode string,
 	}
 
 	return pool, nil
+}
+
+func (r PoolRepository) ListScoringRules(ctx context.Context, poolID string) ([]domain.ScoringRule, error) {
+	rows, err := r.db.Query(ctx, listScoringRulesQuery, strings.TrimSpace(poolID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	rules, err := scanScoringRules(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return rules, nil
+}
+
+func (r PoolRepository) ReplaceScoringRules(ctx context.Context, poolID string, rules []domain.ScoringRule) ([]domain.ScoringRule, error) {
+	codes, points, enabled := splitScoringRules(rules)
+	rows, err := r.db.Query(ctx, replaceScoringRulesQuery, strings.TrimSpace(poolID), codes, points, enabled)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	updatedRules, err := scanScoringRules(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return updatedRules, nil
 }
 
 func scanPools(rows Rows) ([]domain.Pool, error) {
@@ -194,6 +235,19 @@ func scanPool(row Row) (domain.Pool, error) {
 	return pool, nil
 }
 
+func scanScoringRules(rows Rows) ([]domain.ScoringRule, error) {
+	rules := make([]domain.ScoringRule, 0)
+	for rows.Next() {
+		var rule domain.ScoringRule
+		if err := rows.Scan(&rule.Code, &rule.Points, &rule.Enabled); err != nil {
+			return nil, err
+		}
+		rules = append(rules, rule)
+	}
+
+	return rules, nil
+}
+
 func nullableString(value string) any {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
@@ -223,6 +277,19 @@ func normalizedPoolTheme(pool domain.Pool) domain.PoolTheme {
 	}
 
 	return theme
+}
+
+func splitScoringRules(rules []domain.ScoringRule) ([]string, []int, []bool) {
+	codes := make([]string, 0, len(rules))
+	points := make([]int, 0, len(rules))
+	enabled := make([]bool, 0, len(rules))
+	for _, rule := range rules {
+		codes = append(codes, strings.TrimSpace(rule.Code))
+		points = append(points, rule.Points)
+		enabled = append(enabled, rule.Enabled)
+	}
+
+	return codes, points, enabled
 }
 
 func defaultString(value string, fallback string) string {
@@ -325,6 +392,18 @@ created_owner AS (
     SELECT id, $12, $13, $14, $15, $16
     FROM created_pool
     RETURNING *
+),
+created_scoring_rules AS (
+    INSERT INTO scoring_rules (
+        pool_id,
+        code,
+        points,
+        enabled
+    )
+    SELECT p.id, rule.code, rule.points, rule.enabled
+    FROM created_pool p
+    JOIN unnest($26::text[], $27::integer[], $28::boolean[]) AS rule(code, points, enabled) ON true
+    RETURNING *
 )
 SELECT` + poolRowFields + `
 FROM created_pool p
@@ -381,4 +460,39 @@ JOIN pool_participants pp ON pp.pool_id = p.id AND pp.user_id = $2
 JOIN pool_participants viewer ON viewer.pool_id = p.id AND viewer.user_id = $2
 JOIN users u ON u.id = pp.user_id
 LEFT JOIN pool_themes pt ON pt.pool_id = p.id
+`
+
+const listScoringRulesQuery = `
+SELECT code, points, enabled
+FROM scoring_rules
+WHERE pool_id = $1
+ORDER BY CASE code
+    WHEN 'exact_score' THEN 1
+    WHEN 'match_result' THEN 2
+    ELSE 99
+END, code
+`
+
+const replaceScoringRulesQuery = `
+WITH inserted AS (
+    INSERT INTO scoring_rules (
+        pool_id,
+        code,
+        points,
+        enabled
+    )
+    SELECT $1, rule.code, rule.points, rule.enabled
+    FROM unnest($2::text[], $3::integer[], $4::boolean[]) AS rule(code, points, enabled)
+    ON CONFLICT (pool_id, code) DO UPDATE SET
+        points = EXCLUDED.points,
+        enabled = EXCLUDED.enabled
+    RETURNING code, points, enabled
+)
+SELECT code, points, enabled
+FROM inserted
+ORDER BY CASE code
+    WHEN 'exact_score' THEN 1
+    WHEN 'match_result' THEN 2
+    ELSE 99
+END, code
 `

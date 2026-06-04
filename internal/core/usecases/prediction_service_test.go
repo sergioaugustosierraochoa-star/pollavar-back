@@ -33,6 +33,14 @@ func (s predictionPoolRepositoryStub) JoinByInviteCode(context.Context, string, 
 	return domain.Pool{}, errors.New("unexpected join")
 }
 
+func (s predictionPoolRepositoryStub) ListScoringRules(context.Context, string) ([]domain.ScoringRule, error) {
+	return nil, errors.New("unexpected list scoring rules")
+}
+
+func (s predictionPoolRepositoryStub) ReplaceScoringRules(context.Context, string, []domain.ScoringRule) ([]domain.ScoringRule, error) {
+	return nil, errors.New("unexpected replace scoring rules")
+}
+
 type predictionRepositoryStub struct {
 	getMatch       func(context.Context, string, string) (domain.Match, error)
 	matches        func(context.Context, string) ([]domain.Match, error)
