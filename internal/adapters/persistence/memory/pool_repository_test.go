@@ -150,6 +150,69 @@ func TestPoolRepositoryScoringRules(t *testing.T) {
 	}
 }
 
+func TestPoolRepositoryPrizeRules(t *testing.T) {
+	repository := NewPoolRepository()
+	pool, err := repository.Create(context.Background(), domain.Pool{
+		InviteCode:   "invite",
+		TournamentID: "tournament-id",
+		Name:         "Pool",
+		CreatedAt:    time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC),
+		PrizeRules: []domain.PrizeRule{
+			{Type: domain.PrizeRuleRanking, Position: 1, Percentage: 100, Currency: "COP", Description: "Ganador"},
+		},
+	}, domain.PoolParticipant{UserID: "owner-id", Role: domain.PoolParticipantRoleAdmin})
+	if err != nil {
+		t.Fatalf("Create returned error: %v", err)
+	}
+
+	rules, err := repository.ListPrizeRules(context.Background(), pool.ID)
+	if err != nil {
+		t.Fatalf("ListPrizeRules returned error: %v", err)
+	}
+	if len(rules) != 1 || rules[0].Position != 1 || rules[0].Percentage != 100 {
+		t.Fatalf("ListPrizeRules returned unexpected rules: %#v", rules)
+	}
+
+	updatedRules, err := repository.ReplacePrizeRules(context.Background(), pool.ID, []domain.PrizeRule{
+		{Type: domain.PrizeRuleRanking, Position: 2, Percentage: 30, Currency: "COP", Description: "Segundo"},
+		{Type: domain.PrizeRuleRanking, Position: 1, Percentage: 70, Currency: "COP", Description: "Primero"},
+	})
+	if err != nil {
+		t.Fatalf("ReplacePrizeRules returned error: %v", err)
+	}
+	if len(updatedRules) != 2 || updatedRules[0].ID == "" || updatedRules[0].Position != 1 || updatedRules[1].Position != 2 {
+		t.Fatalf("ReplacePrizeRules returned unexpected rules: %#v", updatedRules)
+	}
+
+	updatedRules[0].Description = "mutated"
+	rulesAgain, err := repository.ListPrizeRules(context.Background(), pool.ID)
+	if err != nil {
+		t.Fatalf("ListPrizeRules after mutation returned error: %v", err)
+	}
+	if rulesAgain[0].Description != "Primero" {
+		t.Fatalf("repository should return prize rule clones, got %#v", rulesAgain)
+	}
+}
+
+func TestPoolRepositoryPrizeRuleErrors(t *testing.T) {
+	repository := NewPoolRepository()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := repository.ListPrizeRules(ctx, "pool-id"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ListPrizeRules context error = %v", err)
+	}
+	if _, err := repository.ReplacePrizeRules(ctx, "pool-id", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ReplacePrizeRules context error = %v", err)
+	}
+	if _, err := repository.ListPrizeRules(context.Background(), "missing"); !errors.Is(err, domain.ErrPoolNotFound) {
+		t.Fatalf("ListPrizeRules missing pool error = %v", err)
+	}
+	if _, err := repository.ReplacePrizeRules(context.Background(), "missing", nil); !errors.Is(err, domain.ErrPoolNotFound) {
+		t.Fatalf("ReplacePrizeRules missing pool error = %v", err)
+	}
+}
+
 func TestPoolRepositoryPayments(t *testing.T) {
 	repository := NewPoolRepository()
 	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)

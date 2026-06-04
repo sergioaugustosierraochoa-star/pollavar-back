@@ -78,6 +78,33 @@ type paymentResponse struct {
 	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
+type prizeRuleResponse struct {
+	ID               string    `json:"id"`
+	PoolID           string    `json:"pool_id"`
+	Type             string    `json:"type"`
+	Position         int       `json:"position"`
+	Percentage       float64   `json:"percentage"`
+	FixedAmountCents int64     `json:"fixed_amount_cents"`
+	Currency         string    `json:"currency"`
+	Description      string    `json:"description"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+type prizePreviewResponse struct {
+	PoolID              string                `json:"pool_id"`
+	Currency            string                `json:"currency"`
+	ConfirmedTotalCents int64                 `json:"confirmed_total_cents"`
+	Rules               []prizeRuleResponse   `json:"rules"`
+	Payouts             []prizePayoutResponse `json:"payouts"`
+}
+
+type prizePayoutResponse struct {
+	Position             int     `json:"position"`
+	Percentage           float64 `json:"percentage"`
+	EstimatedAmountCents int64   `json:"estimated_amount_cents"`
+	Description          string  `json:"description"`
+}
+
 func mapPools(pools []domain.Pool) []poolResponse {
 	responses := make([]poolResponse, 0, len(pools))
 	for _, pool := range pools {
@@ -196,5 +223,48 @@ func mapPayment(payment domain.Payment) paymentResponse {
 		ConfirmedAt:   payment.ConfirmedAt,
 		CreatedAt:     payment.CreatedAt,
 		UpdatedAt:     payment.UpdatedAt,
+	}
+}
+
+func mapPrizeRules(rules []domain.PrizeRule) []prizeRuleResponse {
+	responses := make([]prizeRuleResponse, 0, len(rules))
+	for _, rule := range rules {
+		responses = append(responses, mapPrizeRule(rule))
+	}
+
+	return responses
+}
+
+func mapPrizeRule(rule domain.PrizeRule) prizeRuleResponse {
+	return prizeRuleResponse{
+		ID:               rule.ID,
+		PoolID:           rule.PoolID,
+		Type:             rule.Type,
+		Position:         rule.Position,
+		Percentage:       rule.Percentage,
+		FixedAmountCents: rule.FixedAmountCents,
+		Currency:         rule.Currency,
+		Description:      rule.Description,
+		CreatedAt:        rule.CreatedAt,
+	}
+}
+
+func mapPrizePreview(preview domain.PrizePreview) prizePreviewResponse {
+	payouts := make([]prizePayoutResponse, 0, len(preview.Payouts))
+	for _, payout := range preview.Payouts {
+		payouts = append(payouts, prizePayoutResponse{
+			Position:             payout.Position,
+			Percentage:           payout.Percentage,
+			EstimatedAmountCents: payout.EstimatedAmountCents,
+			Description:          payout.Description,
+		})
+	}
+
+	return prizePreviewResponse{
+		PoolID:              preview.PoolID,
+		Currency:            preview.Currency,
+		ConfirmedTotalCents: preview.ConfirmedTotalCents,
+		Rules:               mapPrizeRules(preview.Rules),
+		Payouts:             payouts,
 	}
 }

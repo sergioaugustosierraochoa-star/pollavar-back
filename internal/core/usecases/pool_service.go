@@ -6,7 +6,10 @@ import (
 	"encoding/base32"
 	"errors"
 	"io"
+	"math"
 	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,7 +17,11 @@ import (
 	"pollavar-back/internal/core/ports"
 )
 
-const maxInviteCodeAttempts = 3
+const (
+	maxInviteCodeAttempts     = 3
+	prizePercentageScale      = 1000
+	prizeTotalPercentageUnits = 100 * prizePercentageScale
+)
 
 var inviteRandomReader io.Reader = rand.Reader
 
@@ -173,6 +180,67 @@ func (s PoolService) UpdatePoolScoringRules(ctx context.Context, input ports.Upd
 	return s.pools.ReplaceScoringRules(ctx, pool.ID, rules)
 }
 
+func (s PoolService) ListPoolPrizeRules(ctx context.Context, poolID string, userID string) ([]domain.PrizeRule, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.pools.ListPrizeRules(ctx, pool.ID)
+}
+
+func (s PoolService) UpdatePoolPrizeRules(ctx context.Context, input ports.UpdatePrizeRulesInput) ([]domain.PrizeRule, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	if poolID == "" || userID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if pool.CurrentUserRole != domain.PoolParticipantRoleAdmin {
+		return nil, domain.ErrUnauthorized
+	}
+
+	rules, err := normalizePrizeRuleInputs(input.Rules, pool)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.pools.ReplacePrizeRules(ctx, pool.ID, rules)
+}
+
+func (s PoolService) GetPoolPrizePreview(ctx context.Context, poolID string, userID string) (domain.PrizePreview, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return domain.PrizePreview{}, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return domain.PrizePreview{}, err
+	}
+	rules, err := s.pools.ListPrizeRules(ctx, pool.ID)
+	if err != nil {
+		return domain.PrizePreview{}, err
+	}
+	payments, err := s.pools.ListPayments(ctx, pool.ID)
+	if err != nil {
+		return domain.PrizePreview{}, err
+	}
+
+	return buildPrizePreview(pool, rules, payments), nil
+}
+
 func (s PoolService) ListPoolPayments(ctx context.Context, poolID string, userID string) (domain.PaymentCollection, error) {
 	normalizedPoolID := strings.TrimSpace(poolID)
 	normalizedUserID := strings.TrimSpace(userID)
@@ -316,6 +384,109 @@ func buildPaymentCollection(pool domain.Pool, payments []domain.Payment) domain.
 		}
 	}
 	return collection
+}
+
+func normalizePrizeRuleInputs(inputs []ports.PrizeRuleInput, pool domain.Pool) ([]domain.PrizeRule, error) {
+	if len(inputs) == 0 || len(inputs) > domain.MaxPrizeWinners {
+		return nil, domain.ErrInvalidInput
+	}
+
+	nowCurrency := normalizePoolCurrency(pool.Currency)
+	seenPositions := make(map[int]struct{}, len(inputs))
+	rules := make([]domain.PrizeRule, 0, len(inputs))
+	totalPercentageUnits := 0
+	for _, input := range inputs {
+		description := strings.TrimSpace(input.Description)
+		percentage, percentageUnits, validPercentage := normalizePrizePercentage(input.Percentage)
+		if input.Position < 1 || input.Position > domain.MaxPrizeWinners || !validPercentage || strings.ContainsAny(description, "<>") {
+			return nil, domain.ErrInvalidInput
+		}
+		if _, exists := seenPositions[input.Position]; exists {
+			return nil, domain.ErrInvalidInput
+		}
+
+		seenPositions[input.Position] = struct{}{}
+		totalPercentageUnits += percentageUnits
+		if description == "" {
+			description = defaultPrizeDescription(input.Position)
+		}
+		rules = append(rules, domain.PrizeRule{
+			PoolID:      pool.ID,
+			Type:        domain.PrizeRuleRanking,
+			Position:    input.Position,
+			Percentage:  percentage,
+			Currency:    nowCurrency,
+			Description: description,
+		})
+	}
+	if totalPercentageUnits != prizeTotalPercentageUnits {
+		return nil, domain.ErrInvalidInput
+	}
+
+	sort.Slice(rules, func(i int, j int) bool {
+		return rules[i].Position < rules[j].Position
+	})
+
+	return rules, nil
+}
+
+func normalizePrizePercentage(percentage float64) (float64, int, bool) {
+	if math.IsNaN(percentage) || math.IsInf(percentage, 0) || percentage <= 0 || percentage > 100 {
+		return 0, 0, false
+	}
+	percentageUnits := int(math.Round(percentage * prizePercentageScale))
+	if percentageUnits <= 0 || percentageUnits > prizeTotalPercentageUnits {
+		return 0, 0, false
+	}
+	return float64(percentageUnits) / prizePercentageScale, percentageUnits, true
+}
+
+func defaultPrizeDescription(position int) string {
+	return "Posicion " + strconv.Itoa(position)
+}
+
+func buildPrizePreview(pool domain.Pool, rules []domain.PrizeRule, payments []domain.Payment) domain.PrizePreview {
+	preview := domain.PrizePreview{
+		PoolID:   pool.ID,
+		Currency: normalizePoolCurrency(pool.Currency),
+		Rules:    sortedPrizeRules(rules),
+	}
+	for _, payment := range payments {
+		if payment.Status == domain.PaymentStatusConfirmed {
+			preview.ConfirmedTotalCents += payment.AmountCents
+		}
+	}
+
+	preview.Payouts = buildPrizePayouts(preview.ConfirmedTotalCents, preview.Rules)
+	return preview
+}
+
+func sortedPrizeRules(rules []domain.PrizeRule) []domain.PrizeRule {
+	sortedRules := append([]domain.PrizeRule(nil), rules...)
+	sort.Slice(sortedRules, func(i int, j int) bool {
+		return sortedRules[i].Position < sortedRules[j].Position
+	})
+	return sortedRules
+}
+
+func buildPrizePayouts(confirmedTotalCents int64, rules []domain.PrizeRule) []domain.PrizePayout {
+	payouts := make([]domain.PrizePayout, 0, len(rules))
+	allocatedCents := int64(0)
+	for index, rule := range sortedPrizeRules(rules) {
+		estimatedAmountCents := int64(math.Round(float64(confirmedTotalCents) * rule.Percentage / 100))
+		if index == len(rules)-1 {
+			estimatedAmountCents = confirmedTotalCents - allocatedCents
+		}
+		allocatedCents += estimatedAmountCents
+		payouts = append(payouts, domain.PrizePayout{
+			Position:             rule.Position,
+			Percentage:           rule.Percentage,
+			EstimatedAmountCents: estimatedAmountCents,
+			Description:          rule.Description,
+		})
+	}
+
+	return payouts
 }
 
 func normalizeScoringRuleInputs(inputs []ports.ScoringRuleInput) ([]domain.ScoringRule, error) {

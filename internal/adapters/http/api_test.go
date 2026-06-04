@@ -68,6 +68,9 @@ type poolUseCaseStub struct {
 	join          func(context.Context, ports.JoinPoolInput) (domain.Pool, error)
 	listScoring   func(context.Context, string, string) ([]domain.ScoringRule, error)
 	updateScoring func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error)
+	listPrizes    func(context.Context, string, string) ([]domain.PrizeRule, error)
+	updatePrizes  func(context.Context, ports.UpdatePrizeRulesInput) ([]domain.PrizeRule, error)
+	prizePreview  func(context.Context, string, string) (domain.PrizePreview, error)
 	listPayments  func(context.Context, string, string) (domain.PaymentCollection, error)
 	upsertPayment func(context.Context, ports.UpsertPoolPaymentInput) (domain.Payment, error)
 }
@@ -112,6 +115,27 @@ func (s poolUseCaseStub) UpdatePoolScoringRules(ctx context.Context, input ports
 		return nil, errors.New("unexpected update scoring rules")
 	}
 	return s.updateScoring(ctx, input)
+}
+
+func (s poolUseCaseStub) ListPoolPrizeRules(ctx context.Context, poolID string, userID string) ([]domain.PrizeRule, error) {
+	if s.listPrizes == nil {
+		return nil, errors.New("unexpected list prize rules")
+	}
+	return s.listPrizes(ctx, poolID, userID)
+}
+
+func (s poolUseCaseStub) UpdatePoolPrizeRules(ctx context.Context, input ports.UpdatePrizeRulesInput) ([]domain.PrizeRule, error) {
+	if s.updatePrizes == nil {
+		return nil, errors.New("unexpected update prize rules")
+	}
+	return s.updatePrizes(ctx, input)
+}
+
+func (s poolUseCaseStub) GetPoolPrizePreview(ctx context.Context, poolID string, userID string) (domain.PrizePreview, error) {
+	if s.prizePreview == nil {
+		return domain.PrizePreview{}, errors.New("unexpected prize preview")
+	}
+	return s.prizePreview(ctx, poolID, userID)
 }
 
 func (s poolUseCaseStub) ListPoolPayments(ctx context.Context, poolID string, userID string) (domain.PaymentCollection, error) {
@@ -240,6 +264,11 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var listScoringPoolID string
 	var listScoringUserID string
 	var updateScoringInput ports.UpdateScoringRulesInput
+	var listPrizesPoolID string
+	var listPrizesUserID string
+	var updatePrizesInput ports.UpdatePrizeRulesInput
+	var prizePreviewPoolID string
+	var prizePreviewUserID string
 	var listPaymentsPoolID string
 	var listPaymentsUserID string
 	var upsertPaymentInput ports.UpsertPoolPaymentInput
@@ -318,6 +347,20 @@ func TestAPISuccessRoutes(t *testing.T) {
 		updateScoring: func(_ context.Context, input ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error) {
 			updateScoringInput = input
 			return testScoringRules(), nil
+		},
+		listPrizes: func(_ context.Context, poolID string, userID string) ([]domain.PrizeRule, error) {
+			listPrizesPoolID = poolID
+			listPrizesUserID = userID
+			return testPrizeRules(now), nil
+		},
+		updatePrizes: func(_ context.Context, input ports.UpdatePrizeRulesInput) ([]domain.PrizeRule, error) {
+			updatePrizesInput = input
+			return testPrizeRules(now), nil
+		},
+		prizePreview: func(_ context.Context, poolID string, userID string) (domain.PrizePreview, error) {
+			prizePreviewPoolID = poolID
+			prizePreviewUserID = userID
+			return testPrizePreview(now), nil
 		},
 		listPayments: func(_ context.Context, poolID string, userID string) (domain.PaymentCollection, error) {
 			listPaymentsPoolID = poolID
@@ -405,6 +448,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"ABC123"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/payments", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/participant-id", `{"amount_cents":5000000,"currency":"COP","payment_method":"bank_transfer","reference":"TRX-123","status":"confirmed"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/prize-rules", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/prize-rules", `{"rules":[{"position":1,"percentage":70,"description":"Primero"},{"position":2,"percentage":30,"description":"Segundo"}]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/prizes/preview", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/scoring-rules", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score","points":7,"enabled":true},{"code":"match_result","points":2,"enabled":false}]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -456,6 +502,21 @@ func TestAPISuccessRoutes(t *testing.T) {
 	}
 	if updateScoringInput.Rules[1].Code != "match_result" || updateScoringInput.Rules[1].Points != 2 || updateScoringInput.Rules[1].Enabled {
 		t.Fatalf("update scoring second rule not forwarded: %#v", updateScoringInput.Rules)
+	}
+	if listPrizesPoolID != "pool-id" || listPrizesUserID != "user-id" {
+		t.Fatalf("list prize rules input = %q/%q, want pool-id/user-id", listPrizesPoolID, listPrizesUserID)
+	}
+	if updatePrizesInput.PoolID != "pool-id" || updatePrizesInput.UserID != "user-id" || len(updatePrizesInput.Rules) != 2 {
+		t.Fatalf("update prize rules input not forwarded: %#v", updatePrizesInput)
+	}
+	if updatePrizesInput.Rules[0].Position != 1 || updatePrizesInput.Rules[0].Percentage != 70 || updatePrizesInput.Rules[0].Description != "Primero" {
+		t.Fatalf("update prize first rule not forwarded: %#v", updatePrizesInput.Rules)
+	}
+	if updatePrizesInput.Rules[1].Position != 2 || updatePrizesInput.Rules[1].Percentage != 30 || updatePrizesInput.Rules[1].Description != "Segundo" {
+		t.Fatalf("update prize second rule not forwarded: %#v", updatePrizesInput.Rules)
+	}
+	if prizePreviewPoolID != "pool-id" || prizePreviewUserID != "user-id" {
+		t.Fatalf("prize preview input = %q/%q, want pool-id/user-id", prizePreviewPoolID, prizePreviewUserID)
 	}
 	if listPaymentsPoolID != "pool-id" || listPaymentsUserID != "user-id" {
 		t.Fatalf("list payments input = %q/%q, want pool-id/user-id", listPaymentsPoolID, listPaymentsUserID)
@@ -662,6 +723,50 @@ func TestAPIListPaymentsMapsResponse(t *testing.T) {
 	}
 }
 
+func TestAPIPrizePreviewMapsResponse(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	handler := NewAPI(config.Config{AppEnv: "test"}, authUseCaseStub{
+		profile: func(_ context.Context, token string) (domain.User, error) {
+			if token != "token" {
+				t.Fatalf("profile token = %q, want token", token)
+			}
+			return testUser(now), nil
+		},
+	}, tournamentUseCaseStub{}, poolUseCaseStub{
+		prizePreview: func(_ context.Context, poolID string, userID string) (domain.PrizePreview, error) {
+			if poolID != "pool-id" || userID != "user-id" {
+				t.Fatalf("prize preview input = %q/%q, want pool-id/user-id", poolID, userID)
+			}
+			return testPrizePreview(now), nil
+		},
+	}, predictionUseCaseStub{})
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/pools/pool-id/prizes/preview", nil)
+	request.Header.Set("Authorization", "Bearer token")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d, body=%s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+
+	var payload struct {
+		Data prizePreviewResponse `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("invalid prize preview response json: %v", err)
+	}
+	if payload.Data.PoolID != "pool-id" || payload.Data.Currency != "COP" || payload.Data.ConfirmedTotalCents != 10000000 {
+		t.Fatalf("unexpected prize preview payload: %#v", payload.Data)
+	}
+	if len(payload.Data.Rules) != 2 || payload.Data.Rules[0].Position != 1 || payload.Data.Rules[0].Percentage != 70 || !payload.Data.Rules[0].CreatedAt.Equal(now) {
+		t.Fatalf("unexpected prize rules payload: %#v", payload.Data.Rules)
+	}
+	if len(payload.Data.Payouts) != 2 || payload.Data.Payouts[0].EstimatedAmountCents != 7000000 || payload.Data.Payouts[1].EstimatedAmountCents != 3000000 {
+		t.Fatalf("unexpected prize payouts payload: %#v", payload.Data.Payouts)
+	}
+}
+
 func TestAPIErrorRoutes(t *testing.T) {
 	handler := NewAPI(config.Config{}, authUseCaseStub{
 		register: func(context.Context, ports.RegisterUserInput) (ports.AuthResult, error) {
@@ -701,6 +806,15 @@ func TestAPIErrorRoutes(t *testing.T) {
 		},
 		updateScoring: func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error) {
 			return nil, domain.ErrPoolNotFound
+		},
+		listPrizes: func(context.Context, string, string) ([]domain.PrizeRule, error) {
+			return nil, domain.ErrPoolNotFound
+		},
+		updatePrizes: func(context.Context, ports.UpdatePrizeRulesInput) ([]domain.PrizeRule, error) {
+			return nil, domain.ErrPoolNotFound
+		},
+		prizePreview: func(context.Context, string, string) (domain.PrizePreview, error) {
+			return domain.PrizePreview{}, domain.ErrPoolNotFound
 		},
 		listPayments: func(context.Context, string, string) (domain.PaymentCollection, error) {
 			return domain.PaymentCollection{}, domain.ErrPoolNotFound
@@ -752,6 +866,9 @@ func TestAPIErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"ABC123"}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/payments", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/user-id", `{"amount_cents":5000000}`, nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/prize-rules", "", nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/prize-rules", `{"rules":[{"position":1,"percentage":100}]}`, nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/prizes/preview", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/scoring-rules", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score","points":7}]}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", nil, http.StatusUnauthorized)
@@ -806,6 +923,15 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 		},
 		updateScoring: func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error) {
 			return nil, domain.ErrPoolNotFound
+		},
+		listPrizes: func(context.Context, string, string) ([]domain.PrizeRule, error) {
+			return nil, domain.ErrPoolNotFound
+		},
+		updatePrizes: func(context.Context, ports.UpdatePrizeRulesInput) ([]domain.PrizeRule, error) {
+			return nil, domain.ErrPoolNotFound
+		},
+		prizePreview: func(context.Context, string, string) (domain.PrizePreview, error) {
+			return domain.PrizePreview{}, domain.ErrPoolNotFound
 		},
 		listPayments: func(context.Context, string, string) (domain.PaymentCollection, error) {
 			return domain.PaymentCollection{}, domain.ErrPoolNotFound
@@ -866,6 +992,11 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/user-id", "{", headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/user-id", `{"status":"confirmed"}`, headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/missing-user", `{"amount_cents":5000000}`, headers, http.StatusNotFound)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/prize-rules", "", headers, http.StatusNotFound)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/prize-rules", "{", headers, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/prize-rules", `{"rules":[{"position":1}]}`, headers, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/prize-rules", `{"rules":[{"position":1,"percentage":100}]}`, headers, http.StatusNotFound)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/prizes/preview", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/scoring-rules", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", "{", headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score"}]}`, headers, http.StatusBadRequest)
@@ -1232,6 +1363,44 @@ func testPaymentCollection(now time.Time) domain.PaymentCollection {
 		Currency:            "COP",
 		ConfirmedTotalCents: 5000000,
 		Payments:            []domain.Payment{testPayment(now)},
+	}
+}
+
+func testPrizeRules(now time.Time) []domain.PrizeRule {
+	return []domain.PrizeRule{
+		{
+			ID:          "prize-rule-1",
+			PoolID:      "pool-id",
+			Type:        domain.PrizeRuleRanking,
+			Position:    1,
+			Percentage:  70,
+			Currency:    "COP",
+			Description: "Primero",
+			CreatedAt:   now,
+		},
+		{
+			ID:          "prize-rule-2",
+			PoolID:      "pool-id",
+			Type:        domain.PrizeRuleRanking,
+			Position:    2,
+			Percentage:  30,
+			Currency:    "COP",
+			Description: "Segundo",
+			CreatedAt:   now,
+		},
+	}
+}
+
+func testPrizePreview(now time.Time) domain.PrizePreview {
+	return domain.PrizePreview{
+		PoolID:              "pool-id",
+		Currency:            "COP",
+		ConfirmedTotalCents: 10000000,
+		Rules:               testPrizeRules(now),
+		Payouts: []domain.PrizePayout{
+			{Position: 1, Percentage: 70, EstimatedAmountCents: 7000000, Description: "Primero"},
+			{Position: 2, Percentage: 30, EstimatedAmountCents: 3000000, Description: "Segundo"},
+		},
 	}
 }
 

@@ -162,6 +162,43 @@ func (r PoolRepository) ReplaceScoringRules(ctx context.Context, poolID string, 
 	return updatedRules, nil
 }
 
+func (r PoolRepository) ListPrizeRules(ctx context.Context, poolID string) ([]domain.PrizeRule, error) {
+	rows, err := r.db.Query(ctx, listPrizeRulesQuery, strings.TrimSpace(poolID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	rules, err := scanPrizeRules(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return rules, nil
+}
+
+func (r PoolRepository) ReplacePrizeRules(ctx context.Context, poolID string, rules []domain.PrizeRule) ([]domain.PrizeRule, error) {
+	positions, percentages, descriptions, currency := splitPrizeRules(rules)
+	rows, err := r.db.Query(ctx, replacePrizeRulesQuery, strings.TrimSpace(poolID), currency, positions, percentages, descriptions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	updatedRules, err := scanPrizeRules(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return updatedRules, nil
+}
+
 func (r PoolRepository) ListPayments(ctx context.Context, poolID string) ([]domain.Payment, error) {
 	rows, err := r.db.Query(ctx, listPaymentsQuery, strings.TrimSpace(poolID))
 	if err != nil {
@@ -329,6 +366,29 @@ func scanPayment(row Row) (domain.Payment, error) {
 	return payment, nil
 }
 
+func scanPrizeRules(rows Rows) ([]domain.PrizeRule, error) {
+	rules := make([]domain.PrizeRule, 0)
+	for rows.Next() {
+		var rule domain.PrizeRule
+		if err := rows.Scan(
+			&rule.ID,
+			&rule.PoolID,
+			&rule.Type,
+			&rule.Position,
+			&rule.Percentage,
+			&rule.FixedAmountCents,
+			&rule.Currency,
+			&rule.Description,
+			&rule.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		rules = append(rules, rule)
+	}
+
+	return rules, nil
+}
+
 func nullableString(value string) any {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
@@ -371,6 +431,23 @@ func splitScoringRules(rules []domain.ScoringRule) ([]string, []int, []bool) {
 	}
 
 	return codes, points, enabled
+}
+
+func splitPrizeRules(rules []domain.PrizeRule) ([]int, []float64, []string, string) {
+	positions := make([]int, 0, len(rules))
+	percentages := make([]float64, 0, len(rules))
+	descriptions := make([]string, 0, len(rules))
+	currency := "COP"
+	for _, rule := range rules {
+		positions = append(positions, rule.Position)
+		percentages = append(percentages, rule.Percentage)
+		descriptions = append(descriptions, strings.TrimSpace(rule.Description))
+		if strings.TrimSpace(rule.Currency) != "" {
+			currency = strings.ToUpper(strings.TrimSpace(rule.Currency))
+		}
+	}
+
+	return positions, percentages, descriptions, currency
 }
 
 func defaultString(value string, fallback string) string {
@@ -576,6 +653,62 @@ ORDER BY CASE code
     WHEN 'match_result' THEN 2
     ELSE 99
 END, code
+`
+
+const listPrizeRulesQuery = `
+SELECT
+    id::text,
+    pool_id::text,
+    prize_type,
+    position,
+    percentage::float8,
+    COALESCE(fixed_amount_cents, 0),
+    currency,
+    description,
+    created_at
+FROM prize_rules
+WHERE pool_id = $1 AND prize_type = 'ranking'
+ORDER BY position ASC, created_at ASC
+`
+
+const replacePrizeRulesQuery = `
+WITH removed AS (
+    DELETE FROM prize_rules
+    WHERE pool_id = $1 AND prize_type = 'ranking'
+),
+inserted AS (
+    INSERT INTO prize_rules (
+        pool_id,
+        prize_type,
+        position,
+        percentage,
+        fixed_amount_cents,
+        currency,
+        description
+    )
+    SELECT
+        $1,
+        'ranking',
+        rule.position,
+        rule.percentage::numeric,
+        NULL,
+        $2,
+        rule.description
+    FROM unnest($3::integer[], $4::double precision[], $5::text[]) AS rule(position, percentage, description)
+    RETURNING
+        id::text,
+        pool_id::text,
+        prize_type,
+        position,
+        percentage::float8,
+        COALESCE(fixed_amount_cents, 0),
+        currency,
+        description,
+        created_at
+)
+SELECT *
+FROM inserted
+ORDER BY position ASC, created_at ASC
 `
 
 const listPaymentsQuery = `

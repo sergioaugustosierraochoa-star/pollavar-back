@@ -45,6 +45,14 @@ func (s predictionPoolRepositoryStub) ReplaceScoringRules(context.Context, strin
 	return nil, errors.New("unexpected replace scoring rules")
 }
 
+func (s predictionPoolRepositoryStub) ListPrizeRules(context.Context, string) ([]domain.PrizeRule, error) {
+	return nil, errors.New("unexpected list prize rules")
+}
+
+func (s predictionPoolRepositoryStub) ReplacePrizeRules(context.Context, string, []domain.PrizeRule) ([]domain.PrizeRule, error) {
+	return nil, errors.New("unexpected replace prize rules")
+}
+
 func (s predictionPoolRepositoryStub) ListPayments(context.Context, string) ([]domain.Payment, error) {
 	return nil, errors.New("unexpected list payments")
 }

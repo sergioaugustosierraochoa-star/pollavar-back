@@ -239,6 +239,143 @@ func TestPoolRepositoryScoringRulesErrors(t *testing.T) {
 	}
 }
 
+func TestPoolRepositoryListPrizeRulesMapsRules(t *testing.T) {
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	db := &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{
+		prizeRuleValues("rule-1", "pool-id", domain.PrizeRuleRanking, 1, 70.0, int64(0), "COP", "Primero", now),
+		prizeRuleValues("rule-2", "pool-id", domain.PrizeRuleRanking, 2, 30.0, int64(0), "COP", "Segundo", now.Add(time.Minute)),
+	}}}
+
+	rules, err := NewPoolRepository(db).ListPrizeRules(context.Background(), " pool-id ")
+	if err != nil {
+		t.Fatalf("ListPrizeRules returned error: %v", err)
+	}
+
+	if len(rules) != 2 ||
+		rules[0].ID != "rule-1" ||
+		rules[0].Position != 1 ||
+		rules[0].Percentage != 70 ||
+		rules[0].Currency != "COP" ||
+		!rules[0].CreatedAt.Equal(now) ||
+		rules[1].Position != 2 {
+		t.Fatalf("ListPrizeRules returned unexpected rules: %#v", rules)
+	}
+	if !strings.Contains(db.query, "FROM prize_rules") || !strings.Contains(db.query, "prize_type = 'ranking'") {
+		t.Fatalf("ListPrizeRules query = %q, want ranking prize rules", db.query)
+	}
+	if len(db.queryArgs) != 1 || db.queryArgs[0] != "pool-id" {
+		t.Fatalf("ListPrizeRules args = %#v", db.queryArgs)
+	}
+}
+
+func TestPoolRepositoryReplacePrizeRulesMapsRules(t *testing.T) {
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	db := &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{
+		prizeRuleValues("rule-1", "pool-id", domain.PrizeRuleRanking, 1, 70.0, int64(0), "COP", "Primero", now),
+		prizeRuleValues("rule-2", "pool-id", domain.PrizeRuleRanking, 2, 30.0, int64(0), "COP", "Segundo", now.Add(time.Minute)),
+	}}}
+
+	rules, err := NewPoolRepository(db).ReplacePrizeRules(context.Background(), " pool-id ", []domain.PrizeRule{
+		{Position: 1, Percentage: 70, Currency: "COP", Description: "Primero"},
+		{Position: 2, Percentage: 30, Currency: "COP", Description: "Segundo"},
+	})
+	if err != nil {
+		t.Fatalf("ReplacePrizeRules returned error: %v", err)
+	}
+
+	if len(rules) != 2 || rules[0].Position != 1 || rules[1].Position != 2 {
+		t.Fatalf("ReplacePrizeRules returned unexpected rules: %#v", rules)
+	}
+	if !strings.Contains(db.query, "DELETE FROM prize_rules") || !strings.Contains(db.query, "INSERT INTO prize_rules") {
+		t.Fatalf("ReplacePrizeRules query = %q, want replace", db.query)
+	}
+	if len(db.queryArgs) != 5 || db.queryArgs[0] != "pool-id" || db.queryArgs[1] != "COP" {
+		t.Fatalf("ReplacePrizeRules args = %#v", db.queryArgs)
+	}
+	positions, ok := db.queryArgs[2].([]int)
+	if !ok || len(positions) != 2 || positions[0] != 1 || positions[1] != 2 {
+		t.Fatalf("ReplacePrizeRules positions = %#v", db.queryArgs[2])
+	}
+	percentages, ok := db.queryArgs[3].([]float64)
+	if !ok || len(percentages) != 2 || percentages[0] != 70 || percentages[1] != 30 {
+		t.Fatalf("ReplacePrizeRules percentages = %#v", db.queryArgs[3])
+	}
+	descriptions, ok := db.queryArgs[4].([]string)
+	if !ok || len(descriptions) != 2 || descriptions[0] != "Primero" || descriptions[1] != "Segundo" {
+		t.Fatalf("ReplacePrizeRules descriptions = %#v", db.queryArgs[4])
+	}
+}
+
+func TestPoolRepositoryPrizeRuleErrors(t *testing.T) {
+	queryErr := errors.New("query failed")
+	scanErr := errors.New("scan failed")
+	rowsErr := errors.New("rows failed")
+	tests := []struct {
+		name    string
+		run     func(*fakePoolQueryer) ([]domain.PrizeRule, error)
+		db      *fakePoolQueryer
+		wantErr error
+	}{
+		{
+			name: "list query",
+			run: func(db *fakePoolQueryer) ([]domain.PrizeRule, error) {
+				return NewPoolRepository(db).ListPrizeRules(context.Background(), "pool-id")
+			},
+			db:      &fakePoolQueryer{queryErr: queryErr},
+			wantErr: queryErr,
+		},
+		{
+			name: "list scan",
+			run: func(db *fakePoolQueryer) ([]domain.PrizeRule, error) {
+				return NewPoolRepository(db).ListPrizeRules(context.Background(), "pool-id")
+			},
+			db:      &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{prizeRuleValues()}, scanErr: scanErr}},
+			wantErr: scanErr,
+		},
+		{
+			name: "list rows",
+			run: func(db *fakePoolQueryer) ([]domain.PrizeRule, error) {
+				return NewPoolRepository(db).ListPrizeRules(context.Background(), "pool-id")
+			},
+			db:      &fakePoolQueryer{rows: &fakePoolRows{err: rowsErr}},
+			wantErr: rowsErr,
+		},
+		{
+			name: "replace query",
+			run: func(db *fakePoolQueryer) ([]domain.PrizeRule, error) {
+				return NewPoolRepository(db).ReplacePrizeRules(context.Background(), "pool-id", []domain.PrizeRule{{Position: 1, Percentage: 100, Currency: "COP", Description: "Ganador"}})
+			},
+			db:      &fakePoolQueryer{queryErr: queryErr},
+			wantErr: queryErr,
+		},
+		{
+			name: "replace scan",
+			run: func(db *fakePoolQueryer) ([]domain.PrizeRule, error) {
+				return NewPoolRepository(db).ReplacePrizeRules(context.Background(), "pool-id", []domain.PrizeRule{{Position: 1, Percentage: 100, Currency: "COP", Description: "Ganador"}})
+			},
+			db:      &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{prizeRuleValues()}, scanErr: scanErr}},
+			wantErr: scanErr,
+		},
+		{
+			name: "replace rows",
+			run: func(db *fakePoolQueryer) ([]domain.PrizeRule, error) {
+				return NewPoolRepository(db).ReplacePrizeRules(context.Background(), "pool-id", []domain.PrizeRule{{Position: 1, Percentage: 100, Currency: "COP", Description: "Ganador"}})
+			},
+			db:      &fakePoolQueryer{rows: &fakePoolRows{err: rowsErr}},
+			wantErr: rowsErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.run(tt.db)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("prize rules error = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestPoolRepositoryListPaymentsMapsPayments(t *testing.T) {
 	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
 	confirmedAt := now.Add(time.Minute)
@@ -680,6 +817,10 @@ func paymentValues(values ...any) []any {
 	return values
 }
 
+func prizeRuleValues(values ...any) []any {
+	return values
+}
+
 func assignPoolValues(dest []any, values []any) {
 	for i := range dest {
 		switch target := dest[i].(type) {
@@ -689,6 +830,8 @@ func assignPoolValues(dest []any, values []any) {
 			*target = values[i].(int64)
 		case *int:
 			*target = values[i].(int)
+		case *float64:
+			*target = values[i].(float64)
 		case *bool:
 			*target = values[i].(bool)
 		case *time.Time:

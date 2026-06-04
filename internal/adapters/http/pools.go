@@ -33,6 +33,16 @@ type updateScoringRulesRequest struct {
 	Rules []scoringRuleRequest `json:"rules"`
 }
 
+type prizeRuleRequest struct {
+	Position    *int     `json:"position"`
+	Percentage  *float64 `json:"percentage"`
+	Description string   `json:"description"`
+}
+
+type updatePrizeRulesRequest struct {
+	Rules []prizeRuleRequest `json:"rules"`
+}
+
 type upsertPaymentRequest struct {
 	AmountCents   *int64 `json:"amount_cents"`
 	Currency      string `json:"currency"`
@@ -255,6 +265,73 @@ func (a *API) updateScoringRules(w http.ResponseWriter, req *http.Request) {
 	})
 }
 
+func (a *API) listPrizeRules(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	rules, err := a.pools.ListPoolPrizeRules(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapPrizeRules(rules),
+	})
+}
+
+func (a *API) updatePrizeRules(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload updatePrizeRulesRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	inputRules, ok := mapPrizeRuleInputs(payload.Rules)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_input")
+		return
+	}
+
+	rules, err := a.pools.UpdatePoolPrizeRules(req.Context(), ports.UpdatePrizeRulesInput{
+		PoolID: req.PathValue("id"),
+		UserID: user.ID,
+		Rules:  inputRules,
+	})
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapPrizeRules(rules),
+	})
+}
+
+func (a *API) getPrizePreview(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	preview, err := a.pools.GetPoolPrizePreview(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapPrizePreview(preview),
+	})
+}
+
 func mapScoringRuleInputs(payload []scoringRuleRequest) ([]ports.ScoringRuleInput, bool) {
 	if len(payload) == 0 {
 		return nil, false
@@ -274,6 +351,26 @@ func mapScoringRuleInputs(payload []scoringRuleRequest) ([]ports.ScoringRuleInpu
 			Code:    rule.Code,
 			Points:  *rule.Points,
 			Enabled: enabled,
+		})
+	}
+
+	return rules, true
+}
+
+func mapPrizeRuleInputs(payload []prizeRuleRequest) ([]ports.PrizeRuleInput, bool) {
+	if len(payload) == 0 {
+		return nil, false
+	}
+
+	rules := make([]ports.PrizeRuleInput, 0, len(payload))
+	for _, rule := range payload {
+		if rule.Position == nil || rule.Percentage == nil {
+			return nil, false
+		}
+		rules = append(rules, ports.PrizeRuleInput{
+			Position:    *rule.Position,
+			Percentage:  *rule.Percentage,
+			Description: rule.Description,
 		})
 	}
 

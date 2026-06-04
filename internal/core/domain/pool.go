@@ -5,12 +5,15 @@ import "time"
 const (
 	MaxPredictionCloseHoursBefore = 720
 	MaxScoringRulePoints          = 1000
+	MaxPrizeWinners               = 20
 )
 
 const (
 	ScoringRuleExactScore  = "exact_score"
 	ScoringRuleMatchResult = "match_result"
 )
+
+const PrizeRuleRanking = "ranking"
 
 type Pool struct {
 	ID                          string
@@ -92,11 +95,30 @@ func DefaultScoringRules() []ScoringRule {
 }
 
 type PrizeRule struct {
+	ID               string
+	PoolID           string
 	Type             string
 	Position         int
 	Percentage       float64
 	FixedAmountCents int64
+	Currency         string
 	Description      string
+	CreatedAt        time.Time
+}
+
+type PrizePayout struct {
+	Position             int
+	Percentage           float64
+	EstimatedAmountCents int64
+	Description          string
+}
+
+type PrizePreview struct {
+	PoolID              string
+	Currency            string
+	ConfirmedTotalCents int64
+	Rules               []PrizeRule
+	Payouts             []PrizePayout
 }
 
 type Payment struct {

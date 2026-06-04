@@ -451,6 +451,150 @@ paths:
                     code: user_not_found
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/prize-rules:
+    get:
+      tags:
+        - Pools
+      summary: Lista las reglas de premios de ranking de una polla.
+      operationId: listPoolPrizeRules
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Reglas de premios configuradas.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrizeRuleListEnvelope"
+        "401":
+          description: Usuario no autenticado o fuera de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags:
+        - Pools
+      summary: Reemplaza las reglas de premios de ranking de una polla.
+      operationId: updatePoolPrizeRules
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePrizeRulesRequest"
+            example:
+              rules:
+                - position: 1
+                  percentage: 70
+                  description: Primero
+                - position: 2
+                  percentage: 30
+                  description: Segundo
+      responses:
+        "200":
+          description: Reglas de premios actualizadas.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrizeRuleListEnvelope"
+        "400":
+          description: Solicitud invalida o porcentajes diferentes a 100%.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: invalid_input
+        "401":
+          description: Usuario no autenticado o sin permisos de administracion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/prizes/preview:
+    get:
+      tags:
+        - Pools
+      summary: Calcula la tabla estimada de premios con pagos confirmados.
+      operationId: getPoolPrizePreview
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Bolsa confirmada y payouts estimados.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrizePreviewEnvelope"
+        "401":
+          description: Usuario no autenticado o fuera de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/scoring-rules:
     get:
       tags:
@@ -1845,6 +1989,41 @@ components:
             - rejected
           default: pending
           example: confirmed
+    UpdatePrizeRulesRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - rules
+      properties:
+        rules:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/PrizeRuleInput"
+    PrizeRuleInput:
+      type: object
+      additionalProperties: false
+      required:
+        - position
+        - percentage
+      properties:
+        position:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 20
+          example: 1
+        percentage:
+          type: number
+          format: double
+          minimum: 0
+          exclusiveMinimum: true
+          maximum: 100
+          example: 70
+        description:
+          type: string
+          example: Primero
     SaveStandingPredictionRequest:
       type: object
       additionalProperties: false
@@ -1931,6 +2110,24 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/PaymentCollection"
+    PrizeRuleListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/PrizeRule"
+    PrizePreviewEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/PrizePreview"
     StandingPredictionListEnvelope:
       type: object
       additionalProperties: false
@@ -2307,6 +2504,114 @@ components:
           type: string
           format: date-time
           example: 2026-06-11T12:30:00Z
+    PrizeRule:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - type
+        - position
+        - percentage
+        - fixed_amount_cents
+        - currency
+        - description
+        - created_at
+      properties:
+        id:
+          type: string
+          example: prize-rule-id
+        pool_id:
+          type: string
+          example: pool-id
+        type:
+          type: string
+          enum:
+            - ranking
+          example: ranking
+        position:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        percentage:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+          example: 70
+        fixed_amount_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 0
+        currency:
+          type: string
+          example: COP
+        description:
+          type: string
+          example: Primero
+        created_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T12:00:00Z
+    PrizePreview:
+      type: object
+      additionalProperties: false
+      required:
+        - pool_id
+        - currency
+        - confirmed_total_cents
+        - rules
+        - payouts
+      properties:
+        pool_id:
+          type: string
+          example: pool-id
+        currency:
+          type: string
+          example: COP
+        confirmed_total_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 10000000
+        rules:
+          type: array
+          items:
+            $ref: "#/components/schemas/PrizeRule"
+        payouts:
+          type: array
+          items:
+            $ref: "#/components/schemas/PrizePayout"
+    PrizePayout:
+      type: object
+      additionalProperties: false
+      required:
+        - position
+        - percentage
+        - estimated_amount_cents
+        - description
+      properties:
+        position:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        percentage:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+          example: 70
+        estimated_amount_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 7000000
+        description:
+          type: string
+          example: Primero
     PredictionMatchStatus:
       type: object
       additionalProperties: false

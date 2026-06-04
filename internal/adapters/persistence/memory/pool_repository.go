@@ -182,6 +182,54 @@ func (r *PoolRepository) ReplaceScoringRules(ctx context.Context, poolID string,
 	return slices.Clone(pool.ScoringRules), nil
 }
 
+func (r *PoolRepository) ListPrizeRules(ctx context.Context, poolID string) ([]domain.PrizeRule, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	pool, exists := r.pools[strings.TrimSpace(poolID)]
+	if !exists {
+		return nil, domain.ErrPoolNotFound
+	}
+
+	return slices.Clone(pool.PrizeRules), nil
+}
+
+func (r *PoolRepository) ReplacePrizeRules(ctx context.Context, poolID string, rules []domain.PrizeRule) ([]domain.PrizeRule, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	pool, exists := r.pools[strings.TrimSpace(poolID)]
+	if !exists {
+		return nil, domain.ErrPoolNotFound
+	}
+
+	pool.PrizeRules = slices.Clone(rules)
+	for index := range pool.PrizeRules {
+		if pool.PrizeRules[index].ID == "" {
+			prizeRuleID, err := newID()
+			if err != nil {
+				return nil, err
+			}
+			pool.PrizeRules[index].ID = prizeRuleID
+		}
+		pool.PrizeRules[index].PoolID = pool.ID
+	}
+	sort.Slice(pool.PrizeRules, func(i int, j int) bool {
+		return pool.PrizeRules[i].Position < pool.PrizeRules[j].Position
+	})
+	r.pools[pool.ID] = clonePool(pool)
+
+	return slices.Clone(pool.PrizeRules), nil
+}
+
 func (r *PoolRepository) ListPayments(ctx context.Context, poolID string) ([]domain.Payment, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
