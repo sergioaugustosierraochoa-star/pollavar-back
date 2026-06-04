@@ -33,6 +33,14 @@ type updateScoringRulesRequest struct {
 	Rules []scoringRuleRequest `json:"rules"`
 }
 
+type upsertPaymentRequest struct {
+	AmountCents   *int64 `json:"amount_cents"`
+	Currency      string `json:"currency"`
+	PaymentMethod string `json:"payment_method"`
+	Reference     string `json:"reference"`
+	Status        string `json:"status"`
+}
+
 type poolThemeRequest struct {
 	DisplayName    string `json:"display_name"`
 	LogoURL        string `json:"logo_url"`
@@ -144,6 +152,59 @@ func (a *API) joinPool(w http.ResponseWriter, req *http.Request) {
 	})
 }
 
+func (a *API) listPayments(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	collection, err := a.pools.ListPoolPayments(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapPaymentCollection(collection),
+	})
+}
+
+func (a *API) upsertPayment(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload upsertPaymentRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if payload.AmountCents == nil {
+		writeError(w, http.StatusBadRequest, "invalid_input")
+		return
+	}
+
+	payment, err := a.pools.UpsertPoolPayment(req.Context(), ports.UpsertPoolPaymentInput{
+		PoolID:       req.PathValue("id"),
+		ActorUserID:  user.ID,
+		TargetUserID: req.PathValue("user_id"),
+		AmountCents:  *payload.AmountCents,
+		Currency:     payload.Currency,
+		Method:       payload.PaymentMethod,
+		Reference:    payload.Reference,
+		Status:       payload.Status,
+	})
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapPayment(payment),
+	})
+}
+
 func (a *API) listScoringRules(w http.ResponseWriter, req *http.Request) {
 	user, ok := a.authenticatedUser(w, req)
 	if !ok {
@@ -239,6 +300,8 @@ func writePoolError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "tournament_not_found")
 	case errors.Is(err, domain.ErrPoolNotFound):
 		writeError(w, http.StatusNotFound, "pool_not_found")
+	case errors.Is(err, domain.ErrUserNotFound):
+		writeError(w, http.StatusNotFound, "user_not_found")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error")
 	}

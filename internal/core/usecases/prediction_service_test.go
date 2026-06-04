@@ -45,6 +45,14 @@ func (s predictionPoolRepositoryStub) ReplaceScoringRules(context.Context, strin
 	return nil, errors.New("unexpected replace scoring rules")
 }
 
+func (s predictionPoolRepositoryStub) ListPayments(context.Context, string) ([]domain.Payment, error) {
+	return nil, errors.New("unexpected list payments")
+}
+
+func (s predictionPoolRepositoryStub) UpsertPayment(context.Context, domain.Payment) (domain.Payment, error) {
+	return domain.Payment{}, errors.New("unexpected upsert payment")
+}
+
 type predictionRepositoryStub struct {
 	getMatch       func(context.Context, string, string) (domain.Match, error)
 	matches        func(context.Context, string) ([]domain.Match, error)

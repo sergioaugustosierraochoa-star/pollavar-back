@@ -54,11 +54,16 @@ const (
 )
 
 type PaymentStatus string
+type PaymentMethod string
 
 const (
 	PaymentStatusPending   PaymentStatus = "pending"
 	PaymentStatusConfirmed PaymentStatus = "confirmed"
 	PaymentStatusRejected  PaymentStatus = "rejected"
+
+	PaymentMethodCash         PaymentMethod = "cash"
+	PaymentMethodBankTransfer PaymentMethod = "bank_transfer"
+	PaymentMethodDeposit      PaymentMethod = "deposit"
 )
 
 type PoolParticipant struct {
@@ -100,10 +105,18 @@ type Payment struct {
 	UserID      string
 	AmountCents int64
 	Currency    string
+	Method      PaymentMethod
 	Status      PaymentStatus
 	Reference   string
 	ConfirmedBy string
 	ConfirmedAt *time.Time
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+type PaymentCollection struct {
+	PoolID              string
+	Currency            string
+	ConfirmedTotalCents int64
+	Payments            []Payment
 }

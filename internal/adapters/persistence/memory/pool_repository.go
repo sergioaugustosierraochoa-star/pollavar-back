@@ -15,12 +15,14 @@ type PoolRepository struct {
 	mu       sync.RWMutex
 	pools    map[string]domain.Pool
 	byInvite map[string]string
+	payments map[string]domain.Payment
 }
 
 func NewPoolRepository() *PoolRepository {
 	return &PoolRepository{
 		pools:    make(map[string]domain.Pool),
 		byInvite: make(map[string]string),
+		payments: make(map[string]domain.Payment),
 	}
 }
 
@@ -180,6 +182,82 @@ func (r *PoolRepository) ReplaceScoringRules(ctx context.Context, poolID string,
 	return slices.Clone(pool.ScoringRules), nil
 }
 
+func (r *PoolRepository) ListPayments(ctx context.Context, poolID string) ([]domain.Payment, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	if _, exists := r.pools[normalizedPoolID]; !exists {
+		return nil, domain.ErrPoolNotFound
+	}
+
+	payments := make([]domain.Payment, 0)
+	for _, payment := range r.payments {
+		if payment.PoolID == normalizedPoolID {
+			payments = append(payments, clonePayment(payment))
+		}
+	}
+	sort.Slice(payments, func(i int, j int) bool {
+		return payments[i].UpdatedAt.After(payments[j].UpdatedAt)
+	})
+
+	return payments, nil
+}
+
+func (r *PoolRepository) UpsertPayment(ctx context.Context, payment domain.Payment) (domain.Payment, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Payment{}, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	poolID := strings.TrimSpace(payment.PoolID)
+	userID := strings.TrimSpace(payment.UserID)
+	pool, exists := r.pools[poolID]
+	if !exists {
+		return domain.Payment{}, domain.ErrPoolNotFound
+	}
+	participantIndex := -1
+	for index, participant := range pool.Participants {
+		if participant.UserID == userID {
+			participantIndex = index
+			break
+		}
+	}
+	if participantIndex < 0 {
+		return domain.Payment{}, domain.ErrUserNotFound
+	}
+
+	key := paymentKey(poolID, userID)
+	if existingPayment, exists := r.payments[key]; exists {
+		payment.ID = existingPayment.ID
+		payment.CreatedAt = existingPayment.CreatedAt
+	} else {
+		paymentID, err := newID()
+		if err != nil {
+			return domain.Payment{}, err
+		}
+		payment.ID = paymentID
+	}
+	payment.PoolID = poolID
+	payment.UserID = userID
+
+	pool.Participants[participantIndex].PaymentStatus = payment.Status
+	r.pools[pool.ID] = clonePool(pool)
+	r.payments[key] = clonePayment(payment)
+
+	return clonePayment(payment), nil
+}
+
+func paymentKey(poolID string, userID string) string {
+	return strings.TrimSpace(poolID) + ":" + strings.TrimSpace(userID)
+}
+
 func hasPoolParticipant(pool domain.Pool, userID string) bool {
 	_, ok := findPoolParticipant(pool, userID)
 	return ok
@@ -200,4 +278,12 @@ func clonePool(pool domain.Pool) domain.Pool {
 	pool.PrizeRules = slices.Clone(pool.PrizeRules)
 	pool.ScoringRules = slices.Clone(pool.ScoringRules)
 	return pool
+}
+
+func clonePayment(payment domain.Payment) domain.Payment {
+	if payment.ConfirmedAt != nil {
+		confirmedAt := *payment.ConfirmedAt
+		payment.ConfirmedAt = &confirmedAt
+	}
+	return payment
 }

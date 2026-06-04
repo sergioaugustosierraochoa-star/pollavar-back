@@ -150,6 +150,109 @@ func TestPoolRepositoryScoringRules(t *testing.T) {
 	}
 }
 
+func TestPoolRepositoryPayments(t *testing.T) {
+	repository := NewPoolRepository()
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	pool, err := repository.Create(context.Background(), domain.Pool{InviteCode: "invite", Currency: "COP"}, domain.PoolParticipant{UserID: "owner-id", Role: domain.PoolParticipantRoleAdmin})
+	if err != nil {
+		t.Fatalf("Create returned error: %v", err)
+	}
+	if _, err := repository.JoinByInviteCode(context.Background(), "invite", "participant-id", now); err != nil {
+		t.Fatalf("JoinByInviteCode returned error: %v", err)
+	}
+
+	confirmedAt := now.Add(time.Minute)
+	payment, err := repository.UpsertPayment(context.Background(), domain.Payment{
+		PoolID:      pool.ID,
+		UserID:      "participant-id",
+		AmountCents: 5000000,
+		Currency:    "COP",
+		Method:      domain.PaymentMethodBankTransfer,
+		Status:      domain.PaymentStatusConfirmed,
+		Reference:   "TRX-123",
+		ConfirmedBy: "owner-id",
+		ConfirmedAt: &confirmedAt,
+		CreatedAt:   now,
+		UpdatedAt:   now.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("UpsertPayment returned error: %v", err)
+	}
+	if payment.ID == "" || payment.CreatedAt != now {
+		t.Fatalf("UpsertPayment returned unexpected payment: %#v", payment)
+	}
+
+	foundPool, err := repository.GetByIDForUser(context.Background(), pool.ID, "owner-id")
+	if err != nil {
+		t.Fatalf("GetByIDForUser returned error: %v", err)
+	}
+	if foundPool.Participants[1].PaymentStatus != domain.PaymentStatusConfirmed {
+		t.Fatalf("UpsertPayment should sync participant payment status, got %#v", foundPool.Participants)
+	}
+
+	payment.ConfirmedAt = nil
+	payments, err := repository.ListPayments(context.Background(), pool.ID)
+	if err != nil {
+		t.Fatalf("ListPayments returned error: %v", err)
+	}
+	if len(payments) != 1 || payments[0].ConfirmedAt == nil || !payments[0].ConfirmedAt.Equal(confirmedAt) {
+		t.Fatalf("ListPayments returned unexpected payments: %#v", payments)
+	}
+
+	*payments[0].ConfirmedAt = now.Add(24 * time.Hour)
+	paymentsAgain, err := repository.ListPayments(context.Background(), pool.ID)
+	if err != nil {
+		t.Fatalf("ListPayments after mutation returned error: %v", err)
+	}
+	if paymentsAgain[0].ConfirmedAt == nil || !paymentsAgain[0].ConfirmedAt.Equal(confirmedAt) {
+		t.Fatalf("repository should return payment clones, got %#v", paymentsAgain)
+	}
+
+	updated, err := repository.UpsertPayment(context.Background(), domain.Payment{
+		PoolID:      pool.ID,
+		UserID:      "participant-id",
+		AmountCents: 5000000,
+		Currency:    "COP",
+		Method:      domain.PaymentMethodCash,
+		Status:      domain.PaymentStatusRejected,
+		CreatedAt:   now.Add(2 * time.Hour),
+		UpdatedAt:   now.Add(2 * time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("UpsertPayment update returned error: %v", err)
+	}
+	if updated.ID != paymentsAgain[0].ID || !updated.CreatedAt.Equal(now) || updated.Status != domain.PaymentStatusRejected {
+		t.Fatalf("UpsertPayment update should preserve identity and created_at, got %#v", updated)
+	}
+}
+
+func TestPoolRepositoryPaymentErrors(t *testing.T) {
+	repository := NewPoolRepository()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := repository.ListPayments(ctx, "pool-id"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ListPayments context error = %v", err)
+	}
+	if _, err := repository.UpsertPayment(ctx, domain.Payment{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("UpsertPayment context error = %v", err)
+	}
+	if _, err := repository.ListPayments(context.Background(), "missing"); !errors.Is(err, domain.ErrPoolNotFound) {
+		t.Fatalf("ListPayments missing pool error = %v", err)
+	}
+	if _, err := repository.UpsertPayment(context.Background(), domain.Payment{PoolID: "missing", UserID: "user-id"}); !errors.Is(err, domain.ErrPoolNotFound) {
+		t.Fatalf("UpsertPayment missing pool error = %v", err)
+	}
+
+	pool, err := repository.Create(context.Background(), domain.Pool{InviteCode: "invite"}, domain.PoolParticipant{UserID: "owner-id"})
+	if err != nil {
+		t.Fatalf("Create returned error: %v", err)
+	}
+	if _, err := repository.UpsertPayment(context.Background(), domain.Payment{PoolID: pool.ID, UserID: "missing-user"}); !errors.Is(err, domain.ErrUserNotFound) {
+		t.Fatalf("UpsertPayment missing user error = %v", err)
+	}
+}
+
 func TestPoolRepositoryCreateErrors(t *testing.T) {
 	repository := NewPoolRepository()
 	ctx, cancel := context.WithCancel(context.Background())

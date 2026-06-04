@@ -56,6 +56,28 @@ type scoringRuleResponse struct {
 	Enabled bool   `json:"enabled"`
 }
 
+type paymentCollectionResponse struct {
+	PoolID              string            `json:"pool_id"`
+	Currency            string            `json:"currency"`
+	ConfirmedTotalCents int64             `json:"confirmed_total_cents"`
+	Payments            []paymentResponse `json:"payments"`
+}
+
+type paymentResponse struct {
+	ID            string     `json:"id"`
+	PoolID        string     `json:"pool_id"`
+	UserID        string     `json:"user_id"`
+	AmountCents   int64      `json:"amount_cents"`
+	Currency      string     `json:"currency"`
+	PaymentMethod string     `json:"payment_method"`
+	Status        string     `json:"status"`
+	Reference     string     `json:"reference"`
+	ConfirmedBy   string     `json:"confirmed_by"`
+	ConfirmedAt   *time.Time `json:"confirmed_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
 func mapPools(pools []domain.Pool) []poolResponse {
 	responses := make([]poolResponse, 0, len(pools))
 	for _, pool := range pools {
@@ -143,5 +165,36 @@ func mapScoringRule(rule domain.ScoringRule) scoringRuleResponse {
 		Code:    rule.Code,
 		Points:  rule.Points,
 		Enabled: rule.Enabled,
+	}
+}
+
+func mapPaymentCollection(collection domain.PaymentCollection) paymentCollectionResponse {
+	payments := make([]paymentResponse, 0, len(collection.Payments))
+	for _, payment := range collection.Payments {
+		payments = append(payments, mapPayment(payment))
+	}
+
+	return paymentCollectionResponse{
+		PoolID:              collection.PoolID,
+		Currency:            collection.Currency,
+		ConfirmedTotalCents: collection.ConfirmedTotalCents,
+		Payments:            payments,
+	}
+}
+
+func mapPayment(payment domain.Payment) paymentResponse {
+	return paymentResponse{
+		ID:            payment.ID,
+		PoolID:        payment.PoolID,
+		UserID:        payment.UserID,
+		AmountCents:   payment.AmountCents,
+		Currency:      payment.Currency,
+		PaymentMethod: string(payment.Method),
+		Status:        string(payment.Status),
+		Reference:     payment.Reference,
+		ConfirmedBy:   payment.ConfirmedBy,
+		ConfirmedAt:   payment.ConfirmedAt,
+		CreatedAt:     payment.CreatedAt,
+		UpdatedAt:     payment.UpdatedAt,
 	}
 }

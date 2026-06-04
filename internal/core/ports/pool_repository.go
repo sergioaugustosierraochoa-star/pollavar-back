@@ -14,4 +14,6 @@ type PoolRepository interface {
 	JoinByInviteCode(ctx context.Context, inviteCode string, userID string, joinedAt time.Time) (domain.Pool, error)
 	ListScoringRules(ctx context.Context, poolID string) ([]domain.ScoringRule, error)
 	ReplaceScoringRules(ctx context.Context, poolID string, rules []domain.ScoringRule) ([]domain.ScoringRule, error)
+	ListPayments(ctx context.Context, poolID string) ([]domain.Payment, error)
+	UpsertPayment(ctx context.Context, payment domain.Payment) (domain.Payment, error)
 }

@@ -239,6 +239,143 @@ func TestPoolRepositoryScoringRulesErrors(t *testing.T) {
 	}
 }
 
+func TestPoolRepositoryListPaymentsMapsPayments(t *testing.T) {
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	confirmedAt := now.Add(time.Minute)
+	db := &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{
+		paymentValues("payment-1", "pool-id", "user-1", int64(5000000), "COP", "bank_transfer", "confirmed", "TRX-123", "owner-id", confirmedAt, now, now.Add(time.Minute)),
+		paymentValues("payment-2", "pool-id", "user-2", int64(5000000), "COP", "cash", "pending", "", "", nil, now, now),
+	}}}
+
+	payments, err := NewPoolRepository(db).ListPayments(context.Background(), " pool-id ")
+	if err != nil {
+		t.Fatalf("ListPayments returned error: %v", err)
+	}
+
+	if len(payments) != 2 ||
+		payments[0].ID != "payment-1" ||
+		payments[0].Method != domain.PaymentMethodBankTransfer ||
+		payments[0].Status != domain.PaymentStatusConfirmed ||
+		payments[0].ConfirmedAt == nil ||
+		!payments[0].ConfirmedAt.Equal(confirmedAt) ||
+		payments[1].ConfirmedAt != nil {
+		t.Fatalf("ListPayments returned unexpected payments: %#v", payments)
+	}
+	if !strings.Contains(db.query, "FROM payments") {
+		t.Fatalf("ListPayments query = %q, want payments", db.query)
+	}
+	if len(db.queryArgs) != 1 || db.queryArgs[0] != "pool-id" {
+		t.Fatalf("ListPayments args = %#v", db.queryArgs)
+	}
+}
+
+func TestPoolRepositoryUpsertPaymentMapsPayment(t *testing.T) {
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	confirmedAt := now.Add(time.Minute)
+	db := &fakePoolQueryer{row: paymentRow("payment-id", "pool-id", "user-id", int64(5000000), "COP", "bank_transfer", "confirmed", "TRX-123", "owner-id", confirmedAt, now, now.Add(time.Minute))}
+
+	payment, err := NewPoolRepository(db).UpsertPayment(context.Background(), domain.Payment{
+		PoolID:      " pool-id ",
+		UserID:      " user-id ",
+		AmountCents: 5000000,
+		Currency:    "COP",
+		Method:      domain.PaymentMethodBankTransfer,
+		Status:      domain.PaymentStatusConfirmed,
+		Reference:   " TRX-123 ",
+		ConfirmedBy: " owner-id ",
+		ConfirmedAt: &confirmedAt,
+		CreatedAt:   now,
+		UpdatedAt:   now.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("UpsertPayment returned error: %v", err)
+	}
+
+	if payment.ID != "payment-id" || payment.Method != domain.PaymentMethodBankTransfer || payment.Status != domain.PaymentStatusConfirmed {
+		t.Fatalf("UpsertPayment returned unexpected payment: %#v", payment)
+	}
+	if !strings.Contains(db.queryRow, "ON CONFLICT (pool_id, user_id) DO UPDATE") || !strings.Contains(db.queryRow, "UPDATE pool_participants") {
+		t.Fatalf("UpsertPayment query = %q, want payment and participant upsert", db.queryRow)
+	}
+	if len(db.queryRowArgs) != 11 ||
+		db.queryRowArgs[0] != "pool-id" ||
+		db.queryRowArgs[1] != "user-id" ||
+		db.queryRowArgs[4] != string(domain.PaymentMethodBankTransfer) ||
+		db.queryRowArgs[5] != string(domain.PaymentStatusConfirmed) ||
+		db.queryRowArgs[6] != "TRX-123" ||
+		db.queryRowArgs[7] != "owner-id" ||
+		db.queryRowArgs[8] != &confirmedAt {
+		t.Fatalf("UpsertPayment args = %#v", db.queryRowArgs)
+	}
+}
+
+func TestPoolRepositoryPaymentErrors(t *testing.T) {
+	queryErr := errors.New("query failed")
+	scanErr := errors.New("scan failed")
+	rowsErr := errors.New("rows failed")
+	tests := []struct {
+		name    string
+		run     func(*fakePoolQueryer) error
+		db      *fakePoolQueryer
+		wantErr error
+	}{
+		{
+			name: "list query",
+			run: func(db *fakePoolQueryer) error {
+				_, err := NewPoolRepository(db).ListPayments(context.Background(), "pool-id")
+				return err
+			},
+			db:      &fakePoolQueryer{queryErr: queryErr},
+			wantErr: queryErr,
+		},
+		{
+			name: "list scan",
+			run: func(db *fakePoolQueryer) error {
+				_, err := NewPoolRepository(db).ListPayments(context.Background(), "pool-id")
+				return err
+			},
+			db:      &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{paymentValues()}, scanErr: scanErr}},
+			wantErr: scanErr,
+		},
+		{
+			name: "list rows",
+			run: func(db *fakePoolQueryer) error {
+				_, err := NewPoolRepository(db).ListPayments(context.Background(), "pool-id")
+				return err
+			},
+			db:      &fakePoolQueryer{rows: &fakePoolRows{err: rowsErr}},
+			wantErr: rowsErr,
+		},
+		{
+			name: "upsert not found",
+			run: func(db *fakePoolQueryer) error {
+				_, err := NewPoolRepository(db).UpsertPayment(context.Background(), domain.Payment{})
+				return err
+			},
+			db:      &fakePoolQueryer{row: fakePoolRow{err: pgx.ErrNoRows}},
+			wantErr: domain.ErrUserNotFound,
+		},
+		{
+			name: "upsert query",
+			run: func(db *fakePoolQueryer) error {
+				_, err := NewPoolRepository(db).UpsertPayment(context.Background(), domain.Payment{})
+				return err
+			},
+			db:      &fakePoolQueryer{row: fakePoolRow{err: queryErr}},
+			wantErr: queryErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.run(tt.db)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("payment error = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestPoolRepositoryCreateUsesNilForBlankOptionalFields(t *testing.T) {
 	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
 	db := &fakePoolQueryer{row: poolRow(
@@ -496,6 +633,10 @@ func poolRow(values ...any) fakePoolRow {
 	return fakePoolRow{values: poolValues(values...)}
 }
 
+func paymentRow(values ...any) fakePoolRow {
+	return fakePoolRow{values: paymentValues(values...)}
+}
+
 func (f fakePoolRow) Scan(dest ...any) error {
 	if f.err != nil {
 		return f.err
@@ -535,6 +676,10 @@ func poolValues(values ...any) []any {
 	return expanded
 }
 
+func paymentValues(values ...any) []any {
+	return values
+}
+
 func assignPoolValues(dest []any, values []any) {
 	for i := range dest {
 		switch target := dest[i].(type) {
@@ -548,6 +693,23 @@ func assignPoolValues(dest []any, values []any) {
 			*target = values[i].(bool)
 		case *time.Time:
 			*target = values[i].(time.Time)
+		case **time.Time:
+			switch value := values[i].(type) {
+			case nil:
+				*target = nil
+			case time.Time:
+				copied := value
+				*target = &copied
+			case *time.Time:
+				if value == nil {
+					*target = nil
+				} else {
+					copied := *value
+					*target = &copied
+				}
+			default:
+				panic("unsupported nullable time value")
+			}
 		default:
 			panic("unsupported destination")
 		}

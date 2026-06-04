@@ -4,6 +4,7 @@ CREATE TABLE payments (
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     amount_cents BIGINT NOT NULL CHECK (amount_cents >= 0),
     currency TEXT NOT NULL DEFAULT 'COP',
+    payment_method TEXT NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash', 'bank_transfer', 'deposit')),
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'rejected')),
     reference TEXT,
     confirmed_by UUID REFERENCES users(id),

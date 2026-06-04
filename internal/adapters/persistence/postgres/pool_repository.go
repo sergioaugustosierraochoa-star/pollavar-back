@@ -162,6 +162,48 @@ func (r PoolRepository) ReplaceScoringRules(ctx context.Context, poolID string, 
 	return updatedRules, nil
 }
 
+func (r PoolRepository) ListPayments(ctx context.Context, poolID string) ([]domain.Payment, error) {
+	rows, err := r.db.Query(ctx, listPaymentsQuery, strings.TrimSpace(poolID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	payments, err := scanPayments(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return payments, nil
+}
+
+func (r PoolRepository) UpsertPayment(ctx context.Context, payment domain.Payment) (domain.Payment, error) {
+	savedPayment, err := scanPayment(r.db.QueryRow(ctx, upsertPaymentQuery,
+		strings.TrimSpace(payment.PoolID),
+		strings.TrimSpace(payment.UserID),
+		payment.AmountCents,
+		payment.Currency,
+		string(payment.Method),
+		string(payment.Status),
+		nullableString(payment.Reference),
+		nullableString(payment.ConfirmedBy),
+		payment.ConfirmedAt,
+		payment.CreatedAt,
+		payment.UpdatedAt,
+	))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.Payment{}, domain.ErrUserNotFound
+		}
+		return domain.Payment{}, err
+	}
+
+	return savedPayment, nil
+}
+
 func scanPools(rows Rows) ([]domain.Pool, error) {
 	pools := make([]domain.Pool, 0)
 	poolIndexes := make(map[string]int)
@@ -246,6 +288,45 @@ func scanScoringRules(rows Rows) ([]domain.ScoringRule, error) {
 	}
 
 	return rules, nil
+}
+
+func scanPayments(rows Rows) ([]domain.Payment, error) {
+	payments := make([]domain.Payment, 0)
+	for rows.Next() {
+		payment, err := scanPayment(rows)
+		if err != nil {
+			return nil, err
+		}
+		payments = append(payments, payment)
+	}
+
+	return payments, nil
+}
+
+func scanPayment(row Row) (domain.Payment, error) {
+	var payment domain.Payment
+	var method string
+	var status string
+	if err := row.Scan(
+		&payment.ID,
+		&payment.PoolID,
+		&payment.UserID,
+		&payment.AmountCents,
+		&payment.Currency,
+		&method,
+		&status,
+		&payment.Reference,
+		&payment.ConfirmedBy,
+		&payment.ConfirmedAt,
+		&payment.CreatedAt,
+		&payment.UpdatedAt,
+	); err != nil {
+		return domain.Payment{}, err
+	}
+
+	payment.Method = domain.PaymentMethod(method)
+	payment.Status = domain.PaymentStatus(status)
+	return payment, nil
 }
 
 func nullableString(value string) any {
@@ -495,4 +576,89 @@ ORDER BY CASE code
     WHEN 'match_result' THEN 2
     ELSE 99
 END, code
+`
+
+const listPaymentsQuery = `
+SELECT
+    id::text,
+    pool_id::text,
+    user_id::text,
+    amount_cents,
+    currency,
+    payment_method,
+    status,
+    COALESCE(reference, ''),
+    COALESCE(confirmed_by::text, ''),
+    confirmed_at,
+    created_at,
+    updated_at
+FROM payments
+WHERE pool_id = $1
+ORDER BY updated_at DESC, created_at DESC
+`
+
+const upsertPaymentQuery = `
+WITH target_participant AS (
+    SELECT pool_id, user_id
+    FROM pool_participants
+    WHERE pool_id = $1 AND user_id = $2
+),
+upserted_payment AS (
+    INSERT INTO payments (
+        pool_id,
+        user_id,
+        amount_cents,
+        currency,
+        payment_method,
+        status,
+        reference,
+        confirmed_by,
+        confirmed_at,
+        created_at,
+        updated_at
+    )
+    SELECT
+        pool_id,
+        user_id,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8,
+        $9,
+        $10,
+        $11
+    FROM target_participant
+    ON CONFLICT (pool_id, user_id) DO UPDATE SET
+        amount_cents = EXCLUDED.amount_cents,
+        currency = EXCLUDED.currency,
+        payment_method = EXCLUDED.payment_method,
+        status = EXCLUDED.status,
+        reference = EXCLUDED.reference,
+        confirmed_by = EXCLUDED.confirmed_by,
+        confirmed_at = EXCLUDED.confirmed_at,
+        updated_at = EXCLUDED.updated_at
+    RETURNING *
+),
+updated_participant AS (
+    UPDATE pool_participants pp
+    SET payment_status = up.status
+    FROM upserted_payment up
+    WHERE pp.pool_id = up.pool_id AND pp.user_id = up.user_id
+)
+SELECT
+    id::text,
+    pool_id::text,
+    user_id::text,
+    amount_cents,
+    currency,
+    payment_method,
+    status,
+    COALESCE(reference, ''),
+    COALESCE(confirmed_by::text, ''),
+    confirmed_at,
+    created_at,
+    updated_at
+FROM upserted_payment
 `

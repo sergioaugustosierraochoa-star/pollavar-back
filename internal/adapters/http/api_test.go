@@ -68,6 +68,8 @@ type poolUseCaseStub struct {
 	join          func(context.Context, ports.JoinPoolInput) (domain.Pool, error)
 	listScoring   func(context.Context, string, string) ([]domain.ScoringRule, error)
 	updateScoring func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error)
+	listPayments  func(context.Context, string, string) (domain.PaymentCollection, error)
+	upsertPayment func(context.Context, ports.UpsertPoolPaymentInput) (domain.Payment, error)
 }
 
 func (s poolUseCaseStub) CreatePool(ctx context.Context, input ports.CreatePoolInput) (domain.Pool, error) {
@@ -110,6 +112,20 @@ func (s poolUseCaseStub) UpdatePoolScoringRules(ctx context.Context, input ports
 		return nil, errors.New("unexpected update scoring rules")
 	}
 	return s.updateScoring(ctx, input)
+}
+
+func (s poolUseCaseStub) ListPoolPayments(ctx context.Context, poolID string, userID string) (domain.PaymentCollection, error) {
+	if s.listPayments == nil {
+		return domain.PaymentCollection{}, errors.New("unexpected list payments")
+	}
+	return s.listPayments(ctx, poolID, userID)
+}
+
+func (s poolUseCaseStub) UpsertPoolPayment(ctx context.Context, input ports.UpsertPoolPaymentInput) (domain.Payment, error) {
+	if s.upsertPayment == nil {
+		return domain.Payment{}, errors.New("unexpected upsert payment")
+	}
+	return s.upsertPayment(ctx, input)
 }
 
 type predictionUseCaseStub struct {
@@ -224,6 +240,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var listScoringPoolID string
 	var listScoringUserID string
 	var updateScoringInput ports.UpdateScoringRulesInput
+	var listPaymentsPoolID string
+	var listPaymentsUserID string
+	var upsertPaymentInput ports.UpsertPoolPaymentInput
 	var savePredictionInput ports.SaveMatchPredictionInput
 	var saveMatchResultInput ports.SaveMatchResultInput
 	var snapshotPoolID string
@@ -300,6 +319,15 @@ func TestAPISuccessRoutes(t *testing.T) {
 			updateScoringInput = input
 			return testScoringRules(), nil
 		},
+		listPayments: func(_ context.Context, poolID string, userID string) (domain.PaymentCollection, error) {
+			listPaymentsPoolID = poolID
+			listPaymentsUserID = userID
+			return testPaymentCollection(now), nil
+		},
+		upsertPayment: func(_ context.Context, input ports.UpsertPoolPaymentInput) (domain.Payment, error) {
+			upsertPaymentInput = input
+			return testPayment(now), nil
+		},
 	}, predictionUseCaseStub{
 		save: func(_ context.Context, input ports.SaveMatchPredictionInput) (domain.Prediction, error) {
 			savePredictionInput = input
@@ -375,6 +403,8 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"ABC123"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/payments", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/participant-id", `{"amount_cents":5000000,"currency":"COP","payment_method":"bank_transfer","reference":"TRX-123","status":"confirmed"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/scoring-rules", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score","points":7,"enabled":true},{"code":"match_result","points":2,"enabled":false}]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -426,6 +456,19 @@ func TestAPISuccessRoutes(t *testing.T) {
 	}
 	if updateScoringInput.Rules[1].Code != "match_result" || updateScoringInput.Rules[1].Points != 2 || updateScoringInput.Rules[1].Enabled {
 		t.Fatalf("update scoring second rule not forwarded: %#v", updateScoringInput.Rules)
+	}
+	if listPaymentsPoolID != "pool-id" || listPaymentsUserID != "user-id" {
+		t.Fatalf("list payments input = %q/%q, want pool-id/user-id", listPaymentsPoolID, listPaymentsUserID)
+	}
+	if upsertPaymentInput.PoolID != "pool-id" ||
+		upsertPaymentInput.ActorUserID != "user-id" ||
+		upsertPaymentInput.TargetUserID != "participant-id" ||
+		upsertPaymentInput.AmountCents != 5000000 ||
+		upsertPaymentInput.Currency != "COP" ||
+		upsertPaymentInput.Method != "bank_transfer" ||
+		upsertPaymentInput.Reference != "TRX-123" ||
+		upsertPaymentInput.Status != "confirmed" {
+		t.Fatalf("upsert payment input not forwarded: %#v", upsertPaymentInput)
 	}
 	if savePredictionInput.PoolID != "pool-id" || savePredictionInput.UserID != "user-id" || savePredictionInput.MatchID != "match-id" || savePredictionInput.HomeScore != 2 || savePredictionInput.AwayScore != 1 {
 		t.Fatalf("save prediction input not forwarded: %#v", savePredictionInput)
@@ -570,6 +613,55 @@ func TestAPIListScoringRulesMapsResponse(t *testing.T) {
 	}
 }
 
+func TestAPIListPaymentsMapsResponse(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	handler := NewAPI(config.Config{AppEnv: "test"}, authUseCaseStub{
+		profile: func(_ context.Context, token string) (domain.User, error) {
+			if token != "token" {
+				t.Fatalf("profile token = %q, want token", token)
+			}
+			return testUser(now), nil
+		},
+	}, tournamentUseCaseStub{}, poolUseCaseStub{
+		listPayments: func(_ context.Context, poolID string, userID string) (domain.PaymentCollection, error) {
+			if poolID != "pool-id" || userID != "user-id" {
+				t.Fatalf("payments input = %q/%q, want pool-id/user-id", poolID, userID)
+			}
+			return testPaymentCollection(now), nil
+		},
+	}, predictionUseCaseStub{})
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/pools/pool-id/payments", nil)
+	request.Header.Set("Authorization", "Bearer token")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d, body=%s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+
+	var payload struct {
+		Data paymentCollectionResponse `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("invalid payments response json: %v", err)
+	}
+	if payload.Data.PoolID != "pool-id" || payload.Data.Currency != "COP" || payload.Data.ConfirmedTotalCents != 5000000 || len(payload.Data.Payments) != 1 {
+		t.Fatalf("unexpected payment collection payload: %#v", payload.Data)
+	}
+	payment := payload.Data.Payments[0]
+	if payment.ID != "payment-id" ||
+		payment.UserID != "participant-id" ||
+		payment.AmountCents != 5000000 ||
+		payment.PaymentMethod != "bank_transfer" ||
+		payment.Status != "confirmed" ||
+		payment.ConfirmedBy != "user-id" ||
+		payment.ConfirmedAt == nil ||
+		!payment.ConfirmedAt.Equal(now) {
+		t.Fatalf("unexpected payment payload: %#v", payment)
+	}
+}
+
 func TestAPIErrorRoutes(t *testing.T) {
 	handler := NewAPI(config.Config{}, authUseCaseStub{
 		register: func(context.Context, ports.RegisterUserInput) (ports.AuthResult, error) {
@@ -609,6 +701,12 @@ func TestAPIErrorRoutes(t *testing.T) {
 		},
 		updateScoring: func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error) {
 			return nil, domain.ErrPoolNotFound
+		},
+		listPayments: func(context.Context, string, string) (domain.PaymentCollection, error) {
+			return domain.PaymentCollection{}, domain.ErrPoolNotFound
+		},
+		upsertPayment: func(context.Context, ports.UpsertPoolPaymentInput) (domain.Payment, error) {
+			return domain.Payment{}, domain.ErrUserNotFound
 		},
 	}, predictionUseCaseStub{
 		save: func(context.Context, ports.SaveMatchPredictionInput) (domain.Prediction, error) {
@@ -652,6 +750,8 @@ func TestAPIErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"ABC123"}`, nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/payments", "", nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/user-id", `{"amount_cents":5000000}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/scoring-rules", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score","points":7}]}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", nil, http.StatusUnauthorized)
@@ -707,6 +807,12 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 		updateScoring: func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error) {
 			return nil, domain.ErrPoolNotFound
 		},
+		listPayments: func(context.Context, string, string) (domain.PaymentCollection, error) {
+			return domain.PaymentCollection{}, domain.ErrPoolNotFound
+		},
+		upsertPayment: func(context.Context, ports.UpsertPoolPaymentInput) (domain.Payment, error) {
+			return domain.Payment{}, domain.ErrUserNotFound
+		},
 	}, predictionUseCaseStub{
 		save: func(context.Context, ports.SaveMatchPredictionInput) (domain.Prediction, error) {
 			return domain.Prediction{}, domain.ErrPoolNotFound
@@ -756,6 +862,10 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/missing", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", "{", headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"missing"}`, headers, http.StatusNotFound)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/payments", "", headers, http.StatusNotFound)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/user-id", "{", headers, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/user-id", `{"status":"confirmed"}`, headers, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/missing-user", `{"amount_cents":5000000}`, headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/scoring-rules", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", "{", headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score"}]}`, headers, http.StatusBadRequest)
@@ -811,6 +921,7 @@ func TestWritePoolError(t *testing.T) {
 		{err: domain.ErrUnauthorized, status: http.StatusUnauthorized, code: "unauthorized"},
 		{err: domain.ErrTournamentNotFound, status: http.StatusNotFound, code: "tournament_not_found"},
 		{err: domain.ErrPoolNotFound, status: http.StatusNotFound, code: "pool_not_found"},
+		{err: domain.ErrUserNotFound, status: http.StatusNotFound, code: "user_not_found"},
 		{err: errors.New("other"), status: http.StatusInternalServerError, code: "internal_error"},
 	}
 
@@ -1095,6 +1206,32 @@ func testPool(now time.Time) domain.Pool {
 				JoinedAt:      now,
 			},
 		},
+	}
+}
+
+func testPayment(now time.Time) domain.Payment {
+	return domain.Payment{
+		ID:          "payment-id",
+		PoolID:      "pool-id",
+		UserID:      "participant-id",
+		AmountCents: 5000000,
+		Currency:    "COP",
+		Method:      domain.PaymentMethodBankTransfer,
+		Status:      domain.PaymentStatusConfirmed,
+		Reference:   "TRX-123",
+		ConfirmedBy: "user-id",
+		ConfirmedAt: &now,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+}
+
+func testPaymentCollection(now time.Time) domain.PaymentCollection {
+	return domain.PaymentCollection{
+		PoolID:              "pool-id",
+		Currency:            "COP",
+		ConfirmedTotalCents: 5000000,
+		Payments:            []domain.Payment{testPayment(now)},
 	}
 }
 

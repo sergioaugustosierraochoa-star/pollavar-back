@@ -17,6 +17,8 @@ type poolRepositoryStub struct {
 	join           func(context.Context, string, string, time.Time) (domain.Pool, error)
 	listScoring    func(context.Context, string) ([]domain.ScoringRule, error)
 	replaceScoring func(context.Context, string, []domain.ScoringRule) ([]domain.ScoringRule, error)
+	listPayments   func(context.Context, string) ([]domain.Payment, error)
+	upsertPayment  func(context.Context, domain.Payment) (domain.Payment, error)
 }
 
 type failingInviteReader struct{}
@@ -47,6 +49,14 @@ func (s poolRepositoryStub) ListScoringRules(ctx context.Context, poolID string)
 
 func (s poolRepositoryStub) ReplaceScoringRules(ctx context.Context, poolID string, rules []domain.ScoringRule) ([]domain.ScoringRule, error) {
 	return s.replaceScoring(ctx, poolID, rules)
+}
+
+func (s poolRepositoryStub) ListPayments(ctx context.Context, poolID string) ([]domain.Payment, error) {
+	return s.listPayments(ctx, poolID)
+}
+
+func (s poolRepositoryStub) UpsertPayment(ctx context.Context, payment domain.Payment) (domain.Payment, error) {
+	return s.upsertPayment(ctx, payment)
 }
 
 func TestPoolServiceCreatePool(t *testing.T) {
@@ -627,6 +637,318 @@ func TestPoolServiceUpdatePoolScoringRulesErrors(t *testing.T) {
 			_, err := tt.service.UpdatePoolScoringRules(context.Background(), tt.input)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("UpdatePoolScoringRules error = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPoolServiceListPoolPayments(t *testing.T) {
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	var listedPoolID string
+	service := NewPoolService(poolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "collector-id" {
+				t.Fatalf("ListPoolPayments did not trim inputs: %q %q", id, userID)
+			}
+			return domain.Pool{
+				ID:                          id,
+				Currency:                    "COP",
+				CollectionResponsibleUserID: "collector-id",
+				CurrentUserRole:             domain.PoolParticipantRoleParticipant,
+			}, nil
+		},
+		listPayments: func(_ context.Context, poolID string) ([]domain.Payment, error) {
+			listedPoolID = poolID
+			return []domain.Payment{
+				{ID: "payment-1", PoolID: poolID, UserID: "user-1", AmountCents: 5000000, Currency: "COP", Status: domain.PaymentStatusConfirmed, UpdatedAt: now.Add(time.Minute)},
+				{ID: "payment-2", PoolID: poolID, UserID: "user-2", AmountCents: 5000000, Currency: "COP", Status: domain.PaymentStatusPending, UpdatedAt: now},
+			}, nil
+		},
+	}, tournamentRepositoryStub{})
+
+	collection, err := service.ListPoolPayments(context.Background(), " pool-id ", " collector-id ")
+	if err != nil {
+		t.Fatalf("ListPoolPayments returned error: %v", err)
+	}
+	if listedPoolID != "pool-id" {
+		t.Fatalf("ListPayments pool id = %q, want pool-id", listedPoolID)
+	}
+	if collection.PoolID != "pool-id" || collection.Currency != "COP" || collection.ConfirmedTotalCents != 5000000 || len(collection.Payments) != 2 {
+		t.Fatalf("ListPoolPayments returned unexpected collection: %#v", collection)
+	}
+}
+
+func TestPoolServiceListPoolPaymentsErrors(t *testing.T) {
+	repositoryErr := errors.New("repository failed")
+	tests := []struct {
+		name    string
+		service PoolService
+		poolID  string
+		userID  string
+		wantErr error
+	}{
+		{
+			name:    "blank pool",
+			service: NewPoolService(poolRepositoryStub{}, tournamentRepositoryStub{}),
+			poolID:  " ",
+			userID:  "user-id",
+			wantErr: domain.ErrUnauthorized,
+		},
+		{
+			name:    "blank user",
+			service: NewPoolService(poolRepositoryStub{}, tournamentRepositoryStub{}),
+			poolID:  "pool-id",
+			userID:  " ",
+			wantErr: domain.ErrUnauthorized,
+		},
+		{
+			name: "get error",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{}, repositoryErr
+				},
+			}, tournamentRepositoryStub{}),
+			poolID:  "pool-id",
+			userID:  "user-id",
+			wantErr: repositoryErr,
+		},
+		{
+			name: "not payment manager",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CollectionResponsibleUserID: "collector-id", CurrentUserRole: domain.PoolParticipantRoleParticipant}, nil
+				},
+			}, tournamentRepositoryStub{}),
+			poolID:  "pool-id",
+			userID:  "user-id",
+			wantErr: domain.ErrUnauthorized,
+		},
+		{
+			name: "list error",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+				},
+				listPayments: func(context.Context, string) ([]domain.Payment, error) {
+					return nil, repositoryErr
+				},
+			}, tournamentRepositoryStub{}),
+			poolID:  "pool-id",
+			userID:  "user-id",
+			wantErr: repositoryErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.service.ListPoolPayments(context.Background(), tt.poolID, tt.userID)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ListPoolPayments error = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPoolServiceUpsertPoolPayment(t *testing.T) {
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	var savedPayment domain.Payment
+	service := NewPoolService(poolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "admin-id" {
+				t.Fatalf("UpsertPoolPayment did not trim lookup inputs: %q %q", id, userID)
+			}
+			return domain.Pool{
+				ID:              id,
+				Currency:        "COP",
+				CurrentUserRole: domain.PoolParticipantRoleAdmin,
+				Participants: []domain.PoolParticipant{
+					{UserID: "admin-id", Role: domain.PoolParticipantRoleAdmin},
+					{UserID: "participant-id", Role: domain.PoolParticipantRoleParticipant},
+				},
+			}, nil
+		},
+		upsertPayment: func(_ context.Context, payment domain.Payment) (domain.Payment, error) {
+			savedPayment = payment
+			payment.ID = "payment-id"
+			return payment, nil
+		},
+	}, tournamentRepositoryStub{})
+	service.now = func() time.Time { return now }
+
+	payment, err := service.UpsertPoolPayment(context.Background(), ports.UpsertPoolPaymentInput{
+		PoolID:       " pool-id ",
+		ActorUserID:  " admin-id ",
+		TargetUserID: " participant-id ",
+		AmountCents:  5000000,
+		Currency:     "",
+		Method:       " bank_transfer ",
+		Reference:    "  TRX-123  ",
+		Status:       " confirmed ",
+	})
+	if err != nil {
+		t.Fatalf("UpsertPoolPayment returned error: %v", err)
+	}
+	if payment.ID != "payment-id" {
+		t.Fatalf("UpsertPoolPayment returned unexpected payment: %#v", payment)
+	}
+	if savedPayment.PoolID != "pool-id" || savedPayment.UserID != "participant-id" || savedPayment.AmountCents != 5000000 || savedPayment.Currency != "COP" {
+		t.Fatalf("UpsertPoolPayment forwarded unexpected payment: %#v", savedPayment)
+	}
+	if savedPayment.Method != domain.PaymentMethodBankTransfer || savedPayment.Status != domain.PaymentStatusConfirmed || savedPayment.Reference != "TRX-123" {
+		t.Fatalf("UpsertPoolPayment normalized unexpected payment fields: %#v", savedPayment)
+	}
+	if savedPayment.ConfirmedBy != "admin-id" || savedPayment.ConfirmedAt == nil || !savedPayment.ConfirmedAt.Equal(now) {
+		t.Fatalf("UpsertPoolPayment assigned unexpected confirmation metadata: %#v", savedPayment)
+	}
+	if !savedPayment.CreatedAt.Equal(now) || !savedPayment.UpdatedAt.Equal(now) {
+		t.Fatalf("UpsertPoolPayment assigned unexpected timestamps: %#v", savedPayment)
+	}
+}
+
+func TestPoolServiceUpsertPoolPaymentDefaultsToPendingCash(t *testing.T) {
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	var savedPayment domain.Payment
+	service := NewPoolService(poolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{
+				ID:              "pool-id",
+				Currency:        "usd",
+				CurrentUserRole: domain.PoolParticipantRoleAdmin,
+				Participants:    []domain.PoolParticipant{{UserID: "participant-id"}},
+			}, nil
+		},
+		upsertPayment: func(_ context.Context, payment domain.Payment) (domain.Payment, error) {
+			savedPayment = payment
+			return payment, nil
+		},
+	}, tournamentRepositoryStub{})
+	service.now = func() time.Time { return now }
+
+	_, err := service.UpsertPoolPayment(context.Background(), ports.UpsertPoolPaymentInput{
+		PoolID:       "pool-id",
+		ActorUserID:  "admin-id",
+		TargetUserID: "participant-id",
+		AmountCents:  0,
+	})
+	if err != nil {
+		t.Fatalf("UpsertPoolPayment returned error: %v", err)
+	}
+	if savedPayment.Currency != "USD" || savedPayment.Method != domain.PaymentMethodCash || savedPayment.Status != domain.PaymentStatusPending {
+		t.Fatalf("UpsertPoolPayment defaults = %#v", savedPayment)
+	}
+	if savedPayment.ConfirmedBy != "" || savedPayment.ConfirmedAt != nil {
+		t.Fatalf("pending payment should not have confirmation metadata: %#v", savedPayment)
+	}
+}
+
+func TestPoolServiceUpsertPoolPaymentErrors(t *testing.T) {
+	repositoryErr := errors.New("repository failed")
+	basePool := domain.Pool{
+		ID:              "pool-id",
+		Currency:        "COP",
+		CurrentUserRole: domain.PoolParticipantRoleAdmin,
+		Participants:    []domain.PoolParticipant{{UserID: "participant-id"}},
+	}
+	validInput := ports.UpsertPoolPaymentInput{
+		PoolID:       "pool-id",
+		ActorUserID:  "admin-id",
+		TargetUserID: "participant-id",
+		AmountCents:  5000000,
+		Method:       string(domain.PaymentMethodCash),
+		Status:       string(domain.PaymentStatusPending),
+	}
+	tests := []struct {
+		name    string
+		service PoolService
+		input   ports.UpsertPoolPaymentInput
+		wantErr error
+	}{
+		{
+			name:    "blank pool",
+			service: NewPoolService(poolRepositoryStub{}, tournamentRepositoryStub{}),
+			input:   ports.UpsertPoolPaymentInput{ActorUserID: "admin-id", TargetUserID: "participant-id"},
+			wantErr: domain.ErrUnauthorized,
+		},
+		{
+			name:    "blank actor",
+			service: NewPoolService(poolRepositoryStub{}, tournamentRepositoryStub{}),
+			input:   ports.UpsertPoolPaymentInput{PoolID: "pool-id", TargetUserID: "participant-id"},
+			wantErr: domain.ErrUnauthorized,
+		},
+		{
+			name:    "blank target",
+			service: NewPoolService(poolRepositoryStub{}, tournamentRepositoryStub{}),
+			input:   ports.UpsertPoolPaymentInput{PoolID: "pool-id", ActorUserID: "admin-id"},
+			wantErr: domain.ErrUnauthorized,
+		},
+		{
+			name:    "negative amount",
+			service: NewPoolService(poolRepositoryStub{}, tournamentRepositoryStub{}),
+			input:   ports.UpsertPoolPaymentInput{PoolID: "pool-id", ActorUserID: "admin-id", TargetUserID: "participant-id", AmountCents: -1},
+			wantErr: domain.ErrInvalidInput,
+		},
+		{
+			name:    "unknown method",
+			service: NewPoolService(poolRepositoryStub{}, tournamentRepositoryStub{}),
+			input:   ports.UpsertPoolPaymentInput{PoolID: "pool-id", ActorUserID: "admin-id", TargetUserID: "participant-id", Method: "crypto"},
+			wantErr: domain.ErrInvalidInput,
+		},
+		{
+			name:    "unknown status",
+			service: NewPoolService(poolRepositoryStub{}, tournamentRepositoryStub{}),
+			input:   ports.UpsertPoolPaymentInput{PoolID: "pool-id", ActorUserID: "admin-id", TargetUserID: "participant-id", Status: "paid"},
+			wantErr: domain.ErrInvalidInput,
+		},
+		{
+			name: "get error",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{}, repositoryErr
+				},
+			}, tournamentRepositoryStub{}),
+			input:   validInput,
+			wantErr: repositoryErr,
+		},
+		{
+			name: "not payment manager",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleParticipant, CollectionResponsibleUserID: "collector-id", Participants: []domain.PoolParticipant{{UserID: "participant-id"}}}, nil
+				},
+			}, tournamentRepositoryStub{}),
+			input:   validInput,
+			wantErr: domain.ErrUnauthorized,
+		},
+		{
+			name: "target user not in pool",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin, Participants: []domain.PoolParticipant{{UserID: "other-id"}}}, nil
+				},
+			}, tournamentRepositoryStub{}),
+			input:   validInput,
+			wantErr: domain.ErrUserNotFound,
+		},
+		{
+			name: "upsert error",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return basePool, nil
+				},
+				upsertPayment: func(context.Context, domain.Payment) (domain.Payment, error) {
+					return domain.Payment{}, repositoryErr
+				},
+			}, tournamentRepositoryStub{}),
+			input:   validInput,
+			wantErr: repositoryErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.service.UpsertPoolPayment(context.Background(), tt.input)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("UpsertPoolPayment error = %v, want %v", err, tt.wantErr)
 			}
 		})
 	}

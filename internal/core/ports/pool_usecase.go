@@ -45,6 +45,17 @@ type UpdateScoringRulesInput struct {
 	Rules  []ScoringRuleInput
 }
 
+type UpsertPoolPaymentInput struct {
+	PoolID       string
+	ActorUserID  string
+	TargetUserID string
+	AmountCents  int64
+	Currency     string
+	Method       string
+	Reference    string
+	Status       string
+}
+
 type PoolUseCase interface {
 	CreatePool(ctx context.Context, input CreatePoolInput) (domain.Pool, error)
 	ListUserPools(ctx context.Context, userID string) ([]domain.Pool, error)
@@ -52,4 +63,6 @@ type PoolUseCase interface {
 	JoinPool(ctx context.Context, input JoinPoolInput) (domain.Pool, error)
 	ListPoolScoringRules(ctx context.Context, poolID string, userID string) ([]domain.ScoringRule, error)
 	UpdatePoolScoringRules(ctx context.Context, input UpdateScoringRulesInput) ([]domain.ScoringRule, error)
+	ListPoolPayments(ctx context.Context, poolID string, userID string) (domain.PaymentCollection, error)
+	UpsertPoolPayment(ctx context.Context, input UpsertPoolPaymentInput) (domain.Payment, error)
 }

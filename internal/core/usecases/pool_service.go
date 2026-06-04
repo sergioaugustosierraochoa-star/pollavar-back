@@ -173,6 +173,73 @@ func (s PoolService) UpdatePoolScoringRules(ctx context.Context, input ports.Upd
 	return s.pools.ReplaceScoringRules(ctx, pool.ID, rules)
 }
 
+func (s PoolService) ListPoolPayments(ctx context.Context, poolID string, userID string) (domain.PaymentCollection, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return domain.PaymentCollection{}, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return domain.PaymentCollection{}, err
+	}
+	if !canManagePoolPayments(pool, normalizedUserID) {
+		return domain.PaymentCollection{}, domain.ErrUnauthorized
+	}
+
+	payments, err := s.pools.ListPayments(ctx, pool.ID)
+	if err != nil {
+		return domain.PaymentCollection{}, err
+	}
+
+	return buildPaymentCollection(pool, payments), nil
+}
+
+func (s PoolService) UpsertPoolPayment(ctx context.Context, input ports.UpsertPoolPaymentInput) (domain.Payment, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	actorUserID := strings.TrimSpace(input.ActorUserID)
+	targetUserID := strings.TrimSpace(input.TargetUserID)
+	method := normalizePaymentMethod(input.Method)
+	status := normalizePaymentStatus(input.Status)
+	if poolID == "" || actorUserID == "" || targetUserID == "" {
+		return domain.Payment{}, domain.ErrUnauthorized
+	}
+	if input.AmountCents < 0 || !isKnownPaymentMethod(method) || !isKnownPaymentStatus(status) {
+		return domain.Payment{}, domain.ErrInvalidInput
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, actorUserID)
+	if err != nil {
+		return domain.Payment{}, err
+	}
+	if !canManagePoolPayments(pool, actorUserID) {
+		return domain.Payment{}, domain.ErrUnauthorized
+	}
+	if !poolIncludesParticipant(pool, targetUserID) {
+		return domain.Payment{}, domain.ErrUserNotFound
+	}
+
+	now := s.now().UTC()
+	payment := domain.Payment{
+		PoolID:      pool.ID,
+		UserID:      targetUserID,
+		AmountCents: input.AmountCents,
+		Currency:    normalizePaymentCurrency(input.Currency, pool.Currency),
+		Method:      method,
+		Status:      status,
+		Reference:   strings.TrimSpace(input.Reference),
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if status == domain.PaymentStatusConfirmed || status == domain.PaymentStatusRejected {
+		payment.ConfirmedBy = actorUserID
+		payment.ConfirmedAt = &now
+	}
+
+	return s.pools.UpsertPayment(ctx, payment)
+}
+
 func normalizePoolCurrency(value string) string {
 	normalized := strings.ToUpper(strings.TrimSpace(value))
 	if normalized == "" {
@@ -180,6 +247,75 @@ func normalizePoolCurrency(value string) string {
 	}
 
 	return normalized
+}
+
+func normalizePaymentCurrency(value string, fallback string) string {
+	normalized := normalizePoolCurrency(value)
+	if strings.TrimSpace(value) == "" {
+		return normalizePoolCurrency(fallback)
+	}
+	return normalized
+}
+
+func normalizePaymentMethod(value string) domain.PaymentMethod {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	if normalized == "" {
+		return domain.PaymentMethodCash
+	}
+	return domain.PaymentMethod(normalized)
+}
+
+func normalizePaymentStatus(value string) domain.PaymentStatus {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	if normalized == "" {
+		return domain.PaymentStatusPending
+	}
+	return domain.PaymentStatus(normalized)
+}
+
+func isKnownPaymentMethod(method domain.PaymentMethod) bool {
+	switch method {
+	case domain.PaymentMethodCash, domain.PaymentMethodBankTransfer, domain.PaymentMethodDeposit:
+		return true
+	default:
+		return false
+	}
+}
+
+func isKnownPaymentStatus(status domain.PaymentStatus) bool {
+	switch status {
+	case domain.PaymentStatusPending, domain.PaymentStatusConfirmed, domain.PaymentStatusRejected:
+		return true
+	default:
+		return false
+	}
+}
+
+func canManagePoolPayments(pool domain.Pool, userID string) bool {
+	return pool.CurrentUserRole == domain.PoolParticipantRoleAdmin || pool.CollectionResponsibleUserID == userID
+}
+
+func poolIncludesParticipant(pool domain.Pool, userID string) bool {
+	for _, participant := range pool.Participants {
+		if participant.UserID == userID {
+			return true
+		}
+	}
+	return false
+}
+
+func buildPaymentCollection(pool domain.Pool, payments []domain.Payment) domain.PaymentCollection {
+	collection := domain.PaymentCollection{
+		PoolID:   pool.ID,
+		Currency: normalizePoolCurrency(pool.Currency),
+		Payments: payments,
+	}
+	for _, payment := range payments {
+		if payment.Status == domain.PaymentStatusConfirmed {
+			collection.ConfirmedTotalCents += payment.AmountCents
+		}
+	}
+	return collection
 }
 
 func normalizeScoringRuleInputs(inputs []ports.ScoringRuleInput) ([]domain.ScoringRule, error) {

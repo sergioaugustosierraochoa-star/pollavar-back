@@ -332,6 +332,125 @@ paths:
                 code: pool_not_found
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/payments:
+    get:
+      tags:
+        - Pools
+      summary: Lista el recaudo manual de una polla.
+      operationId: listPoolPayments
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Pagos registrados y total confirmado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentCollectionEnvelope"
+        "401":
+          description: Usuario no autenticado o sin permisos de recaudo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/payments/{user_id}:
+    put:
+      tags:
+        - Pools
+      summary: Crea o actualiza el pago manual de un participante.
+      operationId: upsertPoolPayment
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+        - name: user_id
+          in: path
+          required: true
+          description: ID del participante cuyo pago se registra.
+          schema:
+            type: string
+          example: user-id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertPaymentRequest"
+            example:
+              amount_cents: 5000000
+              currency: COP
+              payment_method: bank_transfer
+              reference: TRX-123
+              status: confirmed
+      responses:
+        "200":
+          description: Pago guardado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentEnvelope"
+        "400":
+          description: Request invalido o datos invalidos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalid_request:
+                  value:
+                    code: invalid_request
+                invalid_input:
+                  value:
+                    code: invalid_input
+        "401":
+          description: Usuario no autenticado o sin permisos de recaudo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla o participante no encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                pool:
+                  value:
+                    code: pool_not_found
+                user:
+                  value:
+                    code: user_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/scoring-rules:
     get:
       tags:
@@ -1693,6 +1812,39 @@ components:
             - final
           default: final
           example: final
+    UpsertPaymentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - amount_cents
+      properties:
+        amount_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 5000000
+        currency:
+          type: string
+          example: COP
+        payment_method:
+          type: string
+          enum:
+            - cash
+            - bank_transfer
+            - deposit
+          default: cash
+          example: bank_transfer
+        reference:
+          type: string
+          example: TRX-123
+        status:
+          type: string
+          enum:
+            - pending
+            - confirmed
+            - rejected
+          default: pending
+          example: confirmed
     SaveStandingPredictionRequest:
       type: object
       additionalProperties: false
@@ -1763,6 +1915,22 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MatchResultAuditLog"
+    PaymentEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/Payment"
+    PaymentCollectionEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/PaymentCollection"
     StandingPredictionListEnvelope:
       type: object
       additionalProperties: false
@@ -2048,6 +2216,97 @@ components:
           type: string
           format: date-time
           example: 2026-06-11T22:30:00Z
+    PaymentCollection:
+      type: object
+      additionalProperties: false
+      required:
+        - pool_id
+        - currency
+        - confirmed_total_cents
+        - payments
+      properties:
+        pool_id:
+          type: string
+          example: pool-id
+        currency:
+          type: string
+          example: COP
+        confirmed_total_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 5000000
+        payments:
+          type: array
+          items:
+            $ref: "#/components/schemas/Payment"
+    Payment:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - user_id
+        - amount_cents
+        - currency
+        - payment_method
+        - status
+        - reference
+        - confirmed_by
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          example: payment-id
+        pool_id:
+          type: string
+          example: pool-id
+        user_id:
+          type: string
+          example: user-id
+        amount_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 5000000
+        currency:
+          type: string
+          example: COP
+        payment_method:
+          type: string
+          enum:
+            - cash
+            - bank_transfer
+            - deposit
+          example: bank_transfer
+        status:
+          type: string
+          enum:
+            - pending
+            - confirmed
+            - rejected
+          example: confirmed
+        reference:
+          type: string
+          example: TRX-123
+        confirmed_by:
+          type: string
+          description: ID del usuario que confirmo o rechazo el pago. Viene vacio si sigue pendiente.
+          example: admin-user-id
+        confirmed_at:
+          type: string
+          format: date-time
+          nullable: true
+          example: 2026-06-11T12:30:00Z
+        created_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T12:00:00Z
+        updated_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T12:30:00Z
     PredictionMatchStatus:
       type: object
       additionalProperties: false
