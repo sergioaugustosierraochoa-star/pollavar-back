@@ -13,6 +13,12 @@ type savePredictionRequest struct {
 	AwayScore *int `json:"away_score"`
 }
 
+type saveMatchResultRequest struct {
+	HomeScore    *int   `json:"home_score"`
+	AwayScore    *int   `json:"away_score"`
+	ResultStatus string `json:"result_status"`
+}
+
 type saveStandingPredictionRequest struct {
 	TeamIDs []string `json:"team_ids"`
 }
@@ -47,6 +53,40 @@ func (a *API) savePrediction(w http.ResponseWriter, req *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"data": mapPrediction(prediction),
+	})
+}
+
+func (a *API) saveMatchResult(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload saveMatchResultRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if payload.HomeScore == nil || payload.AwayScore == nil {
+		writeError(w, http.StatusBadRequest, "invalid_input")
+		return
+	}
+
+	result, err := a.predictions.SaveMatchResult(req.Context(), ports.SaveMatchResultInput{
+		PoolID:       req.PathValue("id"),
+		UserID:       user.ID,
+		MatchID:      req.PathValue("match_id"),
+		HomeScore:    *payload.HomeScore,
+		AwayScore:    *payload.AwayScore,
+		ResultStatus: payload.ResultStatus,
+	})
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapMatchResult(result),
 	})
 }
 
@@ -158,6 +198,8 @@ func writePredictionError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "match_not_found")
 	case errors.Is(err, domain.ErrPredictionClosed):
 		writeError(w, http.StatusConflict, "prediction_closed")
+	case errors.Is(err, domain.ErrPredictionStillOpen):
+		writeError(w, http.StatusConflict, "prediction_open")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error")
 	}

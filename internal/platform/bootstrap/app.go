@@ -15,6 +15,7 @@ import (
 	"pollavar-back/internal/platform/security"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -56,6 +57,7 @@ func newRepositories(ctx context.Context, cfg config.Config) (ports.UserReposito
 }
 
 type pgxPool interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
@@ -70,4 +72,36 @@ func (q pgxPoolQueryer) Query(ctx context.Context, sql string, args ...any) (pos
 
 func (q pgxPoolQueryer) QueryRow(ctx context.Context, sql string, args ...any) postgres.Row {
 	return q.pool.QueryRow(ctx, sql, args...)
+}
+
+func (q pgxPoolQueryer) Begin(ctx context.Context) (postgres.PredictionTransaction, error) {
+	tx, err := q.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return pgxTransaction{tx: tx}, nil
+}
+
+type pgxTransaction struct {
+	tx pgx.Tx
+}
+
+func (t pgxTransaction) Query(ctx context.Context, sql string, args ...any) (postgres.Rows, error) {
+	return t.tx.Query(ctx, sql, args...)
+}
+
+func (t pgxTransaction) QueryRow(ctx context.Context, sql string, args ...any) postgres.Row {
+	return t.tx.QueryRow(ctx, sql, args...)
+}
+
+func (t pgxTransaction) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	return t.tx.Exec(ctx, sql, args...)
+}
+
+func (t pgxTransaction) Commit(ctx context.Context) error {
+	return t.tx.Commit(ctx)
+}
+
+func (t pgxTransaction) Rollback(ctx context.Context) error {
+	return t.tx.Rollback(ctx)
 }

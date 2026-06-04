@@ -10,3 +10,6 @@ CREATE TABLE point_events (
 );
 
 CREATE INDEX idx_point_events_pool_user ON point_events(pool_id, user_id);
+CREATE UNIQUE INDEX idx_point_events_pool_prediction_rule
+ON point_events(pool_id, prediction_id, rule_code)
+WHERE prediction_id IS NOT NULL;

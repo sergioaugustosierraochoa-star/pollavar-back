@@ -17,6 +17,8 @@ tags:
     description: Creacion y consulta de pollas privadas.
   - name: Predictions
     description: Pronosticos del usuario autenticado dentro de una polla.
+  - name: Results
+    description: Resultados oficiales y calculo de puntajes.
 paths:
   /ping:
     get:
@@ -423,6 +425,81 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
               example:
                 code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/match-results/{match_id}:
+    put:
+      tags:
+        - Results
+      summary: Carga o actualiza el resultado oficial de un partido y recalcula puntos de la polla.
+      operationId: saveMatchResult
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+        - name: match_id
+          in: path
+          required: true
+          description: ID del partido.
+          schema:
+            type: string
+          example: fifa-world-cup-2026-match-001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveMatchResultRequest"
+      responses:
+        "200":
+          description: Resultado oficial guardado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MatchResultEnvelope"
+        "400":
+          description: Solicitud invalida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: invalid_input
+        "401":
+          description: Usuario no autenticado o sin permisos de administracion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla o partido no encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                pool:
+                  value:
+                    code: pool_not_found
+                match:
+                  value:
+                    code: match_not_found
+        "409":
+          description: El partido aun esta abierto para pronosticos y no puede puntuarse.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: prediction_open
         "500":
           $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/predictions:
@@ -1264,6 +1341,29 @@ components:
           format: int32
           minimum: 0
           example: 1
+    SaveMatchResultRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - home_score
+        - away_score
+      properties:
+        home_score:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 2
+        away_score:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 1
+        result_status:
+          type: string
+          enum:
+            - final
+          default: final
+          example: final
     SaveStandingPredictionRequest:
       type: object
       additionalProperties: false
@@ -1308,6 +1408,14 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/Prediction"
+    MatchResultEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/MatchResult"
     StandingPredictionListEnvelope:
       type: object
       additionalProperties: false
@@ -1389,12 +1497,16 @@ components:
       type: object
       additionalProperties: false
       required:
+        - pool_id
         - match_id
         - home_score
         - away_score
         - result_status
         - recorded_at
       properties:
+        pool_id:
+          type: string
+          example: pool-id
         match_id:
           type: string
           example: fifa-world-cup-2026-match-001

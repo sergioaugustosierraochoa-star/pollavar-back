@@ -37,6 +37,7 @@ type predictionSummaryResponse struct {
 }
 
 type matchResultResponse struct {
+	PoolID       string    `json:"pool_id"`
 	MatchID      string    `json:"match_id"`
 	HomeScore    int       `json:"home_score"`
 	AwayScore    int       `json:"away_score"`
@@ -115,7 +116,13 @@ func mapMatchResultPointer(result *domain.MatchResult) *matchResultResponse {
 		return nil
 	}
 
-	return &matchResultResponse{
+	response := mapMatchResult(*result)
+	return &response
+}
+
+func mapMatchResult(result domain.MatchResult) matchResultResponse {
+	return matchResultResponse{
+		PoolID:       result.PoolID,
 		MatchID:      result.MatchID,
 		HomeScore:    result.HomeScore,
 		AwayScore:    result.AwayScore,

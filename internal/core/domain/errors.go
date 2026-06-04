@@ -15,3 +15,4 @@ var ErrPoolInviteCodeAlreadyExists = errors.New("pool invite code already exists
 
 var ErrMatchNotFound = errors.New("match not found")
 var ErrPredictionClosed = errors.New("prediction closed")
+var ErrPredictionStillOpen = errors.New("prediction still open")

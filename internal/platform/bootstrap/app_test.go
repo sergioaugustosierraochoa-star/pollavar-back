@@ -112,6 +112,20 @@ func TestPGXPoolQueryerDelegatesQueryRow(t *testing.T) {
 	}
 }
 
+func TestPGXPoolQueryerBeginsTransaction(t *testing.T) {
+	expectedTx := &bootstrapTx{}
+	pool := &bootstrapPool{tx: expectedTx}
+	queryer := pgxPoolQueryer{pool: pool}
+
+	tx, err := queryer.Begin(context.Background())
+	if err != nil {
+		t.Fatalf("Begin returned error: %v", err)
+	}
+	if tx == nil || !pool.began {
+		t.Fatal("Begin should delegate to the pool")
+	}
+}
+
 type bootstrapRows struct{}
 
 func (bootstrapRows) Close() {}
@@ -157,7 +171,14 @@ func (bootstrapRow) Scan(...any) error {
 type bootstrapPool struct {
 	rows    pgx.Rows
 	row     pgx.Row
+	tx      pgx.Tx
+	began   bool
 	onQuery func(string, []any)
+}
+
+func (p *bootstrapPool) Begin(context.Context) (pgx.Tx, error) {
+	p.began = true
+	return p.tx, nil
 }
 
 func (p *bootstrapPool) Query(_ context.Context, query string, args ...any) (pgx.Rows, error) {
@@ -168,4 +189,50 @@ func (p *bootstrapPool) Query(_ context.Context, query string, args ...any) (pgx
 func (p *bootstrapPool) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
 	p.onQuery(query, args)
 	return p.row
+}
+
+type bootstrapTx struct{}
+
+func (t *bootstrapTx) Begin(context.Context) (pgx.Tx, error) {
+	return t, nil
+}
+
+func (t *bootstrapTx) Commit(context.Context) error {
+	return nil
+}
+
+func (t *bootstrapTx) Rollback(context.Context) error {
+	return nil
+}
+
+func (t *bootstrapTx) CopyFrom(context.Context, pgx.Identifier, []string, pgx.CopyFromSource) (int64, error) {
+	return 0, nil
+}
+
+func (t *bootstrapTx) SendBatch(context.Context, *pgx.Batch) pgx.BatchResults {
+	return nil
+}
+
+func (t *bootstrapTx) LargeObjects() pgx.LargeObjects {
+	return pgx.LargeObjects{}
+}
+
+func (t *bootstrapTx) Prepare(context.Context, string, string) (*pgconn.StatementDescription, error) {
+	return nil, nil
+}
+
+func (t *bootstrapTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+
+func (t *bootstrapTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return &bootstrapRows{}, nil
+}
+
+func (t *bootstrapTx) QueryRow(context.Context, string, ...any) pgx.Row {
+	return bootstrapRow{}
+}
+
+func (t *bootstrapTx) Conn() *pgx.Conn {
+	return nil
 }

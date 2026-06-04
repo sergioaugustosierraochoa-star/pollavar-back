@@ -14,6 +14,15 @@ type SaveMatchPredictionInput struct {
 	AwayScore int
 }
 
+type SaveMatchResultInput struct {
+	PoolID       string
+	UserID       string
+	MatchID      string
+	HomeScore    int
+	AwayScore    int
+	ResultStatus string
+}
+
 type SaveStandingPredictionInput struct {
 	PoolID  string
 	UserID  string
@@ -23,6 +32,7 @@ type SaveStandingPredictionInput struct {
 
 type PredictionUseCase interface {
 	SaveMatchPrediction(ctx context.Context, input SaveMatchPredictionInput) (domain.Prediction, error)
+	SaveMatchResult(ctx context.Context, input SaveMatchResultInput) (domain.MatchResult, error)
 	ListUserPredictions(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error)
 	GetPredictionSummary(ctx context.Context, poolID string, userID string) (domain.PredictionSummary, error)
 	ListUserPredictionStatuses(ctx context.Context, poolID string, userID string) ([]domain.PredictionMatchStatus, error)

@@ -47,11 +47,22 @@ type PredictionSummary struct {
 }
 
 type MatchResult struct {
+	PoolID       string
 	MatchID      string
 	HomeScore    int
 	AwayScore    int
 	ResultStatus string
 	RecordedAt   time.Time
+}
+
+type PointEvent struct {
+	PoolID       string
+	UserID       string
+	PredictionID string
+	RuleCode     string
+	Points       int
+	Explanation  string
+	CreatedAt    time.Time
 }
 
 type PredictionPointTotal struct {

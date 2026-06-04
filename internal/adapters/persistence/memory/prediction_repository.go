@@ -15,6 +15,8 @@ type PredictionRepository struct {
 	predictions map[string]domain.Prediction
 	standings   map[string]domain.StandingPrediction
 	matches     map[string]domain.Match
+	results     map[string]domain.MatchResult
+	pointEvents []domain.PointEvent
 }
 
 func NewPredictionRepository() *PredictionRepository {
@@ -22,6 +24,7 @@ func NewPredictionRepository() *PredictionRepository {
 		predictions: make(map[string]domain.Prediction),
 		standings:   make(map[string]domain.StandingPrediction),
 		matches:     make(map[string]domain.Match),
+		results:     make(map[string]domain.MatchResult),
 	}
 	for _, match := range worldCup2026Matches() {
 		repository.matches[matchKey(match.TournamentID, match.ID)] = match
@@ -74,12 +77,26 @@ func (r *PredictionRepository) ListMatches(ctx context.Context, tournamentID str
 	return slices.Clone(matches), nil
 }
 
-func (r *PredictionRepository) ListMatchResults(ctx context.Context, tournamentID string) ([]domain.MatchResult, error) {
+func (r *PredictionRepository) ListMatchResults(ctx context.Context, poolID string) ([]domain.MatchResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
-	return []domain.MatchResult{}, nil
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	results := make([]domain.MatchResult, 0)
+	for key, result := range r.results {
+		if strings.HasPrefix(key, matchResultKeyPrefix(normalizedPoolID)) {
+			results = append(results, result)
+		}
+	}
+	sort.Slice(results, func(i int, j int) bool {
+		return results[i].MatchID < results[j].MatchID
+	})
+
+	return slices.Clone(results), nil
 }
 
 func (r *PredictionRepository) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
@@ -90,6 +107,9 @@ func (r *PredictionRepository) Upsert(ctx context.Context, prediction domain.Pre
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	prediction.PoolID = strings.TrimSpace(prediction.PoolID)
+	prediction.UserID = strings.TrimSpace(prediction.UserID)
+	prediction.MatchID = strings.TrimSpace(prediction.MatchID)
 	key := predictionKey(prediction.PoolID, prediction.UserID, prediction.MatchID)
 	existing, exists := r.predictions[key]
 	if exists {
@@ -129,12 +149,97 @@ func (r *PredictionRepository) ListByPoolUser(ctx context.Context, poolID string
 	return slices.Clone(predictions), nil
 }
 
+func (r *PredictionRepository) ListByPoolMatch(ctx context.Context, poolID string, matchID string) ([]domain.Prediction, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	predictions := make([]domain.Prediction, 0)
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedMatchID := strings.TrimSpace(matchID)
+	for _, prediction := range r.predictions {
+		if prediction.PoolID == normalizedPoolID && prediction.MatchID == normalizedMatchID {
+			predictions = append(predictions, prediction)
+		}
+	}
+	sort.Slice(predictions, func(i int, j int) bool {
+		return predictions[i].UserID < predictions[j].UserID
+	})
+
+	return slices.Clone(predictions), nil
+}
+
 func (r *PredictionRepository) ListPointTotalsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.PredictionPointTotal, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
-	return []domain.PredictionPointTotal{}, nil
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	totalsByPrediction := make(map[string]domain.PredictionPointTotal)
+	for _, event := range r.pointEvents {
+		if event.PoolID != normalizedPoolID || event.UserID != normalizedUserID || event.PredictionID == "" {
+			continue
+		}
+		total := totalsByPrediction[event.PredictionID]
+		total.PredictionID = event.PredictionID
+		total.Points += event.Points
+		total.EventCount++
+		totalsByPrediction[event.PredictionID] = total
+	}
+
+	totals := make([]domain.PredictionPointTotal, 0, len(totalsByPrediction))
+	for _, total := range totalsByPrediction {
+		totals = append(totals, total)
+	}
+	sort.Slice(totals, func(i int, j int) bool {
+		return totals[i].PredictionID < totals[j].PredictionID
+	})
+
+	return totals, nil
+}
+
+func (r *PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, _ string, events []domain.PointEvent) (domain.MatchResult, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.MatchResult{}, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedMatchID := strings.TrimSpace(result.MatchID)
+	if normalizedPoolID == "" || normalizedMatchID == "" {
+		return domain.MatchResult{}, domain.ErrInvalidInput
+	}
+	result.PoolID = normalizedPoolID
+	result.MatchID = normalizedMatchID
+	r.results[matchResultKey(normalizedPoolID, normalizedMatchID)] = result
+
+	predictionIDs := make(map[string]struct{})
+	for _, prediction := range r.predictions {
+		if prediction.PoolID == normalizedPoolID && prediction.MatchID == normalizedMatchID {
+			predictionIDs[prediction.ID] = struct{}{}
+		}
+	}
+
+	filteredEvents := r.pointEvents[:0]
+	for _, event := range r.pointEvents {
+		_, shouldReplace := predictionIDs[event.PredictionID]
+		if event.PoolID == normalizedPoolID && shouldReplace {
+			continue
+		}
+		filteredEvents = append(filteredEvents, event)
+	}
+	r.pointEvents = append(filteredEvents, slices.Clone(events)...)
+
+	return result, nil
 }
 
 func (r *PredictionRepository) UpsertStanding(ctx context.Context, prediction domain.StandingPrediction) (domain.StandingPrediction, error) {
@@ -145,6 +250,9 @@ func (r *PredictionRepository) UpsertStanding(ctx context.Context, prediction do
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	prediction.PoolID = strings.TrimSpace(prediction.PoolID)
+	prediction.UserID = strings.TrimSpace(prediction.UserID)
+	prediction.GroupID = strings.TrimSpace(prediction.GroupID)
 	key := standingPredictionKey(prediction.PoolID, prediction.UserID, prediction.GroupID)
 	existing, exists := r.standings[key]
 	if exists {
@@ -191,6 +299,14 @@ func matchKey(tournamentID string, matchID string) string {
 
 func predictionKey(poolID string, userID string, matchID string) string {
 	return predictionKeyPrefix(poolID, userID) + strings.TrimSpace(matchID)
+}
+
+func matchResultKey(poolID string, matchID string) string {
+	return matchResultKeyPrefix(poolID) + strings.TrimSpace(matchID)
+}
+
+func matchResultKeyPrefix(poolID string) string {
+	return strings.TrimSpace(poolID) + ":"
 }
 
 func predictionKeyPrefix(poolID string, userID string) string {

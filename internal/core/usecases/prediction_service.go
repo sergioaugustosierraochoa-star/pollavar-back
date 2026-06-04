@@ -63,6 +63,61 @@ func (s PredictionService) SaveMatchPrediction(ctx context.Context, input ports.
 	})
 }
 
+func (s PredictionService) SaveMatchResult(ctx context.Context, input ports.SaveMatchResultInput) (domain.MatchResult, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	matchID := strings.TrimSpace(input.MatchID)
+	resultStatus := normalizeMatchResultStatus(input.ResultStatus)
+	if poolID == "" || userID == "" || matchID == "" || input.HomeScore < 0 || input.AwayScore < 0 || resultStatus == "" {
+		return domain.MatchResult{}, domain.ErrInvalidInput
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return domain.MatchResult{}, err
+	}
+	if pool.CurrentUserRole != domain.PoolParticipantRoleAdmin {
+		return domain.MatchResult{}, domain.ErrUnauthorized
+	}
+	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
+		return domain.MatchResult{}, domain.ErrInvalidInput
+	}
+
+	match, err := s.predictions.GetMatch(ctx, pool.TournamentID, matchID)
+	if err != nil {
+		return domain.MatchResult{}, err
+	}
+	if match.StartsAt.IsZero() {
+		return domain.MatchResult{}, domain.ErrInvalidInput
+	}
+
+	recordedAt := s.now().UTC()
+	if !isMatchPredictionClosed(match, pool.PredictionCloseHoursBefore, recordedAt) {
+		return domain.MatchResult{}, domain.ErrPredictionStillOpen
+	}
+
+	rules, err := s.pools.ListScoringRules(ctx, pool.ID)
+	if err != nil {
+		return domain.MatchResult{}, err
+	}
+	predictions, err := s.predictions.ListByPoolMatch(ctx, pool.ID, match.ID)
+	if err != nil {
+		return domain.MatchResult{}, err
+	}
+
+	result := domain.MatchResult{
+		PoolID:       pool.ID,
+		MatchID:      match.ID,
+		HomeScore:    input.HomeScore,
+		AwayScore:    input.AwayScore,
+		ResultStatus: resultStatus,
+		RecordedAt:   recordedAt,
+	}
+	events := scoreMatchPredictions(pool.ID, predictions, result, scoringRulesWithDefaults(rules), recordedAt)
+
+	return s.predictions.SaveMatchResultWithPointEvents(ctx, pool.ID, result, userID, events)
+}
+
 func (s PredictionService) ListUserPredictions(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error) {
 	normalizedPoolID := strings.TrimSpace(poolID)
 	normalizedUserID := strings.TrimSpace(userID)
@@ -165,7 +220,7 @@ func (s PredictionService) ListUserPredictionStatuses(ctx context.Context, poolI
 	if err != nil {
 		return nil, err
 	}
-	results, err := s.predictions.ListMatchResults(ctx, pool.TournamentID)
+	results, err := s.predictions.ListMatchResults(ctx, pool.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -261,6 +316,68 @@ func (s PredictionService) ListUserStandingPredictions(ctx context.Context, pool
 	}
 
 	return s.predictions.ListStandingsByPoolUser(ctx, pool.ID, normalizedUserID)
+}
+
+func normalizeMatchResultStatus(value string) string {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	if normalized == "" {
+		return "final"
+	}
+	if normalized != "final" {
+		return ""
+	}
+
+	return normalized
+}
+
+func scoreMatchPredictions(poolID string, predictions []domain.Prediction, result domain.MatchResult, rules []domain.ScoringRule, createdAt time.Time) []domain.PointEvent {
+	rulesByCode := make(map[string]domain.ScoringRule, len(rules))
+	for _, rule := range rules {
+		rulesByCode[rule.Code] = rule
+	}
+
+	events := make([]domain.PointEvent, 0, len(predictions))
+	for _, prediction := range predictions {
+		exactRule, exactRuleExists := rulesByCode[domain.ScoringRuleExactScore]
+		if exactRuleExists && exactRule.Enabled && prediction.HomeScore == result.HomeScore && prediction.AwayScore == result.AwayScore {
+			events = append(events, domain.PointEvent{
+				PoolID:       poolID,
+				UserID:       prediction.UserID,
+				PredictionID: prediction.ID,
+				RuleCode:     exactRule.Code,
+				Points:       exactRule.Points,
+				Explanation:  "Marcador exacto",
+				CreatedAt:    createdAt,
+			})
+			continue
+		}
+
+		resultRule, resultRuleExists := rulesByCode[domain.ScoringRuleMatchResult]
+		if resultRuleExists && resultRule.Enabled && matchOutcome(prediction.HomeScore, prediction.AwayScore) == matchOutcome(result.HomeScore, result.AwayScore) {
+			events = append(events, domain.PointEvent{
+				PoolID:       poolID,
+				UserID:       prediction.UserID,
+				PredictionID: prediction.ID,
+				RuleCode:     resultRule.Code,
+				Points:       resultRule.Points,
+				Explanation:  "Resultado correcto",
+				CreatedAt:    createdAt,
+			})
+		}
+	}
+
+	return events
+}
+
+func matchOutcome(homeScore int, awayScore int) int {
+	switch {
+	case homeScore > awayScore:
+		return 1
+	case awayScore > homeScore:
+		return -1
+	default:
+		return 0
+	}
 }
 
 func isValidPredictionCloseHours(hours int) bool {

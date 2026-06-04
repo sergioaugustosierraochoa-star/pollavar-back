@@ -15,6 +15,15 @@ import (
 type PredictionQueryer interface {
 	Queryer
 	AuthQueryer
+	Begin(ctx context.Context) (PredictionTransaction, error)
+}
+
+type PredictionTransaction interface {
+	Queryer
+	AuthQueryer
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Commit(ctx context.Context) error
+	Rollback(ctx context.Context) error
 }
 
 type PredictionRepository struct {
@@ -56,8 +65,8 @@ func (r PredictionRepository) ListMatches(ctx context.Context, tournamentID stri
 	return matches, nil
 }
 
-func (r PredictionRepository) ListMatchResults(ctx context.Context, tournamentID string) ([]domain.MatchResult, error) {
-	rows, err := r.db.Query(ctx, matchResultsByTournamentQuery, tournamentID)
+func (r PredictionRepository) ListMatchResults(ctx context.Context, poolID string) ([]domain.MatchResult, error) {
+	rows, err := r.db.Query(ctx, matchResultsByPoolQuery, poolID)
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +118,24 @@ func (r PredictionRepository) ListByPoolUser(ctx context.Context, poolID string,
 	return predictions, nil
 }
 
+func (r PredictionRepository) ListByPoolMatch(ctx context.Context, poolID string, matchID string) ([]domain.Prediction, error) {
+	rows, err := r.db.Query(ctx, predictionsByPoolMatchQuery, poolID, matchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	predictions, err := scanPredictions(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return predictions, nil
+}
+
 func (r PredictionRepository) ListPointTotalsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.PredictionPointTotal, error) {
 	rows, err := r.db.Query(ctx, pointTotalsByPoolUserQuery, poolID, userID)
 	if err != nil {
@@ -125,6 +152,59 @@ func (r PredictionRepository) ListPointTotalsByPoolUser(ctx context.Context, poo
 	}
 
 	return totals, nil
+}
+
+func (r PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent) (domain.MatchResult, error) {
+	userIDs, predictionIDs, ruleCodes, points, explanations := splitPointEvents(events)
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return domain.MatchResult{}, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback(ctx)
+		}
+	}()
+
+	savedResult, err := scanMatchResult(tx.QueryRow(ctx, upsertMatchResultQuery,
+		result.MatchID,
+		result.HomeScore,
+		result.AwayScore,
+		result.ResultStatus,
+		nullableString(recordedBy),
+		result.RecordedAt,
+		poolID,
+	))
+	if err != nil {
+		return domain.MatchResult{}, mapPredictionWriteError(err)
+	}
+	if _, err := tx.Exec(ctx, lockMatchResultPredictionsQuery, poolID, result.MatchID); err != nil {
+		return domain.MatchResult{}, err
+	}
+	if _, err := tx.Exec(ctx, deleteMatchPointEventsQuery, poolID, result.MatchID); err != nil {
+		return domain.MatchResult{}, err
+	}
+	if len(events) > 0 {
+		_, err := tx.Exec(ctx, upsertPointEventsQuery,
+			poolID,
+			userIDs,
+			predictionIDs,
+			ruleCodes,
+			points,
+			explanations,
+			result.RecordedAt,
+		)
+		if err != nil {
+			return domain.MatchResult{}, mapPredictionWriteError(err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.MatchResult{}, err
+	}
+	committed = true
+
+	return savedResult, nil
 }
 
 func (r PredictionRepository) UpsertStanding(ctx context.Context, prediction domain.StandingPrediction) (domain.StandingPrediction, error) {
@@ -248,6 +328,7 @@ func scanPrediction(row Row) (domain.Prediction, error) {
 func scanMatchResult(row Row) (domain.MatchResult, error) {
 	var result domain.MatchResult
 	err := row.Scan(
+		&result.PoolID,
 		&result.MatchID,
 		&result.HomeScore,
 		&result.AwayScore,
@@ -351,6 +432,23 @@ func scanPredictionMatch(row Row) (domain.Match, error) {
 	return match, nil
 }
 
+func splitPointEvents(events []domain.PointEvent) ([]string, []string, []string, []int, []string) {
+	userIDs := make([]string, 0, len(events))
+	predictionIDs := make([]string, 0, len(events))
+	ruleCodes := make([]string, 0, len(events))
+	points := make([]int, 0, len(events))
+	explanations := make([]string, 0, len(events))
+	for _, event := range events {
+		userIDs = append(userIDs, event.UserID)
+		predictionIDs = append(predictionIDs, event.PredictionID)
+		ruleCodes = append(ruleCodes, event.RuleCode)
+		points = append(points, event.Points)
+		explanations = append(explanations, event.Explanation)
+	}
+
+	return userIDs, predictionIDs, ruleCodes, points, explanations
+}
+
 func mapPredictionWriteError(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" {
@@ -438,8 +536,9 @@ WHERE m.tournament_id = $1
 ORDER BY m.match_number NULLS LAST, m.starts_at NULLS LAST, m.id
 `
 
-const matchResultsByTournamentQuery = `
+const matchResultsByPoolQuery = `
 SELECT
+    mr.pool_id::text,
     mr.match_id::text,
     mr.home_score,
     mr.away_score,
@@ -447,7 +546,7 @@ SELECT
     mr.recorded_at
 FROM match_results mr
 JOIN matches m ON m.id = mr.match_id
-WHERE m.tournament_id = $1
+WHERE mr.pool_id = $1
 ORDER BY m.match_number NULLS LAST, m.starts_at NULLS LAST, m.id
 `
 
@@ -486,6 +585,21 @@ WHERE p.pool_id = $1 AND p.user_id = $2
 ORDER BY m.match_number NULLS LAST, p.updated_at DESC
 `
 
+const predictionsByPoolMatchQuery = `
+SELECT
+    p.id::text,
+    p.pool_id::text,
+    p.user_id::text,
+    p.match_id::text,
+    p.home_score,
+    p.away_score,
+    p.created_at,
+    p.updated_at
+FROM predictions p
+WHERE p.pool_id = $1 AND p.match_id = $2
+ORDER BY p.updated_at ASC, p.id
+`
+
 const pointTotalsByPoolUserQuery = `
 SELECT
     prediction_id::text,
@@ -494,6 +608,74 @@ SELECT
 FROM point_events
 WHERE pool_id = $1 AND user_id = $2 AND prediction_id IS NOT NULL
 GROUP BY prediction_id
+`
+
+const upsertMatchResultQuery = `
+INSERT INTO match_results (
+    pool_id,
+    match_id,
+    home_score,
+    away_score,
+    result_status,
+    recorded_by,
+    recorded_at
+)
+VALUES ($7, $1, $2, $3, $4, $5, $6)
+ON CONFLICT (pool_id, match_id) DO UPDATE SET
+    home_score = EXCLUDED.home_score,
+    away_score = EXCLUDED.away_score,
+    result_status = EXCLUDED.result_status,
+    recorded_by = EXCLUDED.recorded_by,
+    recorded_at = EXCLUDED.recorded_at
+RETURNING pool_id::text, match_id::text, home_score, away_score, result_status, recorded_at
+`
+
+const lockMatchResultPredictionsQuery = `
+SELECT id
+FROM predictions
+WHERE pool_id = $1 AND match_id = $2
+FOR UPDATE
+`
+
+const deleteMatchPointEventsQuery = `
+DELETE FROM point_events pe
+USING predictions p
+WHERE pe.pool_id = $1
+    AND pe.prediction_id = p.id
+    AND p.pool_id = $1
+    AND p.match_id = $2
+`
+
+const upsertPointEventsQuery = `
+INSERT INTO point_events (
+    pool_id,
+    user_id,
+    prediction_id,
+    rule_code,
+    points,
+    explanation,
+    created_at
+)
+SELECT
+    $1::uuid,
+    input_events.user_id::uuid,
+    input_events.prediction_id::uuid,
+    input_events.rule_code,
+    input_events.points,
+    input_events.explanation,
+    $7
+FROM unnest(
+    $2::text[],
+    $3::text[],
+    $4::text[],
+    $5::integer[],
+    $6::text[]
+) AS input_events(user_id, prediction_id, rule_code, points, explanation)
+ON CONFLICT (pool_id, prediction_id, rule_code) WHERE prediction_id IS NOT NULL DO UPDATE SET
+    user_id = EXCLUDED.user_id,
+    points = EXCLUDED.points,
+    explanation = EXCLUDED.explanation,
+    created_at = EXCLUDED.created_at
 `
 
 const upsertStandingPredictionQuery = `
