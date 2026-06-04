@@ -56,6 +56,24 @@ func (r PredictionRepository) ListMatches(ctx context.Context, tournamentID stri
 	return matches, nil
 }
 
+func (r PredictionRepository) ListMatchResults(ctx context.Context, tournamentID string) ([]domain.MatchResult, error) {
+	rows, err := r.db.Query(ctx, matchResultsByTournamentQuery, tournamentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	results, err := scanMatchResults(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return results, nil
+}
+
 func (r PredictionRepository) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
 	savedPrediction, err := scanPrediction(r.db.QueryRow(ctx, upsertPredictionQuery,
 		prediction.PoolID,
@@ -91,6 +109,24 @@ func (r PredictionRepository) ListByPoolUser(ctx context.Context, poolID string,
 	return predictions, nil
 }
 
+func (r PredictionRepository) ListPointTotalsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.PredictionPointTotal, error) {
+	rows, err := r.db.Query(ctx, pointTotalsByPoolUserQuery, poolID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	totals, err := scanPredictionPointTotals(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return totals, nil
+}
+
 func (r PredictionRepository) UpsertStanding(ctx context.Context, prediction domain.StandingPrediction) (domain.StandingPrediction, error) {
 	savedPrediction, err := scanStandingPrediction(r.db.QueryRow(ctx, upsertStandingPredictionQuery,
 		prediction.PoolID,
@@ -123,6 +159,32 @@ func (r PredictionRepository) ListStandingsByPoolUser(ctx context.Context, poolI
 	}
 
 	return predictions, nil
+}
+
+func scanMatchResults(rows Rows) ([]domain.MatchResult, error) {
+	results := make([]domain.MatchResult, 0)
+	for rows.Next() {
+		result, err := scanMatchResult(rows)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, result)
+	}
+
+	return results, nil
+}
+
+func scanPredictionPointTotals(rows Rows) ([]domain.PredictionPointTotal, error) {
+	totals := make([]domain.PredictionPointTotal, 0)
+	for rows.Next() {
+		total, err := scanPredictionPointTotal(rows)
+		if err != nil {
+			return nil, err
+		}
+		totals = append(totals, total)
+	}
+
+	return totals, nil
 }
 
 func scanPredictions(rows Rows) ([]domain.Prediction, error) {
@@ -181,6 +243,36 @@ func scanPrediction(row Row) (domain.Prediction, error) {
 	}
 
 	return prediction, nil
+}
+
+func scanMatchResult(row Row) (domain.MatchResult, error) {
+	var result domain.MatchResult
+	err := row.Scan(
+		&result.MatchID,
+		&result.HomeScore,
+		&result.AwayScore,
+		&result.ResultStatus,
+		&result.RecordedAt,
+	)
+	if err != nil {
+		return domain.MatchResult{}, err
+	}
+
+	return result, nil
+}
+
+func scanPredictionPointTotal(row Row) (domain.PredictionPointTotal, error) {
+	var total domain.PredictionPointTotal
+	err := row.Scan(
+		&total.PredictionID,
+		&total.Points,
+		&total.EventCount,
+	)
+	if err != nil {
+		return domain.PredictionPointTotal{}, err
+	}
+
+	return total, nil
 }
 
 func scanStandingPrediction(row Row) (domain.StandingPrediction, error) {
@@ -346,6 +438,19 @@ WHERE m.tournament_id = $1
 ORDER BY m.match_number NULLS LAST, m.starts_at NULLS LAST, m.id
 `
 
+const matchResultsByTournamentQuery = `
+SELECT
+    mr.match_id::text,
+    mr.home_score,
+    mr.away_score,
+    mr.result_status,
+    mr.recorded_at
+FROM match_results mr
+JOIN matches m ON m.id = mr.match_id
+WHERE m.tournament_id = $1
+ORDER BY m.match_number NULLS LAST, m.starts_at NULLS LAST, m.id
+`
+
 const upsertPredictionQuery = `
 INSERT INTO predictions (
     pool_id,
@@ -379,6 +484,16 @@ FROM predictions p
 JOIN matches m ON m.id = p.match_id
 WHERE p.pool_id = $1 AND p.user_id = $2
 ORDER BY m.match_number NULLS LAST, p.updated_at DESC
+`
+
+const pointTotalsByPoolUserQuery = `
+SELECT
+    prediction_id::text,
+    COALESCE(SUM(points), 0)::int,
+    COUNT(*)::int
+FROM point_events
+WHERE pool_id = $1 AND user_id = $2 AND prediction_id IS NOT NULL
+GROUP BY prediction_id
 `
 
 const upsertStandingPredictionQuery = `

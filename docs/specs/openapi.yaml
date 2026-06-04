@@ -412,6 +412,47 @@ paths:
                 code: pool_not_found
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/predictions/statuses:
+    get:
+      tags:
+        - Predictions
+      summary: Lista el estado de cada partido pronosticable para el usuario autenticado.
+      operationId: listUserPredictionStatuses
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Estados por partido.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PredictionMatchStatusListEnvelope"
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/predictions/{match_id}:
     put:
       tags:
@@ -1154,6 +1195,16 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/PredictionSummary"
+    PredictionMatchStatusListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/PredictionMatchStatus"
     PredictionSummary:
       type: object
       additionalProperties: false
@@ -1195,6 +1246,85 @@ components:
           format: int32
           minimum: 0
           example: 0
+    MatchResult:
+      type: object
+      additionalProperties: false
+      required:
+        - match_id
+        - home_score
+        - away_score
+        - result_status
+        - recorded_at
+      properties:
+        match_id:
+          type: string
+          example: fifa-world-cup-2026-match-001
+        home_score:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 2
+        away_score:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 1
+        result_status:
+          type: string
+          example: final
+        recorded_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T22:00:00Z
+    PredictionMatchStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - match_id
+        - prediction_id
+        - status
+        - has_prediction
+        - closed
+        - has_official_result
+        - scored
+        - points
+      properties:
+        match_id:
+          type: string
+          example: fifa-world-cup-2026-match-001
+        prediction_id:
+          type: string
+          description: ID del pronostico del usuario. Viene vacio cuando aun no existe.
+          example: prediction-id
+        status:
+          type: string
+          enum:
+            - pending
+            - complete
+            - closed
+            - official_result
+            - scored
+          example: scored
+        has_prediction:
+          type: boolean
+          example: true
+        closed:
+          type: boolean
+          example: true
+        has_official_result:
+          type: boolean
+          example: true
+        scored:
+          type: boolean
+          example: true
+        points:
+          type: integer
+          format: int32
+          example: 5
+        official_result:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/MatchResult"
     Prediction:
       type: object
       additionalProperties: false

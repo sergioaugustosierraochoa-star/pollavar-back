@@ -36,6 +36,26 @@ type predictionSummaryResponse struct {
 	ScoredMatches    int `json:"scored_matches"`
 }
 
+type matchResultResponse struct {
+	MatchID      string    `json:"match_id"`
+	HomeScore    int       `json:"home_score"`
+	AwayScore    int       `json:"away_score"`
+	ResultStatus string    `json:"result_status"`
+	RecordedAt   time.Time `json:"recorded_at"`
+}
+
+type predictionMatchStatusResponse struct {
+	MatchID           string               `json:"match_id"`
+	PredictionID      string               `json:"prediction_id"`
+	Status            string               `json:"status"`
+	HasPrediction     bool                 `json:"has_prediction"`
+	Closed            bool                 `json:"closed"`
+	HasOfficialResult bool                 `json:"has_official_result"`
+	Scored            bool                 `json:"scored"`
+	Points            int                  `json:"points"`
+	OfficialResult    *matchResultResponse `json:"official_result,omitempty"`
+}
+
 func mapPredictions(predictions []domain.Prediction) []predictionResponse {
 	responses := make([]predictionResponse, 0, len(predictions))
 	for _, prediction := range predictions {
@@ -54,6 +74,15 @@ func mapStandingPredictions(predictions []domain.StandingPrediction) []standingP
 	return responses
 }
 
+func mapPredictionMatchStatuses(statuses []domain.PredictionMatchStatus) []predictionMatchStatusResponse {
+	responses := make([]predictionMatchStatusResponse, 0, len(statuses))
+	for _, status := range statuses {
+		responses = append(responses, mapPredictionMatchStatus(status))
+	}
+
+	return responses
+}
+
 func mapPrediction(prediction domain.Prediction) predictionResponse {
 	return predictionResponse{
 		ID:        prediction.ID,
@@ -64,6 +93,34 @@ func mapPrediction(prediction domain.Prediction) predictionResponse {
 		AwayScore: prediction.AwayScore,
 		CreatedAt: prediction.CreatedAt,
 		UpdatedAt: prediction.UpdatedAt,
+	}
+}
+
+func mapPredictionMatchStatus(status domain.PredictionMatchStatus) predictionMatchStatusResponse {
+	return predictionMatchStatusResponse{
+		MatchID:           status.MatchID,
+		PredictionID:      status.PredictionID,
+		Status:            string(status.Status),
+		HasPrediction:     status.HasPrediction,
+		Closed:            status.Closed,
+		HasOfficialResult: status.HasOfficialResult,
+		Scored:            status.Scored,
+		Points:            status.Points,
+		OfficialResult:    mapMatchResultPointer(status.OfficialResult),
+	}
+}
+
+func mapMatchResultPointer(result *domain.MatchResult) *matchResultResponse {
+	if result == nil {
+		return nil
+	}
+
+	return &matchResultResponse{
+		MatchID:      result.MatchID,
+		HomeScore:    result.HomeScore,
+		AwayScore:    result.AwayScore,
+		ResultStatus: result.ResultStatus,
+		RecordedAt:   result.RecordedAt,
 	}
 }
 

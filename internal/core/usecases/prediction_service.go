@@ -101,6 +101,10 @@ func (s PredictionService) GetPredictionSummary(ctx context.Context, poolID stri
 	if err != nil {
 		return domain.PredictionSummary{}, err
 	}
+	pointTotals, err := s.predictions.ListPointTotalsByPoolUser(ctx, pool.ID, normalizedUserID)
+	if err != nil {
+		return domain.PredictionSummary{}, err
+	}
 
 	matchIDs := make(map[string]struct{}, len(matches))
 	closedMatches := 0
@@ -113,11 +117,16 @@ func (s PredictionService) GetPredictionSummary(ctx context.Context, poolID stri
 	}
 
 	predictedMatchIDs := make(map[string]struct{}, len(predictions))
+	scoredMatchIDs := make(map[string]struct{}, len(predictions))
+	pointTotalsByPrediction := indexPointTotalsByPrediction(pointTotals)
 	for _, prediction := range predictions {
 		if _, exists := matchIDs[prediction.MatchID]; !exists {
 			continue
 		}
 		predictedMatchIDs[prediction.MatchID] = struct{}{}
+		if pointTotal, exists := pointTotalsByPrediction[prediction.ID]; exists && pointTotal.EventCount > 0 {
+			scoredMatchIDs[prediction.MatchID] = struct{}{}
+		}
 	}
 
 	totalMatches := len(matches)
@@ -129,8 +138,76 @@ func (s PredictionService) GetPredictionSummary(ctx context.Context, poolID stri
 		MissingMatches:   totalMatches - predictedMatches,
 		OpenMatches:      totalMatches - closedMatches,
 		ClosedMatches:    closedMatches,
-		ScoredMatches:    0,
+		ScoredMatches:    len(scoredMatchIDs),
 	}, nil
+}
+
+func (s PredictionService) ListUserPredictionStatuses(ctx context.Context, poolID string, userID string) ([]domain.PredictionMatchStatus, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
+		return nil, domain.ErrInvalidInput
+	}
+
+	matches, err := s.predictions.ListMatches(ctx, pool.TournamentID)
+	if err != nil {
+		return nil, err
+	}
+	predictions, err := s.predictions.ListByPoolUser(ctx, pool.ID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+	results, err := s.predictions.ListMatchResults(ctx, pool.TournamentID)
+	if err != nil {
+		return nil, err
+	}
+	pointTotals, err := s.predictions.ListPointTotalsByPoolUser(ctx, pool.ID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	predictionsByMatch := indexPredictionsByMatch(predictions)
+	resultsByMatch := indexMatchResultsByMatch(results)
+	pointTotalsByPrediction := indexPointTotalsByPrediction(pointTotals)
+	statuses := make([]domain.PredictionMatchStatus, 0, len(matches))
+	now := s.now().UTC()
+
+	for _, match := range matches {
+		prediction, hasPrediction := predictionsByMatch[match.ID]
+		result, hasOfficialResult := resultsByMatch[match.ID]
+		pointTotal, hasPointTotal := pointTotalsByPrediction[prediction.ID]
+		scored := hasPrediction && hasPointTotal && pointTotal.EventCount > 0
+		closed := isMatchPredictionClosed(match, pool.PredictionCloseHoursBefore, now)
+		status := predictionMatchStatus(hasPrediction, closed, hasOfficialResult, scored)
+
+		var officialResult *domain.MatchResult
+		if hasOfficialResult {
+			nextResult := result
+			officialResult = &nextResult
+		}
+
+		statuses = append(statuses, domain.PredictionMatchStatus{
+			MatchID:           match.ID,
+			PredictionID:      prediction.ID,
+			Status:            status,
+			HasPrediction:     hasPrediction,
+			Closed:            closed,
+			HasOfficialResult: hasOfficialResult,
+			Scored:            scored,
+			Points:            pointTotal.Points,
+			OfficialResult:    officialResult,
+		})
+	}
+
+	return statuses, nil
 }
 
 func (s PredictionService) SaveStandingPrediction(ctx context.Context, input ports.SaveStandingPredictionInput) (domain.StandingPrediction, error) {
@@ -310,4 +387,46 @@ func normalizeStandingGroupPart(value string) string {
 	}
 
 	return strings.Trim(builder.String(), "-")
+}
+
+func indexPredictionsByMatch(predictions []domain.Prediction) map[string]domain.Prediction {
+	indexed := make(map[string]domain.Prediction, len(predictions))
+	for _, prediction := range predictions {
+		indexed[prediction.MatchID] = prediction
+	}
+
+	return indexed
+}
+
+func indexMatchResultsByMatch(results []domain.MatchResult) map[string]domain.MatchResult {
+	indexed := make(map[string]domain.MatchResult, len(results))
+	for _, result := range results {
+		indexed[result.MatchID] = result
+	}
+
+	return indexed
+}
+
+func indexPointTotalsByPrediction(totals []domain.PredictionPointTotal) map[string]domain.PredictionPointTotal {
+	indexed := make(map[string]domain.PredictionPointTotal, len(totals))
+	for _, total := range totals {
+		indexed[total.PredictionID] = total
+	}
+
+	return indexed
+}
+
+func predictionMatchStatus(hasPrediction bool, closed bool, hasOfficialResult bool, scored bool) domain.PredictionMatchStatusCode {
+	switch {
+	case scored:
+		return domain.PredictionMatchStatusScored
+	case hasOfficialResult:
+		return domain.PredictionMatchStatusOfficialResult
+	case closed:
+		return domain.PredictionMatchStatusClosed
+	case hasPrediction:
+		return domain.PredictionMatchStatusComplete
+	default:
+		return domain.PredictionMatchStatusPending
+	}
 }

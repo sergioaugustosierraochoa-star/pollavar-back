@@ -74,6 +74,14 @@ func (r *PredictionRepository) ListMatches(ctx context.Context, tournamentID str
 	return slices.Clone(matches), nil
 }
 
+func (r *PredictionRepository) ListMatchResults(ctx context.Context, tournamentID string) ([]domain.MatchResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	return []domain.MatchResult{}, nil
+}
+
 func (r *PredictionRepository) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.Prediction{}, err
@@ -119,6 +127,14 @@ func (r *PredictionRepository) ListByPoolUser(ctx context.Context, poolID string
 	})
 
 	return slices.Clone(predictions), nil
+}
+
+func (r *PredictionRepository) ListPointTotalsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.PredictionPointTotal, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	return []domain.PredictionPointTotal{}, nil
 }
 
 func (r *PredictionRepository) UpsertStanding(ctx context.Context, prediction domain.StandingPrediction) (domain.StandingPrediction, error) {

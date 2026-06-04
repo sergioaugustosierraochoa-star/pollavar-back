@@ -3,10 +3,17 @@ package domain
 import "time"
 
 type PredictionClosureStatus string
+type PredictionMatchStatusCode string
 
 const (
 	PredictionClosureStatusOpen   PredictionClosureStatus = "open"
 	PredictionClosureStatusClosed PredictionClosureStatus = "closed"
+
+	PredictionMatchStatusPending        PredictionMatchStatusCode = "pending"
+	PredictionMatchStatusComplete       PredictionMatchStatusCode = "complete"
+	PredictionMatchStatusClosed         PredictionMatchStatusCode = "closed"
+	PredictionMatchStatusOfficialResult PredictionMatchStatusCode = "official_result"
+	PredictionMatchStatusScored         PredictionMatchStatusCode = "scored"
 )
 
 type Prediction struct {
@@ -37,6 +44,32 @@ type PredictionSummary struct {
 	OpenMatches      int
 	ClosedMatches    int
 	ScoredMatches    int
+}
+
+type MatchResult struct {
+	MatchID      string
+	HomeScore    int
+	AwayScore    int
+	ResultStatus string
+	RecordedAt   time.Time
+}
+
+type PredictionPointTotal struct {
+	PredictionID string
+	Points       int
+	EventCount   int
+}
+
+type PredictionMatchStatus struct {
+	MatchID           string
+	PredictionID      string
+	Status            PredictionMatchStatusCode
+	HasPrediction     bool
+	Closed            bool
+	HasOfficialResult bool
+	Scored            bool
+	Points            int
+	OfficialResult    *MatchResult
 }
 
 type PredictionClosure struct {
