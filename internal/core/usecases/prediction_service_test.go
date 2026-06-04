@@ -441,7 +441,7 @@ func TestPredictionServiceSaveStandingPrediction(t *testing.T) {
 			if id != "pool-id" || userID != "user-id" {
 				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/user-id", id, userID)
 			}
-			return domain.Pool{ID: id, TournamentID: "tournament-id"}, nil
+			return domain.Pool{ID: id, TournamentID: "tournament-id", PredictionCloseHoursBefore: 6}, nil
 		},
 	}, predictionRepositoryStub{
 		matches: func(_ context.Context, tournamentID string) ([]domain.Match, error) {
@@ -485,7 +485,7 @@ func TestPredictionServiceSaveStandingPrediction(t *testing.T) {
 func TestPredictionServiceSaveStandingPredictionRejectsTeamsOutsideGroup(t *testing.T) {
 	service := NewPredictionService(predictionPoolRepositoryStub{
 		get: func(context.Context, string, string) (domain.Pool, error) {
-			return domain.Pool{ID: "pool-id", TournamentID: "tournament-id"}, nil
+			return domain.Pool{ID: "pool-id", TournamentID: "tournament-id", PredictionCloseHoursBefore: 6}, nil
 		},
 	}, predictionRepositoryStub{
 		matches: func(context.Context, string) ([]domain.Match, error) {
@@ -519,6 +519,30 @@ func TestPredictionServiceSaveStandingPredictionRejectsTeamsOutsideGroup(t *test
 		if !errors.Is(err, domain.ErrInvalidInput) {
 			t.Fatalf("SaveStandingPrediction(%#v) error = %v, want ErrInvalidInput", input, err)
 		}
+	}
+}
+
+func TestPredictionServiceSaveStandingPredictionRejectsClosedGroup(t *testing.T) {
+	closesAt := time.Date(2026, time.June, 11, 13, 0, 0, 0, time.UTC)
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{ID: "pool-id", TournamentID: "tournament-id", PredictionCloseHoursBefore: 6}, nil
+		},
+	}, predictionRepositoryStub{
+		matches: func(context.Context, string) ([]domain.Match, error) {
+			return standingPredictionMatchesStartingAt(closesAt.Add(6 * time.Hour)), nil
+		},
+	})
+	service.now = func() time.Time { return closesAt }
+
+	_, err := service.SaveStandingPrediction(context.Background(), ports.SaveStandingPredictionInput{
+		PoolID:  "pool-id",
+		UserID:  "user-id",
+		GroupID: "prediction-group-group-stage-group-a",
+		TeamIDs: []string{"team-mexico", "team-canada", "team-usa"},
+	})
+	if !errors.Is(err, domain.ErrPredictionClosed) {
+		t.Fatalf("err = %v, want ErrPredictionClosed", err)
 	}
 }
 
@@ -557,9 +581,17 @@ func TestPredictionServiceSaveStandingPredictionPropagatesErrors(t *testing.T) {
 			wantErr:     domain.ErrPoolNotFound,
 		},
 		{
+			name: "invalid closure rule",
+			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
+				return domain.Pool{ID: "pool-id", TournamentID: "tournament-id", PredictionCloseHoursBefore: domain.MaxPredictionCloseHoursBefore + 1}, nil
+			}},
+			predictions: predictionRepositoryStub{},
+			wantErr:     domain.ErrInvalidInput,
+		},
+		{
 			name: "matches error",
 			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
-				return domain.Pool{ID: "pool-id", TournamentID: "tournament-id"}, nil
+				return domain.Pool{ID: "pool-id", TournamentID: "tournament-id", PredictionCloseHoursBefore: 6}, nil
 			}},
 			predictions: predictionRepositoryStub{matches: func(context.Context, string) ([]domain.Match, error) {
 				return nil, repositoryErr
@@ -569,7 +601,7 @@ func TestPredictionServiceSaveStandingPredictionPropagatesErrors(t *testing.T) {
 		{
 			name: "upsert error",
 			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
-				return domain.Pool{ID: "pool-id", TournamentID: "tournament-id"}, nil
+				return domain.Pool{ID: "pool-id", TournamentID: "tournament-id", PredictionCloseHoursBefore: 6}, nil
 			}},
 			predictions: predictionRepositoryStub{
 				matches: func(context.Context, string) ([]domain.Match, error) {
@@ -646,11 +678,16 @@ func TestPredictionServiceListUserStandingPredictionsErrors(t *testing.T) {
 }
 
 func standingPredictionMatches() []domain.Match {
+	return standingPredictionMatchesStartingAt(time.Date(2026, time.June, 12, 19, 0, 0, 0, time.UTC))
+}
+
+func standingPredictionMatchesStartingAt(firstStartsAt time.Time) []domain.Match {
 	return []domain.Match{
 		{
-			ID:      "match-1",
-			StageID: "group-stage",
-			GroupID: "group-a",
+			ID:       "match-1",
+			StageID:  "group-stage",
+			GroupID:  "group-a",
+			StartsAt: firstStartsAt,
 			HomeTeam: domain.Team{
 				ID: "team-mexico",
 			},
@@ -659,9 +696,10 @@ func standingPredictionMatches() []domain.Match {
 			},
 		},
 		{
-			ID:      "match-2",
-			StageID: "group-stage",
-			GroupID: "group-a",
+			ID:       "match-2",
+			StageID:  "group-stage",
+			GroupID:  "group-a",
+			StartsAt: firstStartsAt.Add(24 * time.Hour),
 			HomeTeam: domain.Team{
 				ID: "team-usa",
 			},

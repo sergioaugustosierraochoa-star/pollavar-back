@@ -606,6 +606,14 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
               example:
                 code: pool_not_found
+        "409":
+          description: El pronostico de posiciones ya esta cerrado para el grupo o liga.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: prediction_closed
         "500":
           $ref: "#/components/responses/InternalError"
   /api/v1/pools/join:

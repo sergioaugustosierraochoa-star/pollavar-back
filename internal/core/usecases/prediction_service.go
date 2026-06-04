@@ -146,6 +146,9 @@ func (s PredictionService) SaveStandingPrediction(ctx context.Context, input por
 	if err != nil {
 		return domain.StandingPrediction{}, err
 	}
+	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
+		return domain.StandingPrediction{}, domain.ErrInvalidInput
+	}
 	matches, err := s.predictions.ListMatches(ctx, pool.TournamentID)
 	if err != nil {
 		return domain.StandingPrediction{}, err
@@ -153,8 +156,11 @@ func (s PredictionService) SaveStandingPrediction(ctx context.Context, input por
 	if !standingTeamIDsMatchGroup(matches, groupID, teamIDs) {
 		return domain.StandingPrediction{}, domain.ErrInvalidInput
 	}
-
 	now := s.now().UTC()
+	if isStandingPredictionClosed(matches, groupID, pool.PredictionCloseHoursBefore, now) {
+		return domain.StandingPrediction{}, domain.ErrPredictionClosed
+	}
+
 	return s.predictions.UpsertStanding(ctx, domain.StandingPrediction{
 		PoolID:    pool.ID,
 		UserID:    userID,
@@ -190,6 +196,24 @@ func isMatchPredictionClosed(match domain.Match, closeHours int, now time.Time) 
 	}
 
 	closesAt := match.StartsAt.Add(-time.Duration(closeHours) * time.Hour)
+	return !now.Before(closesAt)
+}
+
+func isStandingPredictionClosed(matches []domain.Match, groupID string, closeHours int, now time.Time) bool {
+	var firstStartsAt time.Time
+	for _, match := range matches {
+		if standingPredictionGroupID(match) != groupID || match.StartsAt.IsZero() {
+			continue
+		}
+		if firstStartsAt.IsZero() || match.StartsAt.Before(firstStartsAt) {
+			firstStartsAt = match.StartsAt
+		}
+	}
+	if firstStartsAt.IsZero() {
+		return false
+	}
+
+	closesAt := firstStartsAt.Add(-time.Duration(closeHours) * time.Hour)
 	return !now.Before(closesAt)
 }
 
