@@ -7,3 +7,7 @@ CREATE TABLE audit_logs (
     metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE INDEX idx_audit_logs_entity ON audit_logs(entity_type, entity_id, created_at);
+CREATE INDEX idx_audit_logs_match_result_pool
+ON audit_logs(entity_type, (metadata->>'pool_id'), created_at);

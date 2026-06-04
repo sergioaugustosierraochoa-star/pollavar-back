@@ -83,6 +83,24 @@ func (r PredictionRepository) ListMatchResults(ctx context.Context, poolID strin
 	return results, nil
 }
 
+func (r PredictionRepository) ListMatchResultAuditLogs(ctx context.Context, poolID string, matchID string) ([]domain.MatchResultAuditLog, error) {
+	rows, err := r.db.Query(ctx, matchResultAuditLogsByMatchQuery, poolID, matchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	logs, err := scanMatchResultAuditLogs(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return logs, nil
+}
+
 func (r PredictionRepository) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
 	savedPrediction, err := scanPrediction(r.db.QueryRow(ctx, upsertPredictionQuery,
 		prediction.PoolID,
@@ -203,6 +221,13 @@ func (r PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context
 		}
 	}()
 
+	if _, err := tx.Exec(ctx, lockMatchResultAuditScopeQuery, poolID, result.MatchID); err != nil {
+		return domain.MatchResult{}, err
+	}
+	previousResult, err := findExistingMatchResultForUpdate(ctx, tx, poolID, result.MatchID)
+	if err != nil {
+		return domain.MatchResult{}, err
+	}
 	savedResult, err := scanMatchResult(tx.QueryRow(ctx, upsertMatchResultQuery,
 		result.MatchID,
 		result.HomeScore,
@@ -213,6 +238,22 @@ func (r PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context
 		poolID,
 	))
 	if err != nil {
+		return domain.MatchResult{}, mapPredictionWriteError(err)
+	}
+	if _, err := tx.Exec(ctx, insertMatchResultAuditLogQuery,
+		nullableString(recordedBy),
+		savedResult.MatchID,
+		string(matchResultAuditAction(previousResult)),
+		poolID,
+		previousResult != nil,
+		matchResultHomeScore(previousResult),
+		matchResultAwayScore(previousResult),
+		matchResultStatus(previousResult),
+		savedResult.HomeScore,
+		savedResult.AwayScore,
+		savedResult.ResultStatus,
+		result.RecordedAt,
+	); err != nil {
 		return domain.MatchResult{}, mapPredictionWriteError(err)
 	}
 	if _, err := tx.Exec(ctx, lockMatchResultPredictionsQuery, poolID, result.MatchID); err != nil {
@@ -288,6 +329,19 @@ func scanMatchResults(rows Rows) ([]domain.MatchResult, error) {
 	}
 
 	return results, nil
+}
+
+func scanMatchResultAuditLogs(rows Rows) ([]domain.MatchResultAuditLog, error) {
+	logs := make([]domain.MatchResultAuditLog, 0)
+	for rows.Next() {
+		log, err := scanMatchResultAuditLog(rows)
+		if err != nil {
+			return nil, err
+		}
+		logs = append(logs, log)
+	}
+
+	return logs, nil
 }
 
 func scanPredictionPointTotals(rows Rows) ([]domain.PredictionPointTotal, error) {
@@ -402,6 +456,49 @@ func scanMatchResult(row Row) (domain.MatchResult, error) {
 	}
 
 	return result, nil
+}
+
+func scanMatchResultAuditLog(row Row) (domain.MatchResultAuditLog, error) {
+	var log domain.MatchResultAuditLog
+	var previousHomeScore sql.NullInt64
+	var previousAwayScore sql.NullInt64
+	var previousResultStatus sql.NullString
+	var currentHomeScore sql.NullInt64
+	var currentAwayScore sql.NullInt64
+	var currentResultStatus sql.NullString
+	var action string
+	err := row.Scan(
+		&log.ID,
+		&log.ActorUserID,
+		&action,
+		&log.PoolID,
+		&log.MatchID,
+		&previousHomeScore,
+		&previousAwayScore,
+		&previousResultStatus,
+		&currentHomeScore,
+		&currentAwayScore,
+		&currentResultStatus,
+		&log.CreatedAt,
+	)
+	if err != nil {
+		return domain.MatchResultAuditLog{}, err
+	}
+	log.Action = domain.MatchResultAuditAction(action)
+	if previousHomeScore.Valid && previousAwayScore.Valid && previousResultStatus.Valid {
+		log.Previous = &domain.MatchResultSnapshot{
+			HomeScore:    int(previousHomeScore.Int64),
+			AwayScore:    int(previousAwayScore.Int64),
+			ResultStatus: previousResultStatus.String,
+		}
+	}
+	log.Current = domain.MatchResultSnapshot{
+		HomeScore:    intValue(currentHomeScore),
+		AwayScore:    intValue(currentAwayScore),
+		ResultStatus: stringValue(currentResultStatus),
+	}
+
+	return log, nil
 }
 
 func scanPredictionPointTotal(row Row) (domain.PredictionPointTotal, error) {
@@ -534,6 +631,27 @@ func scanPredictionMatch(row Row) (domain.Match, error) {
 	return match, nil
 }
 
+func findExistingMatchResultForUpdate(ctx context.Context, tx PredictionTransaction, poolID string, matchID string) (*domain.MatchResult, error) {
+	rows, err := tx.Query(ctx, matchResultForUpdateQuery, poolID, matchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	results, err := scanMatchResults(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(results) == 0 {
+		return nil, nil
+	}
+
+	return &results[0], nil
+}
+
 func splitPointEvents(events []domain.PointEvent) ([]string, []string, []string, []int, []string) {
 	userIDs := make([]string, 0, len(events))
 	predictionIDs := make([]string, 0, len(events))
@@ -549,6 +667,34 @@ func splitPointEvents(events []domain.PointEvent) ([]string, []string, []string,
 	}
 
 	return userIDs, predictionIDs, ruleCodes, points, explanations
+}
+
+func matchResultAuditAction(previous *domain.MatchResult) domain.MatchResultAuditAction {
+	if previous == nil {
+		return domain.MatchResultAuditActionCreated
+	}
+	return domain.MatchResultAuditActionUpdated
+}
+
+func matchResultHomeScore(result *domain.MatchResult) int {
+	if result == nil {
+		return 0
+	}
+	return result.HomeScore
+}
+
+func matchResultAwayScore(result *domain.MatchResult) int {
+	if result == nil {
+		return 0
+	}
+	return result.AwayScore
+}
+
+func matchResultStatus(result *domain.MatchResult) string {
+	if result == nil {
+		return ""
+	}
+	return result.ResultStatus
 }
 
 func mapPredictionWriteError(err error) error {
@@ -650,6 +796,27 @@ FROM match_results mr
 JOIN matches m ON m.id = mr.match_id
 WHERE mr.pool_id = $1
 ORDER BY m.match_number NULLS LAST, m.starts_at NULLS LAST, m.id
+`
+
+const matchResultAuditLogsByMatchQuery = `
+SELECT
+    id::text,
+    COALESCE(actor_user_id::text, ''),
+    action,
+    metadata->>'pool_id',
+    COALESCE(metadata->>'match_id', entity_id::text),
+    (metadata->'previous'->>'home_score')::int,
+    (metadata->'previous'->>'away_score')::int,
+    metadata->'previous'->>'result_status',
+    (metadata->'current'->>'home_score')::int,
+    (metadata->'current'->>'away_score')::int,
+    metadata->'current'->>'result_status',
+    created_at
+FROM audit_logs
+WHERE entity_type = 'match_result'
+    AND metadata->>'pool_id' = $1
+    AND entity_id = $2::uuid
+ORDER BY created_at ASC, id ASC
 `
 
 const upsertPredictionQuery = `
@@ -759,6 +926,59 @@ ON CONFLICT (pool_id, match_id) DO UPDATE SET
     recorded_by = EXCLUDED.recorded_by,
     recorded_at = EXCLUDED.recorded_at
 RETURNING pool_id::text, match_id::text, home_score, away_score, result_status, recorded_at
+`
+
+const lockMatchResultAuditScopeQuery = `
+SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))
+`
+
+const matchResultForUpdateQuery = `
+SELECT
+    pool_id::text,
+    match_id::text,
+    home_score,
+    away_score,
+    result_status,
+    recorded_at
+FROM match_results
+WHERE pool_id = $1 AND match_id = $2
+FOR UPDATE
+`
+
+const insertMatchResultAuditLogQuery = `
+INSERT INTO audit_logs (
+    actor_user_id,
+    entity_type,
+    entity_id,
+    action,
+    metadata,
+    created_at
+)
+VALUES (
+    $1::uuid,
+    'match_result',
+    $2::uuid,
+    $3,
+    jsonb_build_object(
+        'pool_id', $4::text,
+        'match_id', $2::uuid::text,
+        'previous',
+            CASE
+                WHEN $5::boolean THEN jsonb_build_object(
+                    'home_score', $6::integer,
+                    'away_score', $7::integer,
+                    'result_status', $8::text
+                )
+                ELSE NULL
+            END,
+        'current', jsonb_build_object(
+            'home_score', $9::integer,
+            'away_score', $10::integer,
+            'result_status', $11::text
+        )
+    ),
+    $12
+)
 `
 
 const lockMatchResultPredictionsQuery = `

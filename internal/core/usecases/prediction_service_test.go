@@ -49,6 +49,7 @@ type predictionRepositoryStub struct {
 	getMatch       func(context.Context, string, string) (domain.Match, error)
 	matches        func(context.Context, string) ([]domain.Match, error)
 	matchResults   func(context.Context, string) ([]domain.MatchResult, error)
+	auditLogs      func(context.Context, string, string) ([]domain.MatchResultAuditLog, error)
 	upsert         func(context.Context, domain.Prediction) (domain.Prediction, error)
 	list           func(context.Context, string, string) ([]domain.Prediction, error)
 	listByMatch    func(context.Context, string, string) ([]domain.Prediction, error)
@@ -79,6 +80,13 @@ func (s predictionRepositoryStub) ListMatchResults(ctx context.Context, poolID s
 		return []domain.MatchResult{}, nil
 	}
 	return s.matchResults(ctx, poolID)
+}
+
+func (s predictionRepositoryStub) ListMatchResultAuditLogs(ctx context.Context, poolID string, matchID string) ([]domain.MatchResultAuditLog, error) {
+	if s.auditLogs == nil {
+		return []domain.MatchResultAuditLog{}, nil
+	}
+	return s.auditLogs(ctx, poolID, matchID)
 }
 
 func (s predictionRepositoryStub) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
@@ -557,6 +565,66 @@ func TestPredictionServiceSaveMatchResultErrors(t *testing.T) {
 				t.Fatalf("SaveMatchResult error = %v, want %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestPredictionServiceListMatchResultAuditLogs(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 22, 0, 0, 0, time.UTC)
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, poolID string, userID string) (domain.Pool, error) {
+			if poolID != "pool-id" || userID != "admin-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/admin-id", poolID, userID)
+			}
+			return domain.Pool{ID: "pool-id", TournamentID: "tournament-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+		},
+	}, predictionRepositoryStub{
+		getMatch: func(_ context.Context, tournamentID string, matchID string) (domain.Match, error) {
+			if tournamentID != "tournament-id" || matchID != "match-id" {
+				t.Fatalf("GetMatch = %q/%q, want tournament-id/match-id", tournamentID, matchID)
+			}
+			return domain.Match{ID: "match-id"}, nil
+		},
+		auditLogs: func(_ context.Context, poolID string, matchID string) ([]domain.MatchResultAuditLog, error) {
+			if poolID != "pool-id" || matchID != "match-id" {
+				t.Fatalf("ListMatchResultAuditLogs = %q/%q, want pool-id/match-id", poolID, matchID)
+			}
+			return []domain.MatchResultAuditLog{
+				{
+					ID:          "audit-id",
+					PoolID:      poolID,
+					MatchID:     matchID,
+					ActorUserID: "admin-id",
+					Action:      domain.MatchResultAuditActionUpdated,
+					Current:     domain.MatchResultSnapshot{HomeScore: 2, AwayScore: 1, ResultStatus: "final"},
+					CreatedAt:   now,
+				},
+			}, nil
+		},
+	})
+
+	logs, err := service.ListMatchResultAuditLogs(context.Background(), " pool-id ", " admin-id ", " match-id ")
+	if err != nil {
+		t.Fatalf("ListMatchResultAuditLogs returned error: %v", err)
+	}
+	if len(logs) != 1 || logs[0].ID != "audit-id" || logs[0].Current.HomeScore != 2 {
+		t.Fatalf("unexpected audit logs: %#v", logs)
+	}
+}
+
+func TestPredictionServiceListMatchResultAuditLogsErrors(t *testing.T) {
+	_, err := NewPredictionService(predictionPoolRepositoryStub{}, predictionRepositoryStub{}).ListMatchResultAuditLogs(context.Background(), "", "admin-id", "match-id")
+	if !errors.Is(err, domain.ErrUnauthorized) {
+		t.Fatalf("blank input error = %v, want ErrUnauthorized", err)
+	}
+
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleParticipant}, nil
+		},
+	}, predictionRepositoryStub{})
+	_, err = service.ListMatchResultAuditLogs(context.Background(), "pool-id", "user-id", "match-id")
+	if !errors.Is(err, domain.ErrUnauthorized) {
+		t.Fatalf("participant error = %v, want ErrUnauthorized", err)
 	}
 }
 

@@ -158,6 +158,9 @@ func TestPredictionRepositoryUpsertAndListErrors(t *testing.T) {
 	if _, err := repository.ListPointEventDetailsByPoolUser(ctx, "pool-id", "user-id"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ListPointEventDetailsByPoolUser context error = %v", err)
 	}
+	if _, err := repository.ListMatchResultAuditLogs(ctx, "pool-id", "match-id"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ListMatchResultAuditLogs context error = %v", err)
+	}
 
 	previousReader := randomReader
 	randomReader = failingRandomReader{}
@@ -220,6 +223,18 @@ func TestPredictionRepositorySaveMatchResultWithPointEvents(t *testing.T) {
 	if len(results) != 1 || results[0].PoolID != "pool-id" || results[0].AwayScore != 1 {
 		t.Fatalf("ListMatchResults returned unexpected results: %#v", results)
 	}
+	auditLogs, err := repository.ListMatchResultAuditLogs(context.Background(), " pool-id ", " fifa-world-cup-2026-match-001 ")
+	if err != nil {
+		t.Fatalf("ListMatchResultAuditLogs returned error: %v", err)
+	}
+	if len(auditLogs) != 1 ||
+		auditLogs[0].Action != domain.MatchResultAuditActionCreated ||
+		auditLogs[0].ActorUserID != "admin-id" ||
+		auditLogs[0].Previous != nil ||
+		auditLogs[0].Current.HomeScore != 2 ||
+		auditLogs[0].Current.AwayScore != 1 {
+		t.Fatalf("ListMatchResultAuditLogs returned unexpected logs after create: %#v", auditLogs)
+	}
 
 	totals, err := repository.ListPointTotalsByPoolUser(context.Background(), "pool-id", "user-id")
 	if err != nil {
@@ -259,6 +274,19 @@ func TestPredictionRepositorySaveMatchResultWithPointEvents(t *testing.T) {
 	}
 	if len(totals) != 0 {
 		t.Fatalf("SaveMatchResultWithPointEvents should replace old point events, got %#v", totals)
+	}
+	auditLogs, err = repository.ListMatchResultAuditLogs(context.Background(), "pool-id", "fifa-world-cup-2026-match-001")
+	if err != nil {
+		t.Fatalf("ListMatchResultAuditLogs after update returned error: %v", err)
+	}
+	if len(auditLogs) != 2 ||
+		auditLogs[1].Action != domain.MatchResultAuditActionUpdated ||
+		auditLogs[1].Previous == nil ||
+		auditLogs[1].Previous.HomeScore != 2 ||
+		auditLogs[1].Previous.AwayScore != 1 ||
+		auditLogs[1].Current.HomeScore != 0 ||
+		auditLogs[1].Current.AwayScore != 0 {
+		t.Fatalf("ListMatchResultAuditLogs returned unexpected logs after update: %#v", auditLogs)
 	}
 }
 

@@ -502,6 +502,59 @@ paths:
                 code: prediction_open
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/match-results/{match_id}/audit-logs:
+    get:
+      tags:
+        - Results
+      summary: Lista la auditoria de cambios del resultado oficial de un partido.
+      operationId: listMatchResultAuditLogs
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+        - name: match_id
+          in: path
+          required: true
+          description: ID del partido.
+          schema:
+            type: string
+          example: fifa-world-cup-2026-match-001
+      responses:
+        "200":
+          description: Auditoria de cambios del resultado oficial.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MatchResultAuditLogListEnvelope"
+        "401":
+          description: Usuario no autenticado o sin permisos de administracion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla o partido no encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                pool:
+                  value:
+                    code: pool_not_found
+                match:
+                  value:
+                    code: match_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/predictions:
     get:
       tags:
@@ -1510,6 +1563,16 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/MatchResult"
+    MatchResultAuditLogListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/MatchResultAuditLog"
     StandingPredictionListEnvelope:
       type: object
       additionalProperties: false
@@ -1641,6 +1704,67 @@ components:
           type: string
           format: date-time
           example: 2026-06-11T22:00:00Z
+    MatchResultSnapshot:
+      type: object
+      additionalProperties: false
+      required:
+        - home_score
+        - away_score
+        - result_status
+      properties:
+        home_score:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 2
+        away_score:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 1
+        result_status:
+          type: string
+          example: final
+    MatchResultAuditLog:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - match_id
+        - actor_user_id
+        - action
+        - current
+        - created_at
+      properties:
+        id:
+          type: string
+          example: audit-id
+        pool_id:
+          type: string
+          example: pool-id
+        match_id:
+          type: string
+          example: fifa-world-cup-2026-match-001
+        actor_user_id:
+          type: string
+          example: admin-user-id
+        action:
+          type: string
+          enum:
+            - match_result_created
+            - match_result_updated
+          example: match_result_updated
+        previous:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/MatchResultSnapshot"
+        current:
+          $ref: "#/components/schemas/MatchResultSnapshot"
+        created_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T22:30:00Z
     PredictionMatchStatus:
       type: object
       additionalProperties: false

@@ -16,6 +16,7 @@ type PredictionRepository struct {
 	standings   map[string]domain.StandingPrediction
 	matches     map[string]domain.Match
 	results     map[string]domain.MatchResult
+	auditLogs   []domain.MatchResultAuditLog
 	pointEvents []domain.PointEvent
 }
 
@@ -97,6 +98,32 @@ func (r *PredictionRepository) ListMatchResults(ctx context.Context, poolID stri
 	})
 
 	return slices.Clone(results), nil
+}
+
+func (r *PredictionRepository) ListMatchResultAuditLogs(ctx context.Context, poolID string, matchID string) ([]domain.MatchResultAuditLog, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedMatchID := strings.TrimSpace(matchID)
+	logs := make([]domain.MatchResultAuditLog, 0)
+	for _, log := range r.auditLogs {
+		if log.PoolID == normalizedPoolID && log.MatchID == normalizedMatchID {
+			logs = append(logs, cloneMatchResultAuditLog(log))
+		}
+	}
+	sort.Slice(logs, func(i int, j int) bool {
+		if !logs[i].CreatedAt.Equal(logs[j].CreatedAt) {
+			return logs[i].CreatedAt.Before(logs[j].CreatedAt)
+		}
+		return logs[i].ID < logs[j].ID
+	})
+
+	return logs, nil
 }
 
 func (r *PredictionRepository) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
@@ -290,7 +317,7 @@ func (r *PredictionRepository) ListPointEventDetailsByPoolUser(ctx context.Conte
 	return details, nil
 }
 
-func (r *PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, _ string, events []domain.PointEvent) (domain.MatchResult, error) {
+func (r *PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent) (domain.MatchResult, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.MatchResult{}, err
 	}
@@ -303,9 +330,29 @@ func (r *PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Contex
 	if normalizedPoolID == "" || normalizedMatchID == "" {
 		return domain.MatchResult{}, domain.ErrInvalidInput
 	}
+	auditID, err := newID()
+	if err != nil {
+		return domain.MatchResult{}, err
+	}
+	previousResult, hadPreviousResult := r.results[matchResultKey(normalizedPoolID, normalizedMatchID)]
 	result.PoolID = normalizedPoolID
 	result.MatchID = normalizedMatchID
 	r.results[matchResultKey(normalizedPoolID, normalizedMatchID)] = result
+	auditLog := domain.MatchResultAuditLog{
+		ID:          auditID,
+		PoolID:      normalizedPoolID,
+		MatchID:     normalizedMatchID,
+		ActorUserID: strings.TrimSpace(recordedBy),
+		Action:      domain.MatchResultAuditActionCreated,
+		Current:     matchResultSnapshot(result),
+		CreatedAt:   result.RecordedAt,
+	}
+	if hadPreviousResult {
+		previousSnapshot := matchResultSnapshot(previousResult)
+		auditLog.Previous = &previousSnapshot
+		auditLog.Action = domain.MatchResultAuditActionUpdated
+	}
+	r.auditLogs = append(r.auditLogs, auditLog)
 
 	predictionIDs := make(map[string]struct{})
 	for _, prediction := range r.predictions {
@@ -429,4 +476,20 @@ func standingPredictionKeyPrefix(poolID string, userID string) string {
 func cloneStandingPrediction(prediction domain.StandingPrediction) domain.StandingPrediction {
 	prediction.TeamIDs = slices.Clone(prediction.TeamIDs)
 	return prediction
+}
+
+func cloneMatchResultAuditLog(log domain.MatchResultAuditLog) domain.MatchResultAuditLog {
+	if log.Previous != nil {
+		previous := *log.Previous
+		log.Previous = &previous
+	}
+	return log
+}
+
+func matchResultSnapshot(result domain.MatchResult) domain.MatchResultSnapshot {
+	return domain.MatchResultSnapshot{
+		HomeScore:    result.HomeScore,
+		AwayScore:    result.AwayScore,
+		ResultStatus: result.ResultStatus,
+	}
 }

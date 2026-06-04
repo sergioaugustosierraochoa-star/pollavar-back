@@ -115,6 +115,7 @@ func (s poolUseCaseStub) UpdatePoolScoringRules(ctx context.Context, input ports
 type predictionUseCaseStub struct {
 	save          func(context.Context, ports.SaveMatchPredictionInput) (domain.Prediction, error)
 	saveResult    func(context.Context, ports.SaveMatchResultInput) (domain.MatchResult, error)
+	auditLogs     func(context.Context, string, string, string) ([]domain.MatchResultAuditLog, error)
 	list          func(context.Context, string, string) ([]domain.Prediction, error)
 	summary       func(context.Context, string, string) (domain.PredictionSummary, error)
 	statuses      func(context.Context, string, string) ([]domain.PredictionMatchStatus, error)
@@ -136,6 +137,13 @@ func (s predictionUseCaseStub) SaveMatchResult(ctx context.Context, input ports.
 		return domain.MatchResult{}, errors.New("unexpected save match result")
 	}
 	return s.saveResult(ctx, input)
+}
+
+func (s predictionUseCaseStub) ListMatchResultAuditLogs(ctx context.Context, poolID string, userID string, matchID string) ([]domain.MatchResultAuditLog, error) {
+	if s.auditLogs == nil {
+		return nil, errors.New("unexpected match result audit logs")
+	}
+	return s.auditLogs(ctx, poolID, userID, matchID)
 }
 
 func (s predictionUseCaseStub) ListUserPredictions(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error) {
@@ -202,6 +210,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var updateScoringInput ports.UpdateScoringRulesInput
 	var savePredictionInput ports.SaveMatchPredictionInput
 	var saveMatchResultInput ports.SaveMatchResultInput
+	var auditPoolID string
+	var auditUserID string
+	var auditMatchID string
 	var listPredictionsPoolID string
 	var listPredictionsUserID string
 	var summaryPoolID string
@@ -276,6 +287,12 @@ func TestAPISuccessRoutes(t *testing.T) {
 			saveMatchResultInput = input
 			return testMatchResult(now), nil
 		},
+		auditLogs: func(_ context.Context, poolID string, userID string, matchID string) ([]domain.MatchResultAuditLog, error) {
+			auditPoolID = poolID
+			auditUserID = userID
+			auditMatchID = matchID
+			return []domain.MatchResultAuditLog{testMatchResultAuditLog(now)}, nil
+		},
 		list: func(_ context.Context, poolID string, userID string) ([]domain.Prediction, error) {
 			listPredictionsPoolID = poolID
 			listPredictionsUserID = userID
@@ -327,6 +344,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/scoring-rules", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score","points":7,"enabled":true},{"code":"match_result","points":2,"enabled":false}]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/match-results/match-id", `{"home_score":2,"away_score":1,"result_status":"final"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/match-results/match-id/audit-logs", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/predictions/match-id", `{"home_score":2,"away_score":1}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions/summary", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -377,6 +395,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 	}
 	if saveMatchResultInput.PoolID != "pool-id" || saveMatchResultInput.UserID != "user-id" || saveMatchResultInput.MatchID != "match-id" || saveMatchResultInput.HomeScore != 2 || saveMatchResultInput.AwayScore != 1 || saveMatchResultInput.ResultStatus != "final" {
 		t.Fatalf("save match result input not forwarded: %#v", saveMatchResultInput)
+	}
+	if auditPoolID != "pool-id" || auditUserID != "user-id" || auditMatchID != "match-id" {
+		t.Fatalf("audit logs input = %q/%q/%q, want pool-id/user-id/match-id", auditPoolID, auditUserID, auditMatchID)
 	}
 	if listPredictionsPoolID != "pool-id" || listPredictionsUserID != "user-id" {
 		t.Fatalf("list predictions input = %q/%q, want pool-id/user-id", listPredictionsPoolID, listPredictionsUserID)
@@ -550,6 +571,9 @@ func TestAPIErrorRoutes(t *testing.T) {
 		save: func(context.Context, ports.SaveMatchPredictionInput) (domain.Prediction, error) {
 			return domain.Prediction{}, domain.ErrUnauthorized
 		},
+		auditLogs: func(context.Context, string, string, string) ([]domain.MatchResultAuditLog, error) {
+			return nil, domain.ErrUnauthorized
+		},
 		list: func(context.Context, string, string) ([]domain.Prediction, error) {
 			return nil, domain.ErrUnauthorized
 		},
@@ -582,6 +606,7 @@ func TestAPIErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/scoring-rules", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score","points":7}]}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/match-results/match-id", `{"home_score":1,"away_score":0}`, nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/match-results/match-id/audit-logs", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/predictions/match-id", `{"home_score":1,"away_score":0}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions/summary", "", nil, http.StatusUnauthorized)
@@ -637,6 +662,9 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 		saveResult: func(context.Context, ports.SaveMatchResultInput) (domain.MatchResult, error) {
 			return domain.MatchResult{}, domain.ErrMatchNotFound
 		},
+		auditLogs: func(context.Context, string, string, string) ([]domain.MatchResultAuditLog, error) {
+			return nil, domain.ErrMatchNotFound
+		},
 		list: func(context.Context, string, string) ([]domain.Prediction, error) {
 			return nil, domain.ErrPoolNotFound
 		},
@@ -677,6 +705,7 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/match-results/match-id", "{", headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/match-results/match-id", `{"home_score":1}`, headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/match-results/match-id", `{"home_score":1,"away_score":0}`, headers, http.StatusNotFound)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/match-results/match-id/audit-logs", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/predictions/match-id", "{", headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/predictions/match-id", `{"home_score":1}`, headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/predictions/match-id", `{"home_score":1,"away_score":0}`, headers, http.StatusNotFound)
@@ -1022,6 +1051,24 @@ func testMatchResult(now time.Time) domain.MatchResult {
 		AwayScore:    1,
 		ResultStatus: "final",
 		RecordedAt:   now,
+	}
+}
+
+func testMatchResultAuditLog(now time.Time) domain.MatchResultAuditLog {
+	previous := domain.MatchResultSnapshot{HomeScore: 1, AwayScore: 1, ResultStatus: "final"}
+	return domain.MatchResultAuditLog{
+		ID:          "audit-id",
+		PoolID:      "pool-id",
+		MatchID:     "match-id",
+		ActorUserID: "user-id",
+		Action:      domain.MatchResultAuditActionUpdated,
+		Previous:    &previous,
+		Current: domain.MatchResultSnapshot{
+			HomeScore:    2,
+			AwayScore:    1,
+			ResultStatus: "final",
+		},
+		CreatedAt: now,
 	}
 }
 

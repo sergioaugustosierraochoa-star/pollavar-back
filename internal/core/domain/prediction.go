@@ -55,6 +55,30 @@ type MatchResult struct {
 	RecordedAt   time.Time
 }
 
+type MatchResultAuditAction string
+
+const (
+	MatchResultAuditActionCreated MatchResultAuditAction = "match_result_created"
+	MatchResultAuditActionUpdated MatchResultAuditAction = "match_result_updated"
+)
+
+type MatchResultSnapshot struct {
+	HomeScore    int
+	AwayScore    int
+	ResultStatus string
+}
+
+type MatchResultAuditLog struct {
+	ID          string
+	PoolID      string
+	MatchID     string
+	ActorUserID string
+	Action      MatchResultAuditAction
+	Previous    *MatchResultSnapshot
+	Current     MatchResultSnapshot
+	CreatedAt   time.Time
+}
+
 type PointEvent struct {
 	PoolID       string
 	UserID       string

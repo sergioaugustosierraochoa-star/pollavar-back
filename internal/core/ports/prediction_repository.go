@@ -10,6 +10,7 @@ type PredictionRepository interface {
 	GetMatch(ctx context.Context, tournamentID string, matchID string) (domain.Match, error)
 	ListMatches(ctx context.Context, tournamentID string) ([]domain.Match, error)
 	ListMatchResults(ctx context.Context, poolID string) ([]domain.MatchResult, error)
+	ListMatchResultAuditLogs(ctx context.Context, poolID string, matchID string) ([]domain.MatchResultAuditLog, error)
 	Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error)
 	ListByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error)
 	ListByPoolMatch(ctx context.Context, poolID string, matchID string) ([]domain.Prediction, error)

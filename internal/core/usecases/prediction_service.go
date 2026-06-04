@@ -119,6 +119,30 @@ func (s PredictionService) SaveMatchResult(ctx context.Context, input ports.Save
 	return s.predictions.SaveMatchResultWithPointEvents(ctx, pool.ID, result, userID, events)
 }
 
+func (s PredictionService) ListMatchResultAuditLogs(ctx context.Context, poolID string, userID string, matchID string) ([]domain.MatchResultAuditLog, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	normalizedMatchID := strings.TrimSpace(matchID)
+	if normalizedPoolID == "" || normalizedUserID == "" || normalizedMatchID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+	if pool.CurrentUserRole != domain.PoolParticipantRoleAdmin {
+		return nil, domain.ErrUnauthorized
+	}
+
+	match, err := s.predictions.GetMatch(ctx, pool.TournamentID, normalizedMatchID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.predictions.ListMatchResultAuditLogs(ctx, pool.ID, match.ID)
+}
+
 func (s PredictionService) ListUserPredictions(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error) {
 	normalizedPoolID := strings.TrimSpace(poolID)
 	normalizedUserID := strings.TrimSpace(userID)

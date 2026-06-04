@@ -90,6 +90,23 @@ func (a *API) saveMatchResult(w http.ResponseWriter, req *http.Request) {
 	})
 }
 
+func (a *API) listMatchResultAuditLogs(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	logs, err := a.predictions.ListMatchResultAuditLogs(req.Context(), req.PathValue("id"), user.ID, req.PathValue("match_id"))
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapMatchResultAuditLogs(logs),
+	})
+}
+
 func (a *API) saveStandingPrediction(w http.ResponseWriter, req *http.Request) {
 	user, ok := a.authenticatedUser(w, req)
 	if !ok {

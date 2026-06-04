@@ -45,6 +45,23 @@ type matchResultResponse struct {
 	RecordedAt   time.Time `json:"recorded_at"`
 }
 
+type matchResultSnapshotResponse struct {
+	HomeScore    int    `json:"home_score"`
+	AwayScore    int    `json:"away_score"`
+	ResultStatus string `json:"result_status"`
+}
+
+type matchResultAuditLogResponse struct {
+	ID          string                       `json:"id"`
+	PoolID      string                       `json:"pool_id"`
+	MatchID     string                       `json:"match_id"`
+	ActorUserID string                       `json:"actor_user_id"`
+	Action      string                       `json:"action"`
+	Previous    *matchResultSnapshotResponse `json:"previous"`
+	Current     matchResultSnapshotResponse  `json:"current"`
+	CreatedAt   time.Time                    `json:"created_at"`
+}
+
 type predictionMatchStatusResponse struct {
 	MatchID           string               `json:"match_id"`
 	PredictionID      string               `json:"prediction_id"`
@@ -126,6 +143,15 @@ func mapPointEventDetails(details []domain.PointEventDetail) []pointEventDetailR
 	return responses
 }
 
+func mapMatchResultAuditLogs(logs []domain.MatchResultAuditLog) []matchResultAuditLogResponse {
+	responses := make([]matchResultAuditLogResponse, 0, len(logs))
+	for _, log := range logs {
+		responses = append(responses, mapMatchResultAuditLog(log))
+	}
+
+	return responses
+}
+
 func mapPrediction(prediction domain.Prediction) predictionResponse {
 	return predictionResponse{
 		ID:        prediction.ID,
@@ -199,6 +225,36 @@ func mapMatchResult(result domain.MatchResult) matchResultResponse {
 		AwayScore:    result.AwayScore,
 		ResultStatus: result.ResultStatus,
 		RecordedAt:   result.RecordedAt,
+	}
+}
+
+func mapMatchResultAuditLog(log domain.MatchResultAuditLog) matchResultAuditLogResponse {
+	return matchResultAuditLogResponse{
+		ID:          log.ID,
+		PoolID:      log.PoolID,
+		MatchID:     log.MatchID,
+		ActorUserID: log.ActorUserID,
+		Action:      string(log.Action),
+		Previous:    mapMatchResultSnapshotPointer(log.Previous),
+		Current:     mapMatchResultSnapshot(log.Current),
+		CreatedAt:   log.CreatedAt,
+	}
+}
+
+func mapMatchResultSnapshotPointer(snapshot *domain.MatchResultSnapshot) *matchResultSnapshotResponse {
+	if snapshot == nil {
+		return nil
+	}
+
+	response := mapMatchResultSnapshot(*snapshot)
+	return &response
+}
+
+func mapMatchResultSnapshot(snapshot domain.MatchResultSnapshot) matchResultSnapshotResponse {
+	return matchResultSnapshotResponse{
+		HomeScore:    snapshot.HomeScore,
+		AwayScore:    snapshot.AwayScore,
+		ResultStatus: snapshot.ResultStatus,
 	}
 }
 

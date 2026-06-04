@@ -33,6 +33,7 @@ type SaveStandingPredictionInput struct {
 type PredictionUseCase interface {
 	SaveMatchPrediction(ctx context.Context, input SaveMatchPredictionInput) (domain.Prediction, error)
 	SaveMatchResult(ctx context.Context, input SaveMatchResultInput) (domain.MatchResult, error)
+	ListMatchResultAuditLogs(ctx context.Context, poolID string, userID string, matchID string) ([]domain.MatchResultAuditLog, error)
 	ListUserPredictions(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error)
 	GetPredictionSummary(ctx context.Context, poolID string, userID string) (domain.PredictionSummary, error)
 	ListUserPredictionStatuses(ctx context.Context, poolID string, userID string) ([]domain.PredictionMatchStatus, error)
