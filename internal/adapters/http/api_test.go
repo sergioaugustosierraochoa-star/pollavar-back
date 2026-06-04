@@ -115,6 +115,7 @@ func (s poolUseCaseStub) UpdatePoolScoringRules(ctx context.Context, input ports
 type predictionUseCaseStub struct {
 	save          func(context.Context, ports.SaveMatchPredictionInput) (domain.Prediction, error)
 	saveResult    func(context.Context, ports.SaveMatchResultInput) (domain.MatchResult, error)
+	snapshot      func(context.Context, string, string, string) (domain.PredictionSnapshot, error)
 	auditLogs     func(context.Context, string, string, string) ([]domain.MatchResultAuditLog, error)
 	list          func(context.Context, string, string) ([]domain.Prediction, error)
 	summary       func(context.Context, string, string) (domain.PredictionSummary, error)
@@ -137,6 +138,13 @@ func (s predictionUseCaseStub) SaveMatchResult(ctx context.Context, input ports.
 		return domain.MatchResult{}, errors.New("unexpected save match result")
 	}
 	return s.saveResult(ctx, input)
+}
+
+func (s predictionUseCaseStub) GeneratePredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error) {
+	if s.snapshot == nil {
+		return domain.PredictionSnapshot{}, errors.New("unexpected prediction snapshot")
+	}
+	return s.snapshot(ctx, poolID, userID, matchID)
 }
 
 func (s predictionUseCaseStub) ListMatchResultAuditLogs(ctx context.Context, poolID string, userID string, matchID string) ([]domain.MatchResultAuditLog, error) {
@@ -210,6 +218,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var updateScoringInput ports.UpdateScoringRulesInput
 	var savePredictionInput ports.SaveMatchPredictionInput
 	var saveMatchResultInput ports.SaveMatchResultInput
+	var snapshotPoolID string
+	var snapshotUserID string
+	var snapshotMatchID string
 	var auditPoolID string
 	var auditUserID string
 	var auditMatchID string
@@ -287,6 +298,12 @@ func TestAPISuccessRoutes(t *testing.T) {
 			saveMatchResultInput = input
 			return testMatchResult(now), nil
 		},
+		snapshot: func(_ context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error) {
+			snapshotPoolID = poolID
+			snapshotUserID = userID
+			snapshotMatchID = matchID
+			return testPredictionSnapshot(now), nil
+		},
 		auditLogs: func(_ context.Context, poolID string, userID string, matchID string) ([]domain.MatchResultAuditLog, error) {
 			auditPoolID = poolID
 			auditUserID = userID
@@ -343,6 +360,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"ABC123"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/scoring-rules", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score","points":7,"enabled":true},{"code":"match_result","points":2,"enabled":false}]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/match-results/match-id", `{"home_score":2,"away_score":1,"result_status":"final"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/match-results/match-id/audit-logs", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/predictions/match-id", `{"home_score":2,"away_score":1}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -395,6 +413,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 	}
 	if saveMatchResultInput.PoolID != "pool-id" || saveMatchResultInput.UserID != "user-id" || saveMatchResultInput.MatchID != "match-id" || saveMatchResultInput.HomeScore != 2 || saveMatchResultInput.AwayScore != 1 || saveMatchResultInput.ResultStatus != "final" {
 		t.Fatalf("save match result input not forwarded: %#v", saveMatchResultInput)
+	}
+	if snapshotPoolID != "pool-id" || snapshotUserID != "user-id" || snapshotMatchID != "match-id" {
+		t.Fatalf("snapshot input = %q/%q/%q, want pool-id/user-id/match-id", snapshotPoolID, snapshotUserID, snapshotMatchID)
 	}
 	if auditPoolID != "pool-id" || auditUserID != "user-id" || auditMatchID != "match-id" {
 		t.Fatalf("audit logs input = %q/%q/%q, want pool-id/user-id/match-id", auditPoolID, auditUserID, auditMatchID)
@@ -571,6 +592,9 @@ func TestAPIErrorRoutes(t *testing.T) {
 		save: func(context.Context, ports.SaveMatchPredictionInput) (domain.Prediction, error) {
 			return domain.Prediction{}, domain.ErrUnauthorized
 		},
+		snapshot: func(context.Context, string, string, string) (domain.PredictionSnapshot, error) {
+			return domain.PredictionSnapshot{}, domain.ErrUnauthorized
+		},
 		auditLogs: func(context.Context, string, string, string) ([]domain.MatchResultAuditLog, error) {
 			return nil, domain.ErrUnauthorized
 		},
@@ -605,6 +629,7 @@ func TestAPIErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"ABC123"}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/scoring-rules", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score","points":7}]}`, nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/match-results/match-id", `{"home_score":1,"away_score":0}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/match-results/match-id/audit-logs", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/predictions/match-id", `{"home_score":1,"away_score":0}`, nil, http.StatusUnauthorized)
@@ -662,6 +687,9 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 		saveResult: func(context.Context, ports.SaveMatchResultInput) (domain.MatchResult, error) {
 			return domain.MatchResult{}, domain.ErrMatchNotFound
 		},
+		snapshot: func(context.Context, string, string, string) (domain.PredictionSnapshot, error) {
+			return domain.PredictionSnapshot{}, domain.ErrMatchNotFound
+		},
 		auditLogs: func(context.Context, string, string, string) ([]domain.MatchResultAuditLog, error) {
 			return nil, domain.ErrMatchNotFound
 		},
@@ -702,6 +730,7 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", "{", headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score"}]}`, headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score","points":7}]}`, headers, http.StatusNotFound)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/match-results/match-id", "{", headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/match-results/match-id", `{"home_score":1}`, headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/match-results/match-id", `{"home_score":1,"away_score":0}`, headers, http.StatusNotFound)
@@ -1051,6 +1080,40 @@ func testMatchResult(now time.Time) domain.MatchResult {
 		AwayScore:    1,
 		ResultStatus: "final",
 		RecordedAt:   now,
+	}
+}
+
+func testPredictionSnapshot(now time.Time) domain.PredictionSnapshot {
+	homeScore := 2
+	awayScore := 1
+	return domain.PredictionSnapshot{
+		ID:          "snapshot-id",
+		PoolID:      "pool-id",
+		MatchID:     "match-id",
+		GeneratedAt: now,
+		RowCount:    2,
+		Checksum:    "checksum",
+		Entries: []domain.PredictionSnapshotEntry{
+			{
+				ID:              "entry-1",
+				SnapshotID:      "snapshot-id",
+				PredictionID:    "prediction-id",
+				UserID:          "user-id",
+				ParticipantName: "Admin",
+				HasPrediction:   true,
+				HomeScore:       &homeScore,
+				AwayScore:       &awayScore,
+				PredictedAt:     &now,
+				UpdatedAt:       &now,
+			},
+			{
+				ID:              "entry-2",
+				SnapshotID:      "snapshot-id",
+				UserID:          "missing-user-id",
+				ParticipantName: "Missing",
+				HasPrediction:   false,
+			},
+		},
 	}
 }
 

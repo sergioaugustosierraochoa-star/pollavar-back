@@ -4,9 +4,27 @@ CREATE TABLE prediction_snapshot_entries (
     prediction_id UUID REFERENCES predictions(id) ON DELETE SET NULL,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     participant_name TEXT NOT NULL,
-    home_score INT NOT NULL CHECK (home_score >= 0),
-    away_score INT NOT NULL CHECK (away_score >= 0),
-    predicted_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL,
+    has_prediction BOOLEAN NOT NULL DEFAULT false,
+    home_score INT CHECK (home_score >= 0),
+    away_score INT CHECK (away_score >= 0),
+    predicted_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ,
+    CHECK (
+        (
+            has_prediction = true
+            AND home_score IS NOT NULL
+            AND away_score IS NOT NULL
+            AND predicted_at IS NOT NULL
+            AND updated_at IS NOT NULL
+        )
+        OR (
+            has_prediction = false
+            AND prediction_id IS NULL
+            AND home_score IS NULL
+            AND away_score IS NULL
+            AND predicted_at IS NULL
+            AND updated_at IS NULL
+        )
+    ),
     UNIQUE (snapshot_id, user_id)
 );

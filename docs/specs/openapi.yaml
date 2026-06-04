@@ -427,6 +427,67 @@ paths:
                 code: pool_not_found
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/matches/{match_id}/prediction-snapshot:
+    post:
+      tags:
+        - Predictions
+      summary: Genera de forma idempotente el snapshot inmutable de pronosticos de un partido cerrado.
+      operationId: generatePredictionSnapshot
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+        - name: match_id
+          in: path
+          required: true
+          description: ID del partido.
+          schema:
+            type: string
+          example: fifa-world-cup-2026-match-001
+      responses:
+        "200":
+          description: Snapshot generado o existente.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PredictionSnapshotEnvelope"
+        "401":
+          description: Usuario no autenticado o sin permisos de administracion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla o partido no encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                pool:
+                  value:
+                    code: pool_not_found
+                match:
+                  value:
+                    code: match_not_found
+        "409":
+          description: El partido aun esta abierto para pronosticos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: prediction_open
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/match-results/{match_id}:
     put:
       tags:
@@ -1555,6 +1616,14 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/Prediction"
+    PredictionSnapshotEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/PredictionSnapshot"
     MatchResultEnvelope:
       type: object
       additionalProperties: false
@@ -1704,6 +1773,99 @@ components:
           type: string
           format: date-time
           example: 2026-06-11T22:00:00Z
+    PredictionSnapshot:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - match_id
+        - generated_at
+        - row_count
+        - checksum
+        - entries
+      properties:
+        id:
+          type: string
+          example: snapshot-id
+        pool_id:
+          type: string
+          example: pool-id
+        match_id:
+          type: string
+          example: fifa-world-cup-2026-match-001
+        generated_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T18:00:00Z
+        row_count:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 24
+        checksum:
+          type: string
+          example: 2a9f4f1f0a6d
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/PredictionSnapshotEntry"
+    PredictionSnapshotEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - snapshot_id
+        - prediction_id
+        - user_id
+        - participant_name
+        - has_prediction
+        - home_score
+        - away_score
+        - predicted_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          example: snapshot-entry-id
+        snapshot_id:
+          type: string
+          example: snapshot-id
+        prediction_id:
+          type: string
+          description: ID del pronostico congelado. Viene vacio cuando el participante no pronostico.
+          example: prediction-id
+        user_id:
+          type: string
+          example: user-id
+        participant_name:
+          type: string
+          example: Santiago
+        has_prediction:
+          type: boolean
+          example: true
+        home_score:
+          type: integer
+          format: int32
+          nullable: true
+          minimum: 0
+          example: 2
+        away_score:
+          type: integer
+          format: int32
+          nullable: true
+          minimum: 0
+          example: 1
+        predicted_at:
+          type: string
+          format: date-time
+          nullable: true
+          example: 2026-06-10T18:00:00Z
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+          example: 2026-06-10T18:30:00Z
     MatchResultSnapshot:
       type: object
       additionalProperties: false

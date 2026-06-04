@@ -50,6 +50,7 @@ type predictionRepositoryStub struct {
 	matches        func(context.Context, string) ([]domain.Match, error)
 	matchResults   func(context.Context, string) ([]domain.MatchResult, error)
 	auditLogs      func(context.Context, string, string) ([]domain.MatchResultAuditLog, error)
+	ensureSnapshot func(context.Context, string, string, time.Time, time.Time, string, []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error)
 	upsert         func(context.Context, domain.Prediction) (domain.Prediction, error)
 	list           func(context.Context, string, string) ([]domain.Prediction, error)
 	listByMatch    func(context.Context, string, string) ([]domain.Prediction, error)
@@ -87,6 +88,13 @@ func (s predictionRepositoryStub) ListMatchResultAuditLogs(ctx context.Context, 
 		return []domain.MatchResultAuditLog{}, nil
 	}
 	return s.auditLogs(ctx, poolID, matchID)
+}
+
+func (s predictionRepositoryStub) EnsurePredictionSnapshot(ctx context.Context, poolID string, matchID string, closesAt time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error) {
+	if s.ensureSnapshot == nil {
+		return domain.PredictionSnapshot{PoolID: poolID, MatchID: matchID, GeneratedAt: generatedAt, RowCount: len(entries), Checksum: checksum, Entries: entries}, nil
+	}
+	return s.ensureSnapshot(ctx, poolID, matchID, closesAt, generatedAt, checksum, entries)
 }
 
 func (s predictionRepositoryStub) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
@@ -335,12 +343,23 @@ func TestPredictionServiceSaveMatchResultCalculatesPointEvents(t *testing.T) {
 	matchStartsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
 	var savedResult domain.MatchResult
 	var savedEvents []domain.PointEvent
+	var snapshotEntries []domain.PredictionSnapshotEntry
 	service := NewPredictionService(predictionPoolRepositoryStub{
 		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
 			if id != "pool-id" || userID != "admin-id" {
 				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/admin-id", id, userID)
 			}
-			return domain.Pool{ID: id, TournamentID: "tournament-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+			return domain.Pool{
+				ID:              id,
+				TournamentID:    "tournament-id",
+				CurrentUserRole: domain.PoolParticipantRoleAdmin,
+				Participants: []domain.PoolParticipant{
+					{UserID: "user-exact", UserName: "Exact"},
+					{UserID: "user-result", Username: "result"},
+					{UserID: "user-wrong", UserName: "Wrong"},
+					{UserID: "user-missing", UserName: "Missing"},
+				},
+			}, nil
 		},
 		listScoring: func(_ context.Context, poolID string) ([]domain.ScoringRule, error) {
 			if poolID != "pool-id" {
@@ -360,10 +379,17 @@ func TestPredictionServiceSaveMatchResultCalculatesPointEvents(t *testing.T) {
 				t.Fatalf("ListByPoolMatch = %q/%q, want pool-id/match-id", poolID, matchID)
 			}
 			return []domain.Prediction{
-				{ID: "prediction-exact", PoolID: poolID, UserID: "user-exact", MatchID: matchID, HomeScore: 2, AwayScore: 1},
-				{ID: "prediction-result", PoolID: poolID, UserID: "user-result", MatchID: matchID, HomeScore: 1, AwayScore: 0},
-				{ID: "prediction-wrong", PoolID: poolID, UserID: "user-wrong", MatchID: matchID, HomeScore: 0, AwayScore: 2},
+				{ID: "prediction-exact", PoolID: poolID, UserID: "user-exact", MatchID: matchID, HomeScore: 2, AwayScore: 1, CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)},
+				{ID: "prediction-result", PoolID: poolID, UserID: "user-result", MatchID: matchID, HomeScore: 1, AwayScore: 0, CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)},
+				{ID: "prediction-wrong", PoolID: poolID, UserID: "user-wrong", MatchID: matchID, HomeScore: 0, AwayScore: 2, CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)},
 			}, nil
+		},
+		ensureSnapshot: func(_ context.Context, poolID string, matchID string, closesAt time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error) {
+			if poolID != "pool-id" || matchID != "match-id" || !closesAt.Equal(matchStartsAt) || !generatedAt.Equal(now) || checksum == "" {
+				t.Fatalf("EnsurePredictionSnapshot input = %q/%q/%s/%s/%q", poolID, matchID, closesAt, generatedAt, checksum)
+			}
+			snapshotEntries = entries
+			return domain.PredictionSnapshot{ID: "snapshot-id", PoolID: poolID, MatchID: matchID, GeneratedAt: generatedAt, RowCount: len(entries), Checksum: checksum, Entries: entries}, nil
 		},
 		saveResult: func(_ context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent) (domain.MatchResult, error) {
 			if poolID != "pool-id" || recordedBy != "admin-id" {
@@ -392,6 +418,9 @@ func TestPredictionServiceSaveMatchResultCalculatesPointEvents(t *testing.T) {
 	}
 	if savedResult.HomeScore != 2 || savedResult.AwayScore != 1 {
 		t.Fatalf("SaveMatchResult saved unexpected result: %#v", savedResult)
+	}
+	if len(snapshotEntries) != 4 || !snapshotEntries[0].HasPrediction || snapshotEntries[0].ParticipantName != "Exact" || snapshotEntries[3].HasPrediction || snapshotEntries[3].ParticipantName != "Missing" {
+		t.Fatalf("SaveMatchResult snapshot entries = %#v, want three predictions and one missing", snapshotEntries)
 	}
 	if len(savedEvents) != 2 {
 		t.Fatalf("SaveMatchResult saved events = %#v, want 2", savedEvents)
@@ -565,6 +594,108 @@ func TestPredictionServiceSaveMatchResultErrors(t *testing.T) {
 				t.Fatalf("SaveMatchResult error = %v, want %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestPredictionServiceGeneratePredictionSnapshot(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 22, 0, 0, 0, time.UTC)
+	matchStartsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
+	closesAt := matchStartsAt.Add(-6 * time.Hour)
+	joinedAt := closesAt.Add(-24 * time.Hour)
+	joinedAfterClose := closesAt.Add(time.Hour)
+	var gotEntries []domain.PredictionSnapshotEntry
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, poolID string, userID string) (domain.Pool, error) {
+			if poolID != "pool-id" || userID != "admin-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/admin-id", poolID, userID)
+			}
+			return domain.Pool{
+				ID:                         "pool-id",
+				TournamentID:               "tournament-id",
+				CurrentUserRole:            domain.PoolParticipantRoleAdmin,
+				PredictionCloseHoursBefore: 6,
+				Participants: []domain.PoolParticipant{
+					{UserID: "user-predicted", UserName: "Predicted", JoinedAt: joinedAt},
+					{UserID: "user-missing", Username: "missing", JoinedAt: joinedAt},
+					{UserID: "user-late", UserName: "Late", JoinedAt: joinedAfterClose},
+				},
+			}, nil
+		},
+	}, predictionRepositoryStub{
+		getMatch: func(_ context.Context, tournamentID string, matchID string) (domain.Match, error) {
+			if tournamentID != "tournament-id" || matchID != "match-id" {
+				t.Fatalf("GetMatch = %q/%q, want tournament-id/match-id", tournamentID, matchID)
+			}
+			return domain.Match{ID: "match-id", TournamentID: "tournament-id", StartsAt: matchStartsAt}, nil
+		},
+		listByMatch: func(_ context.Context, poolID string, matchID string) ([]domain.Prediction, error) {
+			if poolID != "pool-id" || matchID != "match-id" {
+				t.Fatalf("ListByPoolMatch = %q/%q, want pool-id/match-id", poolID, matchID)
+			}
+			return []domain.Prediction{
+				{ID: "prediction-id", PoolID: poolID, UserID: "user-predicted", MatchID: matchID, HomeScore: 2, AwayScore: 1, CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-30 * time.Minute)},
+			}, nil
+		},
+		ensureSnapshot: func(_ context.Context, poolID string, matchID string, closesAt time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error) {
+			if poolID != "pool-id" || matchID != "match-id" || !closesAt.Equal(matchStartsAt.Add(-6*time.Hour)) || !generatedAt.Equal(now) || checksum == "" {
+				t.Fatalf("EnsurePredictionSnapshot input = %q/%q/%s/%s/%q", poolID, matchID, closesAt, generatedAt, checksum)
+			}
+			gotEntries = entries
+			return domain.PredictionSnapshot{ID: "snapshot-id", PoolID: poolID, MatchID: matchID, GeneratedAt: generatedAt, RowCount: len(entries), Checksum: checksum, Entries: entries}, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	snapshot, err := service.GeneratePredictionSnapshot(context.Background(), " pool-id ", " admin-id ", " match-id ")
+	if err != nil {
+		t.Fatalf("GeneratePredictionSnapshot returned error: %v", err)
+	}
+	if snapshot.ID != "snapshot-id" || snapshot.RowCount != 2 {
+		t.Fatalf("GeneratePredictionSnapshot returned unexpected snapshot: %#v", snapshot)
+	}
+	if len(gotEntries) != 2 ||
+		gotEntries[0].UserID != "user-predicted" ||
+		!gotEntries[0].HasPrediction ||
+		gotEntries[0].HomeScore == nil ||
+		*gotEntries[0].HomeScore != 2 ||
+		gotEntries[1].UserID != "user-missing" ||
+		gotEntries[1].HasPrediction ||
+		gotEntries[1].ParticipantName != "missing" {
+		t.Fatalf("GeneratePredictionSnapshot entries = %#v", gotEntries)
+	}
+}
+
+func TestPredictionServiceGeneratePredictionSnapshotErrors(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+
+	_, err := NewPredictionService(predictionPoolRepositoryStub{}, predictionRepositoryStub{}).GeneratePredictionSnapshot(context.Background(), "", "admin-id", "match-id")
+	if !errors.Is(err, domain.ErrUnauthorized) {
+		t.Fatalf("blank input error = %v, want ErrUnauthorized", err)
+	}
+
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleParticipant}, nil
+		},
+	}, predictionRepositoryStub{})
+	_, err = service.GeneratePredictionSnapshot(context.Background(), "pool-id", "user-id", "match-id")
+	if !errors.Is(err, domain.ErrUnauthorized) {
+		t.Fatalf("participant error = %v, want ErrUnauthorized", err)
+	}
+
+	service = NewPredictionService(predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{ID: "pool-id", TournamentID: "tournament-id", CurrentUserRole: domain.PoolParticipantRoleAdmin, PredictionCloseHoursBefore: 6}, nil
+		},
+	}, predictionRepositoryStub{
+		getMatch: func(context.Context, string, string) (domain.Match, error) {
+			return domain.Match{ID: "match-id", StartsAt: now.Add(8 * time.Hour)}, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+	_, err = service.GeneratePredictionSnapshot(context.Background(), "pool-id", "admin-id", "match-id")
+	if !errors.Is(err, domain.ErrPredictionStillOpen) {
+		t.Fatalf("open match error = %v, want ErrPredictionStillOpen", err)
 	}
 }
 

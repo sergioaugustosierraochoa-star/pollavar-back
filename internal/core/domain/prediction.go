@@ -159,8 +159,9 @@ type PredictionSnapshotEntry struct {
 	PredictionID    string
 	UserID          string
 	ParticipantName string
-	HomeScore       int
-	AwayScore       int
-	PredictedAt     time.Time
-	UpdatedAt       time.Time
+	HasPrediction   bool
+	HomeScore       *int
+	AwayScore       *int
+	PredictedAt     *time.Time
+	UpdatedAt       *time.Time
 }

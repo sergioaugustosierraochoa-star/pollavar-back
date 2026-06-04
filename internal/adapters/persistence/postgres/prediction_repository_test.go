@@ -264,6 +264,101 @@ func TestPredictionRepositoryListMatchResultAuditLogsErrors(t *testing.T) {
 	}
 }
 
+func TestPredictionRepositoryEnsurePredictionSnapshotCreatesEntries(t *testing.T) {
+	generatedAt := time.Date(2026, time.June, 11, 18, 0, 0, 0, time.UTC)
+	predictedAt := generatedAt.Add(-time.Hour)
+	homeScore := 2
+	awayScore := 1
+	tx := &fakePredictionTx{
+		row: predictionRow("snapshot-id", "pool-id", "match-id", generatedAt, 2, "checksum"),
+		queryRowsQueue: []Rows{
+			&fakePredictionRows{},
+			&fakePredictionRows{values: [][]any{
+				predictionValues("snapshot-id", "pool-id", "match-id", generatedAt, 2, "checksum", "entry-1", "snapshot-id", "prediction-id", "user-predicted", "Predicted", true, int64(2), int64(1), predictedAt, predictedAt),
+				predictionValues("snapshot-id", "pool-id", "match-id", generatedAt, 2, "checksum", "entry-2", "snapshot-id", nil, "user-missing", "Missing", false, nil, nil, nil, nil),
+			}},
+		},
+	}
+	db := &fakePredictionQueryer{tx: tx}
+
+	snapshot, err := NewPredictionRepository(db).EnsurePredictionSnapshot(context.Background(), "pool-id", "match-id", generatedAt, generatedAt, "checksum", []domain.PredictionSnapshotEntry{
+		{
+			PredictionID:    "prediction-id",
+			UserID:          "user-predicted",
+			ParticipantName: "Predicted",
+			HasPrediction:   true,
+			HomeScore:       &homeScore,
+			AwayScore:       &awayScore,
+			PredictedAt:     &predictedAt,
+			UpdatedAt:       &predictedAt,
+		},
+		{
+			UserID:          "user-missing",
+			ParticipantName: "Missing",
+			HasPrediction:   false,
+		},
+	})
+	if err != nil {
+		t.Fatalf("EnsurePredictionSnapshot returned error: %v", err)
+	}
+
+	if !db.begun || !tx.committed || tx.rolledBack {
+		t.Fatalf("EnsurePredictionSnapshot transaction state begin/commit/rollback = %v/%v/%v", db.begun, tx.committed, tx.rolledBack)
+	}
+	if len(tx.queries) != 2 || !strings.Contains(tx.queries[0], "FROM prediction_snapshots") || !strings.Contains(tx.queries[1], "FROM prediction_snapshots") {
+		t.Fatalf("EnsurePredictionSnapshot queries = %#v", tx.queries)
+	}
+	if !strings.Contains(tx.rowQuery, "INSERT INTO prediction_snapshots") || len(tx.rowArgs) != 5 || tx.rowArgs[3] != 2 || tx.rowArgs[4] != "checksum" {
+		t.Fatalf("EnsurePredictionSnapshot row query/args = %q %#v", tx.rowQuery, tx.rowArgs)
+	}
+	if len(tx.execQueries) != 4 ||
+		!strings.Contains(tx.execQueries[0], "pg_advisory_xact_lock") ||
+		!strings.Contains(tx.execQueries[1], "INSERT INTO prediction_closures") ||
+		!strings.Contains(tx.execQueries[2], "INSERT INTO prediction_snapshot_entries") ||
+		!strings.Contains(tx.execQueries[3], "INSERT INTO prediction_snapshot_entries") {
+		t.Fatalf("EnsurePredictionSnapshot exec queries = %#v", tx.execQueries)
+	}
+	if tx.execArgsHistory[1][2] != generatedAt || tx.execArgsHistory[1][3] != generatedAt {
+		t.Fatalf("EnsurePredictionSnapshot closure args = %#v", tx.execArgsHistory[1])
+	}
+	if tx.execArgsHistory[2][1] != "prediction-id" || tx.execArgsHistory[2][4] != true || tx.execArgsHistory[2][5] != 2 || tx.execArgsHistory[3][1] != nil || tx.execArgsHistory[3][4] != false || tx.execArgsHistory[3][5] != nil {
+		t.Fatalf("EnsurePredictionSnapshot entry args = %#v", tx.execArgsHistory)
+	}
+	if snapshot.ID != "snapshot-id" || snapshot.RowCount != 2 || len(snapshot.Entries) != 2 || !snapshot.Entries[0].HasPrediction || snapshot.Entries[0].HomeScore == nil || *snapshot.Entries[0].HomeScore != 2 || snapshot.Entries[1].HasPrediction {
+		t.Fatalf("EnsurePredictionSnapshot returned unexpected snapshot: %#v", snapshot)
+	}
+}
+
+func TestPredictionRepositoryEnsurePredictionSnapshotReturnsExisting(t *testing.T) {
+	generatedAt := time.Date(2026, time.June, 11, 18, 0, 0, 0, time.UTC)
+	tx := &fakePredictionTx{
+		queryRows: &fakePredictionRows{values: [][]any{
+			predictionValues("snapshot-id", "pool-id", "match-id", generatedAt, 1, "checksum", "entry-1", "snapshot-id", nil, "user-missing", "Missing", false, nil, nil, nil, nil),
+		}},
+	}
+	db := &fakePredictionQueryer{tx: tx}
+
+	snapshot, err := NewPredictionRepository(db).EnsurePredictionSnapshot(context.Background(), "pool-id", "match-id", generatedAt, generatedAt.Add(time.Hour), "changed", []domain.PredictionSnapshotEntry{
+		{UserID: "other-user", ParticipantName: "Other"},
+	})
+	if err != nil {
+		t.Fatalf("EnsurePredictionSnapshot returned error: %v", err)
+	}
+
+	if !tx.committed || tx.rolledBack {
+		t.Fatalf("EnsurePredictionSnapshot existing transaction state commit/rollback = %v/%v", tx.committed, tx.rolledBack)
+	}
+	if len(tx.execQueries) != 2 || !strings.Contains(tx.execQueries[0], "pg_advisory_xact_lock") || !strings.Contains(tx.execQueries[1], "INSERT INTO prediction_closures") {
+		t.Fatalf("EnsurePredictionSnapshot existing exec queries = %#v", tx.execQueries)
+	}
+	if tx.rowQuery != "" {
+		t.Fatalf("EnsurePredictionSnapshot existing should not insert snapshot, row query = %q", tx.rowQuery)
+	}
+	if snapshot.ID != "snapshot-id" || snapshot.Checksum != "checksum" || snapshot.RowCount != 1 || len(snapshot.Entries) != 1 {
+		t.Fatalf("EnsurePredictionSnapshot returned unexpected existing snapshot: %#v", snapshot)
+	}
+}
+
 func TestPredictionRepositoryUpsertMapsPrediction(t *testing.T) {
 	createdAt := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
 	updatedAt := createdAt.Add(time.Hour)
@@ -917,8 +1012,13 @@ type fakePredictionTx struct {
 	row             Row
 	query           string
 	queryArgs       []any
+	queries         []string
+	queryArgsLog    [][]any
 	queryRows       Rows
+	queryRowsQueue  []Rows
 	queryErr        error
+	queryErrQueue   []error
+	queryCallCount  int
 	execQueries     []string
 	execArgsHistory [][]any
 	execErr         error
@@ -931,8 +1031,18 @@ type fakePredictionTx struct {
 func (f *fakePredictionTx) Query(_ context.Context, query string, args ...any) (Rows, error) {
 	f.query = query
 	f.queryArgs = args
+	f.queries = append(f.queries, query)
+	f.queryArgsLog = append(f.queryArgsLog, args)
+	callIndex := f.queryCallCount
+	f.queryCallCount++
 	if f.queryErr != nil {
 		return nil, f.queryErr
+	}
+	if callIndex < len(f.queryErrQueue) && f.queryErrQueue[callIndex] != nil {
+		return nil, f.queryErrQueue[callIndex]
+	}
+	if callIndex < len(f.queryRowsQueue) {
+		return f.queryRowsQueue[callIndex], nil
 	}
 	if f.queryRows != nil {
 		return f.queryRows, nil
@@ -1033,8 +1143,16 @@ func assignPredictionValue(dest any, value any) {
 		*target = value.(int)
 	case *[]string:
 		*target = value.([]string)
+	case *bool:
+		*target = value.(bool)
 	case *time.Time:
 		*target = value.(time.Time)
+	case *sql.NullBool:
+		if value == nil {
+			*target = sql.NullBool{}
+			return
+		}
+		*target = sql.NullBool{Bool: value.(bool), Valid: true}
 	case *sql.NullTime:
 		if value == nil {
 			*target = sql.NullTime{}

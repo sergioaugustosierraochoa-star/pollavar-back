@@ -2,7 +2,10 @@ package usecases
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -105,6 +108,9 @@ func (s PredictionService) SaveMatchResult(ctx context.Context, input ports.Save
 	if err != nil {
 		return domain.MatchResult{}, err
 	}
+	if _, err := s.ensurePredictionSnapshot(ctx, pool, match, predictions, recordedAt); err != nil {
+		return domain.MatchResult{}, err
+	}
 
 	result := domain.MatchResult{
 		PoolID:       pool.ID,
@@ -117,6 +123,46 @@ func (s PredictionService) SaveMatchResult(ctx context.Context, input ports.Save
 	events := scoreMatchPredictions(pool.ID, predictions, result, scoringRulesWithDefaults(rules), recordedAt)
 
 	return s.predictions.SaveMatchResultWithPointEvents(ctx, pool.ID, result, userID, events)
+}
+
+func (s PredictionService) GeneratePredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	normalizedMatchID := strings.TrimSpace(matchID)
+	if normalizedPoolID == "" || normalizedUserID == "" || normalizedMatchID == "" {
+		return domain.PredictionSnapshot{}, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return domain.PredictionSnapshot{}, err
+	}
+	if pool.CurrentUserRole != domain.PoolParticipantRoleAdmin {
+		return domain.PredictionSnapshot{}, domain.ErrUnauthorized
+	}
+	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
+		return domain.PredictionSnapshot{}, domain.ErrInvalidInput
+	}
+
+	match, err := s.predictions.GetMatch(ctx, pool.TournamentID, normalizedMatchID)
+	if err != nil {
+		return domain.PredictionSnapshot{}, err
+	}
+	if match.StartsAt.IsZero() {
+		return domain.PredictionSnapshot{}, domain.ErrInvalidInput
+	}
+
+	generatedAt := s.now().UTC()
+	if !isMatchPredictionClosed(match, pool.PredictionCloseHoursBefore, generatedAt) {
+		return domain.PredictionSnapshot{}, domain.ErrPredictionStillOpen
+	}
+
+	predictions, err := s.predictions.ListByPoolMatch(ctx, pool.ID, match.ID)
+	if err != nil {
+		return domain.PredictionSnapshot{}, err
+	}
+
+	return s.ensurePredictionSnapshot(ctx, pool, match, predictions, generatedAt)
 }
 
 func (s PredictionService) ListMatchResultAuditLogs(ctx context.Context, poolID string, userID string, matchID string) ([]domain.MatchResultAuditLog, error) {
@@ -391,6 +437,90 @@ func normalizeMatchResultStatus(value string) string {
 	}
 
 	return normalized
+}
+
+func (s PredictionService) ensurePredictionSnapshot(ctx context.Context, pool domain.Pool, match domain.Match, predictions []domain.Prediction, generatedAt time.Time) (domain.PredictionSnapshot, error) {
+	closesAt := match.StartsAt.Add(-time.Duration(pool.PredictionCloseHoursBefore) * time.Hour)
+	entries := predictionSnapshotEntries(pool.Participants, predictions, closesAt)
+	checksum := predictionSnapshotChecksum(entries)
+
+	return s.predictions.EnsurePredictionSnapshot(ctx, pool.ID, match.ID, closesAt, generatedAt, checksum, entries)
+}
+
+func predictionSnapshotEntries(participants []domain.PoolParticipant, predictions []domain.Prediction, closesAt time.Time) []domain.PredictionSnapshotEntry {
+	predictionsByUser := make(map[string]domain.Prediction, len(predictions))
+	for _, prediction := range predictions {
+		predictionsByUser[prediction.UserID] = prediction
+	}
+
+	entries := make([]domain.PredictionSnapshotEntry, 0, len(participants))
+	for _, participant := range participants {
+		if !participant.JoinedAt.IsZero() && participant.JoinedAt.After(closesAt) {
+			continue
+		}
+
+		entry := domain.PredictionSnapshotEntry{
+			UserID:          participant.UserID,
+			ParticipantName: predictionSnapshotParticipantName(participant),
+		}
+		if prediction, ok := predictionsByUser[participant.UserID]; ok {
+			homeScore := prediction.HomeScore
+			awayScore := prediction.AwayScore
+			predictedAt := prediction.CreatedAt
+			updatedAt := prediction.UpdatedAt
+			entry.PredictionID = prediction.ID
+			entry.HasPrediction = true
+			entry.HomeScore = &homeScore
+			entry.AwayScore = &awayScore
+			entry.PredictedAt = &predictedAt
+			entry.UpdatedAt = &updatedAt
+		}
+		entries = append(entries, entry)
+	}
+
+	return entries
+}
+
+func predictionSnapshotParticipantName(participant domain.PoolParticipant) string {
+	name := strings.TrimSpace(participant.UserName)
+	if name != "" {
+		return name
+	}
+	username := strings.TrimSpace(participant.Username)
+	if username != "" {
+		return username
+	}
+	return participant.UserID
+}
+
+func predictionSnapshotChecksum(entries []domain.PredictionSnapshotEntry) string {
+	orderedEntries := append([]domain.PredictionSnapshotEntry(nil), entries...)
+	sort.Slice(orderedEntries, func(i int, j int) bool {
+		return orderedEntries[i].UserID < orderedEntries[j].UserID
+	})
+
+	var builder strings.Builder
+	for _, entry := range orderedEntries {
+		builder.WriteString(entry.UserID)
+		builder.WriteByte('|')
+		builder.WriteString(entry.ParticipantName)
+		builder.WriteByte('|')
+		builder.WriteString(strconv.FormatBool(entry.HasPrediction))
+		builder.WriteByte('|')
+		if entry.HasPrediction {
+			builder.WriteString(strconv.Itoa(*entry.HomeScore))
+			builder.WriteByte('-')
+			builder.WriteString(strconv.Itoa(*entry.AwayScore))
+			builder.WriteByte('|')
+			builder.WriteString(entry.PredictedAt.UTC().Format(time.RFC3339Nano))
+			builder.WriteByte('|')
+			builder.WriteString(entry.UpdatedAt.UTC().Format(time.RFC3339Nano))
+		}
+		builder.WriteByte('\n')
+	}
+
+	sum := sha256.Sum256([]byte(builder.String()))
+	return hex.EncodeToString(sum[:])
 }
 
 func scoreMatchPredictions(poolID string, predictions []domain.Prediction, result domain.MatchResult, rules []domain.ScoringRule, createdAt time.Time) []domain.PointEvent {

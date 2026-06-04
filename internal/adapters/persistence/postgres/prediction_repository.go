@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"time"
 
 	"pollavar-back/internal/core/domain"
 
@@ -99,6 +100,77 @@ func (r PredictionRepository) ListMatchResultAuditLogs(ctx context.Context, pool
 	}
 
 	return logs, nil
+}
+
+func (r PredictionRepository) EnsurePredictionSnapshot(ctx context.Context, poolID string, matchID string, closesAt time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return domain.PredictionSnapshot{}, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback(ctx)
+		}
+	}()
+
+	if _, err := tx.Exec(ctx, lockPredictionSnapshotScopeQuery, poolID, matchID); err != nil {
+		return domain.PredictionSnapshot{}, err
+	}
+	if _, err := tx.Exec(ctx, upsertPredictionClosureQuery, poolID, matchID, closesAt, generatedAt); err != nil {
+		return domain.PredictionSnapshot{}, mapPredictionWriteError(err)
+	}
+	existingSnapshot, err := findPredictionSnapshot(ctx, tx, poolID, matchID)
+	if err != nil {
+		return domain.PredictionSnapshot{}, err
+	}
+	if existingSnapshot != nil {
+		if err := tx.Commit(ctx); err != nil {
+			return domain.PredictionSnapshot{}, err
+		}
+		committed = true
+		return *existingSnapshot, nil
+	}
+
+	savedSnapshot, err := scanPredictionSnapshotHeader(tx.QueryRow(ctx, insertPredictionSnapshotQuery,
+		poolID,
+		matchID,
+		generatedAt,
+		len(entries),
+		nullableString(checksum),
+	))
+	if err != nil {
+		return domain.PredictionSnapshot{}, mapPredictionWriteError(err)
+	}
+	for _, entry := range entries {
+		if _, err := tx.Exec(ctx, insertPredictionSnapshotEntryQuery,
+			savedSnapshot.ID,
+			nullableString(entry.PredictionID),
+			entry.UserID,
+			entry.ParticipantName,
+			entry.HasPrediction,
+			nullableIntPointer(entry.HomeScore),
+			nullableIntPointer(entry.AwayScore),
+			nullableTimePointer(entry.PredictedAt),
+			nullableTimePointer(entry.UpdatedAt),
+		); err != nil {
+			return domain.PredictionSnapshot{}, mapPredictionWriteError(err)
+		}
+	}
+
+	snapshot, err := findPredictionSnapshot(ctx, tx, poolID, matchID)
+	if err != nil {
+		return domain.PredictionSnapshot{}, err
+	}
+	if snapshot == nil {
+		return domain.PredictionSnapshot{}, domain.ErrInvalidInput
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.PredictionSnapshot{}, err
+	}
+	committed = true
+
+	return *snapshot, nil
 }
 
 func (r PredictionRepository) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
@@ -501,6 +573,93 @@ func scanMatchResultAuditLog(row Row) (domain.MatchResultAuditLog, error) {
 	return log, nil
 }
 
+func scanPredictionSnapshotHeader(row Row) (domain.PredictionSnapshot, error) {
+	var snapshot domain.PredictionSnapshot
+	err := row.Scan(
+		&snapshot.ID,
+		&snapshot.PoolID,
+		&snapshot.MatchID,
+		&snapshot.GeneratedAt,
+		&snapshot.RowCount,
+		&snapshot.Checksum,
+	)
+	if err != nil {
+		return domain.PredictionSnapshot{}, err
+	}
+
+	return snapshot, nil
+}
+
+func scanPredictionSnapshotRows(rows Rows) (*domain.PredictionSnapshot, error) {
+	var snapshot *domain.PredictionSnapshot
+	for rows.Next() {
+		rowSnapshot, entry, hasEntry, err := scanPredictionSnapshotRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		if snapshot == nil {
+			snapshot = &rowSnapshot
+		}
+		if hasEntry {
+			snapshot.Entries = append(snapshot.Entries, entry)
+		}
+	}
+
+	return snapshot, nil
+}
+
+func scanPredictionSnapshotRow(row Row) (domain.PredictionSnapshot, domain.PredictionSnapshotEntry, bool, error) {
+	var snapshot domain.PredictionSnapshot
+	var entry domain.PredictionSnapshotEntry
+	var entryID sql.NullString
+	var entrySnapshotID sql.NullString
+	var predictionID sql.NullString
+	var userID sql.NullString
+	var participantName sql.NullString
+	var hasPrediction sql.NullBool
+	var homeScore sql.NullInt64
+	var awayScore sql.NullInt64
+	var predictedAt sql.NullTime
+	var updatedAt sql.NullTime
+	err := row.Scan(
+		&snapshot.ID,
+		&snapshot.PoolID,
+		&snapshot.MatchID,
+		&snapshot.GeneratedAt,
+		&snapshot.RowCount,
+		&snapshot.Checksum,
+		&entryID,
+		&entrySnapshotID,
+		&predictionID,
+		&userID,
+		&participantName,
+		&hasPrediction,
+		&homeScore,
+		&awayScore,
+		&predictedAt,
+		&updatedAt,
+	)
+	if err != nil {
+		return domain.PredictionSnapshot{}, domain.PredictionSnapshotEntry{}, false, err
+	}
+	if !entryID.Valid {
+		return snapshot, domain.PredictionSnapshotEntry{}, false, nil
+	}
+
+	entry.ID = entryID.String
+	entry.SnapshotID = entrySnapshotID.String
+	entry.PredictionID = stringValue(predictionID)
+	entry.UserID = userID.String
+	entry.ParticipantName = participantName.String
+	entry.HasPrediction = hasPrediction.Bool
+	entry.HomeScore = intPointerValue(homeScore)
+	entry.AwayScore = intPointerValue(awayScore)
+	entry.PredictedAt = timePointerValue(predictedAt)
+	entry.UpdatedAt = timePointerValue(updatedAt)
+
+	return snapshot, entry, true, nil
+}
+
 func scanPredictionPointTotal(row Row) (domain.PredictionPointTotal, error) {
 	var total domain.PredictionPointTotal
 	err := row.Scan(
@@ -652,6 +811,24 @@ func findExistingMatchResultForUpdate(ctx context.Context, tx PredictionTransact
 	return &results[0], nil
 }
 
+func findPredictionSnapshot(ctx context.Context, queryer Queryer, poolID string, matchID string) (*domain.PredictionSnapshot, error) {
+	rows, err := queryer.Query(ctx, predictionSnapshotByMatchQuery, poolID, matchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	snapshot, err := scanPredictionSnapshotRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return snapshot, nil
+}
+
 func splitPointEvents(events []domain.PointEvent) ([]string, []string, []string, []int, []string) {
 	userIDs := make([]string, 0, len(events))
 	predictionIDs := make([]string, 0, len(events))
@@ -695,6 +872,36 @@ func matchResultStatus(result *domain.MatchResult) string {
 		return ""
 	}
 	return result.ResultStatus
+}
+
+func intPointerValue(value sql.NullInt64) *int {
+	if !value.Valid {
+		return nil
+	}
+	converted := int(value.Int64)
+	return &converted
+}
+
+func timePointerValue(value sql.NullTime) *time.Time {
+	if !value.Valid {
+		return nil
+	}
+	converted := value.Time
+	return &converted
+}
+
+func nullableIntPointer(value *int) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+func nullableTimePointer(value *time.Time) any {
+	if value == nil {
+		return nil
+	}
+	return value.UTC()
 }
 
 func mapPredictionWriteError(err error) error {
@@ -819,6 +1026,30 @@ WHERE entity_type = 'match_result'
 ORDER BY created_at ASC, id ASC
 `
 
+const predictionSnapshotByMatchQuery = `
+SELECT
+    ps.id::text,
+    ps.pool_id::text,
+    ps.match_id::text,
+    ps.generated_at,
+    ps.row_count,
+    COALESCE(ps.checksum, ''),
+    pse.id::text,
+    pse.snapshot_id::text,
+    pse.prediction_id::text,
+    pse.user_id::text,
+    pse.participant_name,
+    pse.has_prediction,
+    pse.home_score,
+    pse.away_score,
+    pse.predicted_at,
+    pse.updated_at
+FROM prediction_snapshots ps
+LEFT JOIN prediction_snapshot_entries pse ON pse.snapshot_id = ps.id
+WHERE ps.pool_id = $1 AND ps.match_id = $2
+ORDER BY pse.participant_name ASC NULLS LAST, pse.user_id ASC NULLS LAST
+`
+
 const upsertPredictionQuery = `
 INSERT INTO predictions (
     pool_id,
@@ -930,6 +1161,55 @@ RETURNING pool_id::text, match_id::text, home_score, away_score, result_status, 
 
 const lockMatchResultAuditScopeQuery = `
 SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))
+`
+
+const lockPredictionSnapshotScopeQuery = `
+SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))
+`
+
+const insertPredictionSnapshotQuery = `
+INSERT INTO prediction_snapshots (
+    pool_id,
+    match_id,
+    generated_at,
+    row_count,
+    checksum
+)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id::text, pool_id::text, match_id::text, generated_at, row_count, COALESCE(checksum, '')
+`
+
+const upsertPredictionClosureQuery = `
+INSERT INTO prediction_closures (
+    pool_id,
+    match_id,
+    closes_at,
+    closed_at,
+    status,
+    snapshot_generated_at,
+    created_at
+)
+VALUES ($1, $2, $3, $4, 'closed', $4, $4)
+ON CONFLICT (pool_id, match_id) DO UPDATE SET
+    closes_at = EXCLUDED.closes_at,
+    closed_at = COALESCE(prediction_closures.closed_at, EXCLUDED.closed_at),
+    status = 'closed',
+    snapshot_generated_at = COALESCE(prediction_closures.snapshot_generated_at, EXCLUDED.snapshot_generated_at)
+`
+
+const insertPredictionSnapshotEntryQuery = `
+INSERT INTO prediction_snapshot_entries (
+    snapshot_id,
+    prediction_id,
+    user_id,
+    participant_name,
+    has_prediction,
+    home_score,
+    away_score,
+    predicted_at,
+    updated_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 const matchResultForUpdateQuery = `

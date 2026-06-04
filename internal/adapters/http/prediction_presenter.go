@@ -62,6 +62,29 @@ type matchResultAuditLogResponse struct {
 	CreatedAt   time.Time                    `json:"created_at"`
 }
 
+type predictionSnapshotResponse struct {
+	ID          string                            `json:"id"`
+	PoolID      string                            `json:"pool_id"`
+	MatchID     string                            `json:"match_id"`
+	GeneratedAt time.Time                         `json:"generated_at"`
+	RowCount    int                               `json:"row_count"`
+	Checksum    string                            `json:"checksum"`
+	Entries     []predictionSnapshotEntryResponse `json:"entries"`
+}
+
+type predictionSnapshotEntryResponse struct {
+	ID              string     `json:"id"`
+	SnapshotID      string     `json:"snapshot_id"`
+	PredictionID    string     `json:"prediction_id"`
+	UserID          string     `json:"user_id"`
+	ParticipantName string     `json:"participant_name"`
+	HasPrediction   bool       `json:"has_prediction"`
+	HomeScore       *int       `json:"home_score"`
+	AwayScore       *int       `json:"away_score"`
+	PredictedAt     *time.Time `json:"predicted_at"`
+	UpdatedAt       *time.Time `json:"updated_at"`
+}
+
 type predictionMatchStatusResponse struct {
 	MatchID           string               `json:"match_id"`
 	PredictionID      string               `json:"prediction_id"`
@@ -150,6 +173,38 @@ func mapMatchResultAuditLogs(logs []domain.MatchResultAuditLog) []matchResultAud
 	}
 
 	return responses
+}
+
+func mapPredictionSnapshot(snapshot domain.PredictionSnapshot) predictionSnapshotResponse {
+	entries := make([]predictionSnapshotEntryResponse, 0, len(snapshot.Entries))
+	for _, entry := range snapshot.Entries {
+		entries = append(entries, mapPredictionSnapshotEntry(entry))
+	}
+
+	return predictionSnapshotResponse{
+		ID:          snapshot.ID,
+		PoolID:      snapshot.PoolID,
+		MatchID:     snapshot.MatchID,
+		GeneratedAt: snapshot.GeneratedAt,
+		RowCount:    snapshot.RowCount,
+		Checksum:    snapshot.Checksum,
+		Entries:     entries,
+	}
+}
+
+func mapPredictionSnapshotEntry(entry domain.PredictionSnapshotEntry) predictionSnapshotEntryResponse {
+	return predictionSnapshotEntryResponse{
+		ID:              entry.ID,
+		SnapshotID:      entry.SnapshotID,
+		PredictionID:    entry.PredictionID,
+		UserID:          entry.UserID,
+		ParticipantName: entry.ParticipantName,
+		HasPrediction:   entry.HasPrediction,
+		HomeScore:       entry.HomeScore,
+		AwayScore:       entry.AwayScore,
+		PredictedAt:     entry.PredictedAt,
+		UpdatedAt:       entry.UpdatedAt,
+	}
 }
 
 func mapPrediction(prediction domain.Prediction) predictionResponse {

@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"time"
 
 	"pollavar-back/internal/core/domain"
 )
@@ -11,6 +12,7 @@ type PredictionRepository interface {
 	ListMatches(ctx context.Context, tournamentID string) ([]domain.Match, error)
 	ListMatchResults(ctx context.Context, poolID string) ([]domain.MatchResult, error)
 	ListMatchResultAuditLogs(ctx context.Context, poolID string, matchID string) ([]domain.MatchResultAuditLog, error)
+	EnsurePredictionSnapshot(ctx context.Context, poolID string, matchID string, closesAt time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error)
 	Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error)
 	ListByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error)
 	ListByPoolMatch(ctx context.Context, poolID string, matchID string) ([]domain.Prediction, error)

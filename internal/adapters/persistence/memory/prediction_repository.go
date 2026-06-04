@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"pollavar-back/internal/core/domain"
 )
@@ -16,6 +17,7 @@ type PredictionRepository struct {
 	standings   map[string]domain.StandingPrediction
 	matches     map[string]domain.Match
 	results     map[string]domain.MatchResult
+	snapshots   map[string]domain.PredictionSnapshot
 	auditLogs   []domain.MatchResultAuditLog
 	pointEvents []domain.PointEvent
 }
@@ -26,6 +28,7 @@ func NewPredictionRepository() *PredictionRepository {
 		standings:   make(map[string]domain.StandingPrediction),
 		matches:     make(map[string]domain.Match),
 		results:     make(map[string]domain.MatchResult),
+		snapshots:   make(map[string]domain.PredictionSnapshot),
 	}
 	for _, match := range worldCup2026Matches() {
 		repository.matches[matchKey(match.TournamentID, match.ID)] = match
@@ -124,6 +127,53 @@ func (r *PredictionRepository) ListMatchResultAuditLogs(ctx context.Context, poo
 	})
 
 	return logs, nil
+}
+
+func (r *PredictionRepository) EnsurePredictionSnapshot(ctx context.Context, poolID string, matchID string, _ time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.PredictionSnapshot{}, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedMatchID := strings.TrimSpace(matchID)
+	if normalizedPoolID == "" || normalizedMatchID == "" {
+		return domain.PredictionSnapshot{}, domain.ErrInvalidInput
+	}
+	key := matchResultKey(normalizedPoolID, normalizedMatchID)
+	if snapshot, exists := r.snapshots[key]; exists {
+		return clonePredictionSnapshot(snapshot), nil
+	}
+
+	snapshotID, err := newID()
+	if err != nil {
+		return domain.PredictionSnapshot{}, err
+	}
+	snapshot := domain.PredictionSnapshot{
+		ID:          snapshotID,
+		PoolID:      normalizedPoolID,
+		MatchID:     normalizedMatchID,
+		GeneratedAt: generatedAt,
+		RowCount:    len(entries),
+		Checksum:    strings.TrimSpace(checksum),
+		Entries:     make([]domain.PredictionSnapshotEntry, 0, len(entries)),
+	}
+	for _, entry := range entries {
+		entryID, err := newID()
+		if err != nil {
+			return domain.PredictionSnapshot{}, err
+		}
+		entry.ID = entryID
+		entry.SnapshotID = snapshot.ID
+		entry.UserID = strings.TrimSpace(entry.UserID)
+		entry.ParticipantName = strings.TrimSpace(entry.ParticipantName)
+		snapshot.Entries = append(snapshot.Entries, clonePredictionSnapshotEntry(entry))
+	}
+
+	r.snapshots[key] = clonePredictionSnapshot(snapshot)
+	return clonePredictionSnapshot(snapshot), nil
 }
 
 func (r *PredictionRepository) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
@@ -484,6 +534,35 @@ func cloneMatchResultAuditLog(log domain.MatchResultAuditLog) domain.MatchResult
 		log.Previous = &previous
 	}
 	return log
+}
+
+func clonePredictionSnapshot(snapshot domain.PredictionSnapshot) domain.PredictionSnapshot {
+	entries := snapshot.Entries
+	snapshot.Entries = make([]domain.PredictionSnapshotEntry, 0, len(entries))
+	for _, entry := range entries {
+		snapshot.Entries = append(snapshot.Entries, clonePredictionSnapshotEntry(entry))
+	}
+	return snapshot
+}
+
+func clonePredictionSnapshotEntry(entry domain.PredictionSnapshotEntry) domain.PredictionSnapshotEntry {
+	if entry.HomeScore != nil {
+		homeScore := *entry.HomeScore
+		entry.HomeScore = &homeScore
+	}
+	if entry.AwayScore != nil {
+		awayScore := *entry.AwayScore
+		entry.AwayScore = &awayScore
+	}
+	if entry.PredictedAt != nil {
+		predictedAt := *entry.PredictedAt
+		entry.PredictedAt = &predictedAt
+	}
+	if entry.UpdatedAt != nil {
+		updatedAt := *entry.UpdatedAt
+		entry.UpdatedAt = &updatedAt
+	}
+	return entry
 }
 
 func matchResultSnapshot(result domain.MatchResult) domain.MatchResultSnapshot {

@@ -161,6 +161,9 @@ func TestPredictionRepositoryUpsertAndListErrors(t *testing.T) {
 	if _, err := repository.ListMatchResultAuditLogs(ctx, "pool-id", "match-id"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ListMatchResultAuditLogs context error = %v", err)
 	}
+	if _, err := repository.EnsurePredictionSnapshot(ctx, "pool-id", "match-id", time.Now(), time.Now(), "checksum", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("EnsurePredictionSnapshot context error = %v", err)
+	}
 
 	previousReader := randomReader
 	randomReader = failingRandomReader{}
@@ -170,6 +173,53 @@ func TestPredictionRepositoryUpsertAndListErrors(t *testing.T) {
 
 	if _, err := repository.Upsert(context.Background(), domain.Prediction{PoolID: "pool-id", UserID: "user-id", MatchID: "match-id"}); err == nil || err.Error() != "random failed" {
 		t.Fatalf("Upsert random error = %v, want random failed", err)
+	}
+}
+
+func TestPredictionRepositoryEnsurePredictionSnapshot(t *testing.T) {
+	repository := NewPredictionRepository()
+	generatedAt := time.Date(2026, time.June, 11, 18, 0, 0, 0, time.UTC)
+	predictedAt := generatedAt.Add(-time.Hour)
+	homeScore := 2
+	awayScore := 1
+
+	snapshot, err := repository.EnsurePredictionSnapshot(context.Background(), " pool-id ", " fifa-world-cup-2026-match-001 ", generatedAt, generatedAt, "checksum", []domain.PredictionSnapshotEntry{
+		{
+			PredictionID:    "prediction-id",
+			UserID:          "user-predicted",
+			ParticipantName: "Predicted",
+			HasPrediction:   true,
+			HomeScore:       &homeScore,
+			AwayScore:       &awayScore,
+			PredictedAt:     &predictedAt,
+			UpdatedAt:       &predictedAt,
+		},
+		{
+			UserID:          "user-missing",
+			ParticipantName: "Missing",
+			HasPrediction:   false,
+		},
+	})
+	if err != nil {
+		t.Fatalf("EnsurePredictionSnapshot returned error: %v", err)
+	}
+	if snapshot.ID == "" || snapshot.PoolID != "pool-id" || snapshot.MatchID != "fifa-world-cup-2026-match-001" || snapshot.RowCount != 2 || snapshot.Checksum != "checksum" {
+		t.Fatalf("EnsurePredictionSnapshot returned unexpected snapshot: %#v", snapshot)
+	}
+	if len(snapshot.Entries) != 2 || snapshot.Entries[0].SnapshotID != snapshot.ID || snapshot.Entries[0].HomeScore == nil || *snapshot.Entries[0].HomeScore != 2 || snapshot.Entries[1].HasPrediction {
+		t.Fatalf("EnsurePredictionSnapshot returned unexpected entries: %#v", snapshot.Entries)
+	}
+
+	mutatedScore := 9
+	snapshot.Entries[0].HomeScore = &mutatedScore
+	existing, err := repository.EnsurePredictionSnapshot(context.Background(), "pool-id", "fifa-world-cup-2026-match-001", generatedAt, generatedAt.Add(time.Hour), "changed", []domain.PredictionSnapshotEntry{
+		{UserID: "other-user", ParticipantName: "Other"},
+	})
+	if err != nil {
+		t.Fatalf("EnsurePredictionSnapshot existing returned error: %v", err)
+	}
+	if existing.ID != snapshot.ID || existing.Checksum != "checksum" || len(existing.Entries) != 2 || existing.Entries[0].HomeScore == nil || *existing.Entries[0].HomeScore != 2 {
+		t.Fatalf("EnsurePredictionSnapshot should return immutable existing snapshot, got %#v", existing)
 	}
 }
 
