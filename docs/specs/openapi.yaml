@@ -495,6 +495,119 @@ paths:
                 code: prediction_closed
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/standing-predictions:
+    get:
+      tags:
+        - Predictions
+      summary: Lista los pronosticos de posiciones del usuario autenticado en una polla.
+      operationId: listUserStandingPredictions
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Pronosticos de posiciones del usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandingPredictionListEnvelope"
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/standing-predictions/{group_id}:
+    put:
+      tags:
+        - Predictions
+      summary: Crea o edita el pronostico de orden final de un grupo o liga.
+      operationId: saveStandingPrediction
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+        - name: group_id
+          in: path
+          required: true
+          description: ID del bloque de posiciones calculado desde etapa y grupo.
+          schema:
+            type: string
+          example: prediction-group-group-stage-group-a
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveStandingPredictionRequest"
+            example:
+              team_ids:
+                - team-mexico
+                - team-canada
+                - team-usa
+      responses:
+        "200":
+          description: Pronostico de posiciones guardado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandingPredictionEnvelope"
+        "400":
+          description: Request invalido, grupo invalido o equipos no pertenecen al grupo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalid_request:
+                  value:
+                    code: invalid_request
+                invalid_input:
+                  value:
+                    code: invalid_input
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/join:
     post:
       tags:
@@ -973,6 +1086,22 @@ components:
           format: int32
           minimum: 0
           example: 1
+    SaveStandingPredictionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - team_ids
+      properties:
+        team_ids:
+          type: array
+          minItems: 2
+          uniqueItems: true
+          items:
+            type: string
+          example:
+            - team-mexico
+            - team-canada
+            - team-usa
     PredictionListEnvelope:
       type: object
       additionalProperties: false
@@ -991,6 +1120,24 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/Prediction"
+    StandingPredictionListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/StandingPrediction"
+    StandingPredictionEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/StandingPrediction"
     PredictionSummaryEnvelope:
       type: object
       additionalProperties: false
@@ -1073,6 +1220,48 @@ components:
           type: integer
           format: int32
           example: 1
+        created_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T12:00:00Z
+        updated_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T12:30:00Z
+    StandingPrediction:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - user_id
+        - group_id
+        - team_ids
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          example: standing-prediction-id
+        pool_id:
+          type: string
+          example: pool-id
+        user_id:
+          type: string
+          example: user-id
+        group_id:
+          type: string
+          example: prediction-group-group-stage-group-a
+        team_ids:
+          type: array
+          minItems: 2
+          uniqueItems: true
+          items:
+            type: string
+          example:
+            - team-mexico
+            - team-canada
+            - team-usa
         created_at:
           type: string
           format: date-time

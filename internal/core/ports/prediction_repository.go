@@ -11,4 +11,6 @@ type PredictionRepository interface {
 	ListMatches(ctx context.Context, tournamentID string) ([]domain.Match, error)
 	Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error)
 	ListByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error)
+	UpsertStanding(ctx context.Context, prediction domain.StandingPrediction) (domain.StandingPrediction, error)
+	ListStandingsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.StandingPrediction, error)
 }

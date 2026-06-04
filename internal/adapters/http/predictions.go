@@ -13,6 +13,10 @@ type savePredictionRequest struct {
 	AwayScore *int `json:"away_score"`
 }
 
+type saveStandingPredictionRequest struct {
+	TeamIDs []string `json:"team_ids"`
+}
+
 func (a *API) savePrediction(w http.ResponseWriter, req *http.Request) {
 	user, ok := a.authenticatedUser(w, req)
 	if !ok {
@@ -46,6 +50,34 @@ func (a *API) savePrediction(w http.ResponseWriter, req *http.Request) {
 	})
 }
 
+func (a *API) saveStandingPrediction(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload saveStandingPredictionRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	prediction, err := a.predictions.SaveStandingPrediction(req.Context(), ports.SaveStandingPredictionInput{
+		PoolID:  req.PathValue("id"),
+		UserID:  user.ID,
+		GroupID: req.PathValue("group_id"),
+		TeamIDs: payload.TeamIDs,
+	})
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapStandingPrediction(prediction),
+	})
+}
+
 func (a *API) listPredictions(w http.ResponseWriter, req *http.Request) {
 	user, ok := a.authenticatedUser(w, req)
 	if !ok {
@@ -60,6 +92,23 @@ func (a *API) listPredictions(w http.ResponseWriter, req *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"data": mapPredictions(predictions),
+	})
+}
+
+func (a *API) listStandingPredictions(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	predictions, err := a.predictions.ListUserStandingPredictions(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapStandingPredictions(predictions),
 	})
 }
 

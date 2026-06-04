@@ -244,6 +244,124 @@ func TestPredictionRepositoryListByPoolUserErrors(t *testing.T) {
 	}
 }
 
+func TestPredictionRepositoryUpsertStandingMapsPrediction(t *testing.T) {
+	createdAt := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	updatedAt := createdAt.Add(time.Hour)
+	db := &fakePredictionQueryer{
+		row: predictionRow("standing-id", "pool-id", "user-id", "group-a", []string{"team-a", "team-b"}, createdAt, updatedAt),
+	}
+
+	prediction, err := NewPredictionRepository(db).UpsertStanding(context.Background(), domain.StandingPrediction{
+		PoolID:    "pool-id",
+		UserID:    "user-id",
+		GroupID:   "group-a",
+		TeamIDs:   []string{"team-a", "team-b"},
+		CreatedAt: createdAt,
+		UpdatedAt: updatedAt,
+	})
+	if err != nil {
+		t.Fatalf("UpsertStanding returned error: %v", err)
+	}
+
+	if !strings.Contains(db.rowQuery, "INSERT INTO standing_predictions") || len(db.rowArgs) != 6 {
+		t.Fatalf("UpsertStanding query = %q args = %#v", db.rowQuery, db.rowArgs)
+	}
+	if prediction.ID != "standing-id" || prediction.GroupID != "group-a" || len(prediction.TeamIDs) != 2 || prediction.TeamIDs[1] != "team-b" || !prediction.UpdatedAt.Equal(updatedAt) {
+		t.Fatalf("UpsertStanding returned unexpected prediction: %#v", prediction)
+	}
+}
+
+func TestPredictionRepositoryUpsertStandingErrors(t *testing.T) {
+	foreignKeyErr := &pgconn.PgError{Code: "23503"}
+	queryErr := errors.New("query failed")
+	tests := []struct {
+		name    string
+		rowErr  error
+		wantErr error
+	}{
+		{name: "foreign key", rowErr: foreignKeyErr, wantErr: domain.ErrInvalidInput},
+		{name: "query error", rowErr: queryErr, wantErr: queryErr},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := &fakePredictionQueryer{row: fakePredictionRow{err: tt.rowErr}}
+
+			_, err := NewPredictionRepository(db).UpsertStanding(context.Background(), domain.StandingPrediction{})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPredictionRepositoryListStandingsByPoolUserMapsRows(t *testing.T) {
+	createdAt := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	updatedAt := createdAt.Add(time.Hour)
+	rows := &fakePredictionRows{values: [][]any{
+		predictionValues("standing-1", "pool-id", "user-id", "group-a", []string{"team-a", "team-b"}, createdAt, updatedAt),
+		predictionValues("standing-2", "pool-id", "user-id", "group-b", []string{"team-c", "team-d"}, createdAt, updatedAt),
+	}}
+	db := &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: rows}}
+
+	predictions, err := NewPredictionRepository(db).ListStandingsByPoolUser(context.Background(), "pool-id", "user-id")
+	if err != nil {
+		t.Fatalf("ListStandingsByPoolUser returned error: %v", err)
+	}
+
+	if !rows.closed {
+		t.Fatal("ListStandingsByPoolUser should close rows")
+	}
+	if !strings.Contains(db.query, "FROM standing_predictions") || len(db.args) != 2 || db.args[0] != "pool-id" || db.args[1] != "user-id" {
+		t.Fatalf("ListStandingsByPoolUser query = %q args = %#v", db.query, db.args)
+	}
+	if len(predictions) != 2 || predictions[0].ID != "standing-1" || predictions[1].TeamIDs[1] != "team-d" {
+		t.Fatalf("ListStandingsByPoolUser returned unexpected predictions: %#v", predictions)
+	}
+}
+
+func TestPredictionRepositoryListStandingsByPoolUserErrors(t *testing.T) {
+	queryErr := errors.New("query failed")
+	scanErr := errors.New("scan failed")
+	rowsErr := errors.New("rows failed")
+	tests := []struct {
+		name    string
+		db      *fakePredictionQueryer
+		wantErr error
+	}{
+		{
+			name:    "query error",
+			db:      &fakePredictionQueryer{fakeQueryer: fakeQueryer{err: queryErr}},
+			wantErr: queryErr,
+		},
+		{
+			name: "scan error",
+			db: &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: &fakePredictionRows{
+				values:  [][]any{predictionValues("standing-1", "pool-id", "user-id", "group-a", []string{"team-a", "team-b"}, time.Now(), time.Now())},
+				scanErr: scanErr,
+			}}},
+			wantErr: scanErr,
+		},
+		{
+			name: "rows error",
+			db: &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: &fakePredictionRows{
+				values: [][]any{predictionValues("standing-1", "pool-id", "user-id", "group-a", []string{"team-a", "team-b"}, time.Now(), time.Now())},
+				err:    rowsErr,
+			}}},
+			wantErr: rowsErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewPredictionRepository(tt.db).ListStandingsByPoolUser(context.Background(), "pool-id", "user-id")
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 type fakePredictionQueryer struct {
 	fakeQueryer
 	rowQuery string
@@ -320,6 +438,8 @@ func assignPredictionValue(dest any, value any) {
 		*target = value.(string)
 	case *int:
 		*target = value.(int)
+	case *[]string:
+		*target = value.([]string)
 	case *time.Time:
 		*target = value.(time.Time)
 	case *sql.NullTime:

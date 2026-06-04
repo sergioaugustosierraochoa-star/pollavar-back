@@ -17,6 +17,16 @@ type predictionResponse struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+type standingPredictionResponse struct {
+	ID        string    `json:"id"`
+	PoolID    string    `json:"pool_id"`
+	UserID    string    `json:"user_id"`
+	GroupID   string    `json:"group_id"`
+	TeamIDs   []string  `json:"team_ids"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 type predictionSummaryResponse struct {
 	TotalMatches     int `json:"total_matches"`
 	PredictedMatches int `json:"predicted_matches"`
@@ -35,6 +45,15 @@ func mapPredictions(predictions []domain.Prediction) []predictionResponse {
 	return responses
 }
 
+func mapStandingPredictions(predictions []domain.StandingPrediction) []standingPredictionResponse {
+	responses := make([]standingPredictionResponse, 0, len(predictions))
+	for _, prediction := range predictions {
+		responses = append(responses, mapStandingPrediction(prediction))
+	}
+
+	return responses
+}
+
 func mapPrediction(prediction domain.Prediction) predictionResponse {
 	return predictionResponse{
 		ID:        prediction.ID,
@@ -43,6 +62,18 @@ func mapPrediction(prediction domain.Prediction) predictionResponse {
 		MatchID:   prediction.MatchID,
 		HomeScore: prediction.HomeScore,
 		AwayScore: prediction.AwayScore,
+		CreatedAt: prediction.CreatedAt,
+		UpdatedAt: prediction.UpdatedAt,
+	}
+}
+
+func mapStandingPrediction(prediction domain.StandingPrediction) standingPredictionResponse {
+	return standingPredictionResponse{
+		ID:        prediction.ID,
+		PoolID:    prediction.PoolID,
+		UserID:    prediction.UserID,
+		GroupID:   prediction.GroupID,
+		TeamIDs:   prediction.TeamIDs,
 		CreatedAt: prediction.CreatedAt,
 		UpdatedAt: prediction.UpdatedAt,
 	}

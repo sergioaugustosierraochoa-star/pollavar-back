@@ -20,6 +20,16 @@ type Prediction struct {
 	UpdatedAt time.Time
 }
 
+type StandingPrediction struct {
+	ID        string
+	PoolID    string
+	UserID    string
+	GroupID   string
+	TeamIDs   []string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
 type PredictionSummary struct {
 	TotalMatches     int
 	PredictedMatches int

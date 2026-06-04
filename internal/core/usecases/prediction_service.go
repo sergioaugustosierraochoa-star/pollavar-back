@@ -133,6 +133,53 @@ func (s PredictionService) GetPredictionSummary(ctx context.Context, poolID stri
 	}, nil
 }
 
+func (s PredictionService) SaveStandingPrediction(ctx context.Context, input ports.SaveStandingPredictionInput) (domain.StandingPrediction, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	groupID := strings.TrimSpace(input.GroupID)
+	teamIDs, ok := normalizeStandingTeamIDs(input.TeamIDs)
+	if poolID == "" || userID == "" || groupID == "" || !ok {
+		return domain.StandingPrediction{}, domain.ErrInvalidInput
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return domain.StandingPrediction{}, err
+	}
+	matches, err := s.predictions.ListMatches(ctx, pool.TournamentID)
+	if err != nil {
+		return domain.StandingPrediction{}, err
+	}
+	if !standingTeamIDsMatchGroup(matches, groupID, teamIDs) {
+		return domain.StandingPrediction{}, domain.ErrInvalidInput
+	}
+
+	now := s.now().UTC()
+	return s.predictions.UpsertStanding(ctx, domain.StandingPrediction{
+		PoolID:    pool.ID,
+		UserID:    userID,
+		GroupID:   groupID,
+		TeamIDs:   teamIDs,
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+}
+
+func (s PredictionService) ListUserStandingPredictions(ctx context.Context, poolID string, userID string) ([]domain.StandingPrediction, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.predictions.ListStandingsByPoolUser(ctx, pool.ID, normalizedUserID)
+}
+
 func isValidPredictionCloseHours(hours int) bool {
 	return hours >= 0 && hours <= domain.MaxPredictionCloseHoursBefore
 }
@@ -144,4 +191,99 @@ func isMatchPredictionClosed(match domain.Match, closeHours int, now time.Time) 
 
 	closesAt := match.StartsAt.Add(-time.Duration(closeHours) * time.Hour)
 	return !now.Before(closesAt)
+}
+
+func normalizeStandingTeamIDs(teamIDs []string) ([]string, bool) {
+	if len(teamIDs) < 2 || len(teamIDs) > 128 {
+		return nil, false
+	}
+
+	normalized := make([]string, 0, len(teamIDs))
+	seen := make(map[string]struct{}, len(teamIDs))
+	for _, teamID := range teamIDs {
+		trimmed := strings.TrimSpace(teamID)
+		if trimmed == "" {
+			return nil, false
+		}
+		if _, exists := seen[trimmed]; exists {
+			return nil, false
+		}
+		seen[trimmed] = struct{}{}
+		normalized = append(normalized, trimmed)
+	}
+
+	return normalized, true
+}
+
+func standingTeamIDsMatchGroup(matches []domain.Match, groupID string, teamIDs []string) bool {
+	validTeamIDs := make(map[string]struct{})
+	for _, match := range matches {
+		if standingPredictionGroupID(match) != groupID {
+			continue
+		}
+		addStandingTeamID(validTeamIDs, match.HomeTeam, match.HomeSlot)
+		addStandingTeamID(validTeamIDs, match.AwayTeam, match.AwaySlot)
+	}
+	if len(validTeamIDs) < 2 || len(validTeamIDs) != len(teamIDs) {
+		return false
+	}
+
+	for _, teamID := range teamIDs {
+		if _, exists := validTeamIDs[teamID]; !exists {
+			return false
+		}
+	}
+
+	return true
+}
+
+func addStandingTeamID(teamIDs map[string]struct{}, team domain.Team, slot string) {
+	teamID := standingTeamID(team, slot)
+	if teamID == "" {
+		return
+	}
+	teamIDs[teamID] = struct{}{}
+}
+
+func standingTeamID(team domain.Team, slot string) string {
+	if strings.TrimSpace(team.ID) != "" {
+		return strings.TrimSpace(team.ID)
+	}
+	return strings.TrimSpace(slot)
+}
+
+func standingPredictionGroupID(match domain.Match) string {
+	stageID := normalizeStandingGroupPart(match.StageID)
+	if stageID == "" {
+		stageID = "stage-pending"
+	}
+
+	groupValue := strings.TrimSpace(match.GroupID)
+	if groupValue == "" {
+		groupValue = strings.TrimSpace(match.GroupName)
+	}
+	if groupValue == "" {
+		groupValue = "general"
+	}
+
+	return "prediction-group-" + stageID + "-" + normalizeStandingGroupPart(groupValue)
+}
+
+func normalizeStandingGroupPart(value string) string {
+	var builder strings.Builder
+	lastWasSeparator := true
+	for _, char := range strings.ToLower(strings.TrimSpace(value)) {
+		isAlphaNumeric := (char >= 'a' && char <= 'z') || (char >= '0' && char <= '9')
+		if isAlphaNumeric {
+			builder.WriteRune(char)
+			lastWasSeparator = false
+			continue
+		}
+		if !lastWasSeparator {
+			builder.WriteByte('-')
+			lastWasSeparator = true
+		}
+	}
+
+	return strings.Trim(builder.String(), "-")
 }

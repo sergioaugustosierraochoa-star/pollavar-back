@@ -152,3 +152,91 @@ func TestPredictionRepositoryUpsertAndListErrors(t *testing.T) {
 		t.Fatalf("Upsert random error = %v, want random failed", err)
 	}
 }
+
+func TestPredictionRepositoryUpsertStandingAndListStandingsByPoolUser(t *testing.T) {
+	repository := NewPredictionRepository()
+	createdAt := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	updatedAt := createdAt.Add(time.Hour)
+
+	created, err := repository.UpsertStanding(context.Background(), domain.StandingPrediction{
+		PoolID:    " pool-id ",
+		UserID:    " user-id ",
+		GroupID:   " group-a ",
+		TeamIDs:   []string{"team-a", "team-b"},
+		CreatedAt: createdAt,
+		UpdatedAt: createdAt,
+	})
+	if err != nil {
+		t.Fatalf("UpsertStanding create returned error: %v", err)
+	}
+	if created.ID == "" || !created.CreatedAt.Equal(createdAt) {
+		t.Fatalf("UpsertStanding create returned unexpected prediction: %#v", created)
+	}
+
+	created.TeamIDs[0] = "mutated"
+	listedAfterMutation, err := repository.ListStandingsByPoolUser(context.Background(), "pool-id", "user-id")
+	if err != nil {
+		t.Fatalf("ListStandingsByPoolUser after mutation returned error: %v", err)
+	}
+	if listedAfterMutation[0].TeamIDs[0] != "team-a" {
+		t.Fatalf("standing team ids should be cloned, got %#v", listedAfterMutation[0].TeamIDs)
+	}
+
+	updated, err := repository.UpsertStanding(context.Background(), domain.StandingPrediction{
+		PoolID:    " pool-id ",
+		UserID:    " user-id ",
+		GroupID:   " group-a ",
+		TeamIDs:   []string{"team-b", "team-a"},
+		CreatedAt: updatedAt,
+		UpdatedAt: updatedAt,
+	})
+	if err != nil {
+		t.Fatalf("UpsertStanding update returned error: %v", err)
+	}
+	if updated.ID != listedAfterMutation[0].ID || !updated.CreatedAt.Equal(createdAt) || !updated.UpdatedAt.Equal(updatedAt) {
+		t.Fatalf("UpsertStanding update should preserve identity and creation date, got %#v", updated)
+	}
+
+	_, err = repository.UpsertStanding(context.Background(), domain.StandingPrediction{
+		PoolID:    "other-pool",
+		UserID:    "user-id",
+		GroupID:   "group-a",
+		TeamIDs:   []string{"team-a", "team-b"},
+		CreatedAt: createdAt,
+		UpdatedAt: createdAt,
+	})
+	if err != nil {
+		t.Fatalf("UpsertStanding other pool returned error: %v", err)
+	}
+
+	standings, err := repository.ListStandingsByPoolUser(context.Background(), " pool-id ", " user-id ")
+	if err != nil {
+		t.Fatalf("ListStandingsByPoolUser returned error: %v", err)
+	}
+	if len(standings) != 1 || standings[0].ID != created.ID || standings[0].TeamIDs[0] != "team-b" {
+		t.Fatalf("ListStandingsByPoolUser returned unexpected standings: %#v", standings)
+	}
+}
+
+func TestPredictionRepositoryUpsertStandingAndListStandingsErrors(t *testing.T) {
+	repository := NewPredictionRepository()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := repository.UpsertStanding(ctx, domain.StandingPrediction{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("UpsertStanding context error = %v", err)
+	}
+	if _, err := repository.ListStandingsByPoolUser(ctx, "pool-id", "user-id"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ListStandingsByPoolUser context error = %v", err)
+	}
+
+	previousReader := randomReader
+	randomReader = failingRandomReader{}
+	t.Cleanup(func() {
+		randomReader = previousReader
+	})
+
+	if _, err := repository.UpsertStanding(context.Background(), domain.StandingPrediction{PoolID: "pool-id", UserID: "user-id", GroupID: "group-a"}); err == nil || err.Error() != "random failed" {
+		t.Fatalf("UpsertStanding random error = %v, want random failed", err)
+	}
+}

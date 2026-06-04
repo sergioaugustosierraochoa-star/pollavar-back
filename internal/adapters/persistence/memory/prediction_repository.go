@@ -13,12 +13,14 @@ import (
 type PredictionRepository struct {
 	mu          sync.RWMutex
 	predictions map[string]domain.Prediction
+	standings   map[string]domain.StandingPrediction
 	matches     map[string]domain.Match
 }
 
 func NewPredictionRepository() *PredictionRepository {
 	repository := &PredictionRepository{
 		predictions: make(map[string]domain.Prediction),
+		standings:   make(map[string]domain.StandingPrediction),
 		matches:     make(map[string]domain.Match),
 	}
 	for _, match := range worldCup2026Matches() {
@@ -119,6 +121,54 @@ func (r *PredictionRepository) ListByPoolUser(ctx context.Context, poolID string
 	return slices.Clone(predictions), nil
 }
 
+func (r *PredictionRepository) UpsertStanding(ctx context.Context, prediction domain.StandingPrediction) (domain.StandingPrediction, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.StandingPrediction{}, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	key := standingPredictionKey(prediction.PoolID, prediction.UserID, prediction.GroupID)
+	existing, exists := r.standings[key]
+	if exists {
+		prediction.ID = existing.ID
+		prediction.CreatedAt = existing.CreatedAt
+	} else {
+		id, err := newID()
+		if err != nil {
+			return domain.StandingPrediction{}, err
+		}
+		prediction.ID = id
+	}
+	prediction.TeamIDs = slices.Clone(prediction.TeamIDs)
+	r.standings[key] = prediction
+
+	return cloneStandingPrediction(prediction), nil
+}
+
+func (r *PredictionRepository) ListStandingsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.StandingPrediction, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	standings := make([]domain.StandingPrediction, 0)
+	prefix := standingPredictionKeyPrefix(poolID, userID)
+	for key, prediction := range r.standings {
+		if strings.HasPrefix(key, prefix) {
+			standings = append(standings, cloneStandingPrediction(prediction))
+		}
+	}
+	sort.Slice(standings, func(i int, j int) bool {
+		return standings[i].GroupID < standings[j].GroupID
+	})
+
+	return standings, nil
+}
+
 func matchKey(tournamentID string, matchID string) string {
 	return strings.TrimSpace(tournamentID) + ":" + strings.TrimSpace(matchID)
 }
@@ -129,4 +179,17 @@ func predictionKey(poolID string, userID string, matchID string) string {
 
 func predictionKeyPrefix(poolID string, userID string) string {
 	return strings.TrimSpace(poolID) + ":" + strings.TrimSpace(userID) + ":"
+}
+
+func standingPredictionKey(poolID string, userID string, groupID string) string {
+	return standingPredictionKeyPrefix(poolID, userID) + strings.TrimSpace(groupID)
+}
+
+func standingPredictionKeyPrefix(poolID string, userID string) string {
+	return predictionKeyPrefix(poolID, userID)
+}
+
+func cloneStandingPrediction(prediction domain.StandingPrediction) domain.StandingPrediction {
+	prediction.TeamIDs = slices.Clone(prediction.TeamIDs)
+	return prediction
 }

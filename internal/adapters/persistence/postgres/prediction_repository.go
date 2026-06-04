@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 
 	"pollavar-back/internal/core/domain"
 
@@ -90,10 +91,57 @@ func (r PredictionRepository) ListByPoolUser(ctx context.Context, poolID string,
 	return predictions, nil
 }
 
+func (r PredictionRepository) UpsertStanding(ctx context.Context, prediction domain.StandingPrediction) (domain.StandingPrediction, error) {
+	savedPrediction, err := scanStandingPrediction(r.db.QueryRow(ctx, upsertStandingPredictionQuery,
+		prediction.PoolID,
+		prediction.UserID,
+		prediction.GroupID,
+		prediction.TeamIDs,
+		prediction.CreatedAt,
+		prediction.UpdatedAt,
+	))
+	if err != nil {
+		return domain.StandingPrediction{}, mapPredictionWriteError(err)
+	}
+
+	return savedPrediction, nil
+}
+
+func (r PredictionRepository) ListStandingsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.StandingPrediction, error) {
+	rows, err := r.db.Query(ctx, standingPredictionsByPoolUserQuery, poolID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	predictions, err := scanStandingPredictions(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return predictions, nil
+}
+
 func scanPredictions(rows Rows) ([]domain.Prediction, error) {
 	predictions := make([]domain.Prediction, 0)
 	for rows.Next() {
 		prediction, err := scanPrediction(rows)
+		if err != nil {
+			return nil, err
+		}
+		predictions = append(predictions, prediction)
+	}
+
+	return predictions, nil
+}
+
+func scanStandingPredictions(rows Rows) ([]domain.StandingPrediction, error) {
+	predictions := make([]domain.StandingPrediction, 0)
+	for rows.Next() {
+		prediction, err := scanStandingPrediction(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -131,6 +179,26 @@ func scanPrediction(row Row) (domain.Prediction, error) {
 	if err != nil {
 		return domain.Prediction{}, err
 	}
+
+	return prediction, nil
+}
+
+func scanStandingPrediction(row Row) (domain.StandingPrediction, error) {
+	var prediction domain.StandingPrediction
+	var teamIDs []string
+	err := row.Scan(
+		&prediction.ID,
+		&prediction.PoolID,
+		&prediction.UserID,
+		&prediction.GroupID,
+		&teamIDs,
+		&prediction.CreatedAt,
+		&prediction.UpdatedAt,
+	)
+	if err != nil {
+		return domain.StandingPrediction{}, err
+	}
+	prediction.TeamIDs = slices.Clone(teamIDs)
 
 	return prediction, nil
 }
@@ -207,6 +275,16 @@ const predictionRowFields = `
     match_id::text,
     home_score,
     away_score,
+    created_at,
+    updated_at
+`
+
+const standingPredictionRowFields = `
+    id::text,
+    pool_id::text,
+    user_id::text,
+    group_id,
+    team_ids,
     created_at,
     updated_at
 `
@@ -301,4 +379,35 @@ FROM predictions p
 JOIN matches m ON m.id = p.match_id
 WHERE p.pool_id = $1 AND p.user_id = $2
 ORDER BY m.match_number NULLS LAST, p.updated_at DESC
+`
+
+const upsertStandingPredictionQuery = `
+INSERT INTO standing_predictions (
+    pool_id,
+    user_id,
+    group_id,
+    team_ids,
+    created_at,
+    updated_at
+)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (pool_id, user_id, group_id) DO UPDATE
+SET
+    team_ids = EXCLUDED.team_ids,
+    updated_at = EXCLUDED.updated_at
+RETURNING` + standingPredictionRowFields + `
+`
+
+const standingPredictionsByPoolUserQuery = `
+SELECT
+    id::text,
+    pool_id::text,
+    user_id::text,
+    group_id,
+    team_ids,
+    created_at,
+    updated_at
+FROM standing_predictions
+WHERE pool_id = $1 AND user_id = $2
+ORDER BY group_id
 `
