@@ -154,6 +154,42 @@ func (r PredictionRepository) ListPointTotalsByPoolUser(ctx context.Context, poo
 	return totals, nil
 }
 
+func (r PredictionRepository) ListPointTotalsByPool(ctx context.Context, poolID string) ([]domain.UserPointTotal, error) {
+	rows, err := r.db.Query(ctx, pointTotalsByPoolQuery, poolID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	totals, err := scanUserPointTotals(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return totals, nil
+}
+
+func (r PredictionRepository) ListPointEventDetailsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.PointEventDetail, error) {
+	rows, err := r.db.Query(ctx, pointEventDetailsByPoolUserQuery, poolID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	details, err := scanPointEventDetails(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return details, nil
+}
+
 func (r PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent) (domain.MatchResult, error) {
 	userIDs, predictionIDs, ruleCodes, points, explanations := splitPointEvents(events)
 	tx, err := r.db.Begin(ctx)
@@ -267,6 +303,32 @@ func scanPredictionPointTotals(rows Rows) ([]domain.PredictionPointTotal, error)
 	return totals, nil
 }
 
+func scanUserPointTotals(rows Rows) ([]domain.UserPointTotal, error) {
+	totals := make([]domain.UserPointTotal, 0)
+	for rows.Next() {
+		total, err := scanUserPointTotal(rows)
+		if err != nil {
+			return nil, err
+		}
+		totals = append(totals, total)
+	}
+
+	return totals, nil
+}
+
+func scanPointEventDetails(rows Rows) ([]domain.PointEventDetail, error) {
+	details := make([]domain.PointEventDetail, 0)
+	for rows.Next() {
+		detail, err := scanPointEventDetail(rows)
+		if err != nil {
+			return nil, err
+		}
+		details = append(details, detail)
+	}
+
+	return details, nil
+}
+
 func scanPredictions(rows Rows) ([]domain.Prediction, error) {
 	predictions := make([]domain.Prediction, 0)
 	for rows.Next() {
@@ -354,6 +416,46 @@ func scanPredictionPointTotal(row Row) (domain.PredictionPointTotal, error) {
 	}
 
 	return total, nil
+}
+
+func scanUserPointTotal(row Row) (domain.UserPointTotal, error) {
+	var total domain.UserPointTotal
+	err := row.Scan(
+		&total.UserID,
+		&total.Points,
+		&total.EventCount,
+	)
+	if err != nil {
+		return domain.UserPointTotal{}, err
+	}
+
+	return total, nil
+}
+
+func scanPointEventDetail(row Row) (domain.PointEventDetail, error) {
+	var detail domain.PointEventDetail
+	var predictionID sql.NullString
+	var matchID sql.NullString
+	var matchNumber sql.NullInt64
+	err := row.Scan(
+		&detail.PoolID,
+		&detail.UserID,
+		&predictionID,
+		&matchID,
+		&matchNumber,
+		&detail.RuleCode,
+		&detail.Points,
+		&detail.Explanation,
+		&detail.CreatedAt,
+	)
+	if err != nil {
+		return domain.PointEventDetail{}, err
+	}
+	detail.PredictionID = stringValue(predictionID)
+	detail.MatchID = stringValue(matchID)
+	detail.MatchNumber = intValue(matchNumber)
+
+	return detail, nil
 }
 
 func scanStandingPrediction(row Row) (domain.StandingPrediction, error) {
@@ -608,6 +710,35 @@ SELECT
 FROM point_events
 WHERE pool_id = $1 AND user_id = $2 AND prediction_id IS NOT NULL
 GROUP BY prediction_id
+`
+
+const pointTotalsByPoolQuery = `
+SELECT
+    user_id::text,
+    COALESCE(SUM(points), 0)::int,
+    COUNT(*)::int
+FROM point_events
+WHERE pool_id = $1
+GROUP BY user_id
+ORDER BY COALESCE(SUM(points), 0) DESC, user_id
+`
+
+const pointEventDetailsByPoolUserQuery = `
+SELECT
+    pe.pool_id::text,
+    pe.user_id::text,
+    pe.prediction_id::text,
+    p.match_id::text,
+    m.match_number,
+    pe.rule_code,
+    pe.points,
+    pe.explanation,
+    pe.created_at
+FROM point_events pe
+LEFT JOIN predictions p ON p.id = pe.prediction_id AND p.pool_id = pe.pool_id AND p.user_id = pe.user_id
+LEFT JOIN matches m ON m.id = p.match_id
+WHERE pe.pool_id = $1 AND pe.user_id = $2
+ORDER BY m.match_number NULLS LAST, pe.created_at, pe.id
 `
 
 const upsertMatchResultQuery = `

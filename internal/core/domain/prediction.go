@@ -71,6 +71,31 @@ type PredictionPointTotal struct {
 	EventCount   int
 }
 
+type UserPointTotal struct {
+	UserID     string
+	Points     int
+	EventCount int
+}
+
+type RankingEntry struct {
+	Position    int
+	Participant PoolParticipant
+	Points      int
+	EventCount  int
+}
+
+type PointEventDetail struct {
+	PoolID       string
+	UserID       string
+	PredictionID string
+	MatchID      string
+	MatchNumber  int
+	RuleCode     string
+	Points       int
+	Explanation  string
+	CreatedAt    time.Time
+}
+
 type PredictionMatchStatus struct {
 	MatchID           string
 	PredictionID      string

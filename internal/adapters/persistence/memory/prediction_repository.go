@@ -205,6 +205,91 @@ func (r *PredictionRepository) ListPointTotalsByPoolUser(ctx context.Context, po
 	return totals, nil
 }
 
+func (r *PredictionRepository) ListPointTotalsByPool(ctx context.Context, poolID string) ([]domain.UserPointTotal, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	totalsByUser := make(map[string]domain.UserPointTotal)
+	for _, event := range r.pointEvents {
+		if event.PoolID != normalizedPoolID {
+			continue
+		}
+		total := totalsByUser[event.UserID]
+		total.UserID = event.UserID
+		total.Points += event.Points
+		total.EventCount++
+		totalsByUser[event.UserID] = total
+	}
+
+	totals := make([]domain.UserPointTotal, 0, len(totalsByUser))
+	for _, total := range totalsByUser {
+		totals = append(totals, total)
+	}
+	sort.Slice(totals, func(i int, j int) bool {
+		if totals[i].Points != totals[j].Points {
+			return totals[i].Points > totals[j].Points
+		}
+		return totals[i].UserID < totals[j].UserID
+	})
+
+	return totals, nil
+}
+
+func (r *PredictionRepository) ListPointEventDetailsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.PointEventDetail, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	details := make([]domain.PointEventDetail, 0)
+	for _, event := range r.pointEvents {
+		if event.PoolID != normalizedPoolID || event.UserID != normalizedUserID {
+			continue
+		}
+		detail := domain.PointEventDetail{
+			PoolID:       event.PoolID,
+			UserID:       event.UserID,
+			PredictionID: event.PredictionID,
+			RuleCode:     event.RuleCode,
+			Points:       event.Points,
+			Explanation:  event.Explanation,
+			CreatedAt:    event.CreatedAt,
+		}
+		if prediction, exists := r.predictionByIDForPoolUser(event.PredictionID, event.PoolID, event.UserID); exists {
+			detail.MatchID = prediction.MatchID
+			if match, exists := r.matchByID(prediction.MatchID); exists {
+				detail.MatchNumber = match.MatchNumber
+			}
+		}
+		details = append(details, detail)
+	}
+	sort.Slice(details, func(i int, j int) bool {
+		leftHasMatch := details[i].MatchNumber > 0
+		rightHasMatch := details[j].MatchNumber > 0
+		if leftHasMatch != rightHasMatch {
+			return leftHasMatch
+		}
+		if leftHasMatch && details[i].MatchNumber != details[j].MatchNumber {
+			return details[i].MatchNumber < details[j].MatchNumber
+		}
+		if !details[i].CreatedAt.Equal(details[j].CreatedAt) {
+			return details[i].CreatedAt.Before(details[j].CreatedAt)
+		}
+		return details[i].RuleCode < details[j].RuleCode
+	})
+
+	return details, nil
+}
+
 func (r *PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, _ string, events []domain.PointEvent) (domain.MatchResult, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.MatchResult{}, err
@@ -269,6 +354,26 @@ func (r *PredictionRepository) UpsertStanding(ctx context.Context, prediction do
 	r.standings[key] = prediction
 
 	return cloneStandingPrediction(prediction), nil
+}
+
+func (r *PredictionRepository) predictionByIDForPoolUser(predictionID string, poolID string, userID string) (domain.Prediction, bool) {
+	for _, prediction := range r.predictions {
+		if prediction.ID == predictionID && prediction.PoolID == poolID && prediction.UserID == userID {
+			return prediction, true
+		}
+	}
+
+	return domain.Prediction{}, false
+}
+
+func (r *PredictionRepository) matchByID(matchID string) (domain.Match, bool) {
+	for _, match := range r.matches {
+		if match.ID == matchID {
+			return match, true
+		}
+	}
+
+	return domain.Match{}, false
 }
 
 func (r *PredictionRepository) ListStandingsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.StandingPrediction, error) {

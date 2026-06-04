@@ -442,6 +442,107 @@ func TestPredictionRepositoryListPointTotalsByPoolUserErrors(t *testing.T) {
 	}
 }
 
+func TestPredictionRepositoryListPointTotalsByPoolMapsRows(t *testing.T) {
+	rows := &fakePredictionRows{values: [][]any{
+		predictionValues("user-1", 8, 2),
+		predictionValues("user-2", 5, 1),
+	}}
+	db := &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: rows}}
+
+	totals, err := NewPredictionRepository(db).ListPointTotalsByPool(context.Background(), "pool-id")
+	if err != nil {
+		t.Fatalf("ListPointTotalsByPool returned error: %v", err)
+	}
+
+	if !rows.closed {
+		t.Fatal("ListPointTotalsByPool should close rows")
+	}
+	if !strings.Contains(db.query, "GROUP BY user_id") || len(db.args) != 1 || db.args[0] != "pool-id" {
+		t.Fatalf("ListPointTotalsByPool query = %q args = %#v", db.query, db.args)
+	}
+	if len(totals) != 2 || totals[0].UserID != "user-1" || totals[0].Points != 8 || totals[1].EventCount != 1 {
+		t.Fatalf("ListPointTotalsByPool returned unexpected totals: %#v", totals)
+	}
+}
+
+func TestPredictionRepositoryListPointEventDetailsByPoolUserMapsRows(t *testing.T) {
+	createdAt := time.Date(2026, time.June, 11, 22, 0, 0, 0, time.UTC)
+	rows := &fakePredictionRows{values: [][]any{
+		predictionValues("pool-id", "user-id", "prediction-id", "match-id", int64(1), domain.ScoringRuleExactScore, 5, "Marcador exacto", createdAt),
+	}}
+	db := &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: rows}}
+
+	details, err := NewPredictionRepository(db).ListPointEventDetailsByPoolUser(context.Background(), "pool-id", "user-id")
+	if err != nil {
+		t.Fatalf("ListPointEventDetailsByPoolUser returned error: %v", err)
+	}
+
+	if !rows.closed {
+		t.Fatal("ListPointEventDetailsByPoolUser should close rows")
+	}
+	if !strings.Contains(db.query, "FROM point_events pe") ||
+		!strings.Contains(db.query, "LEFT JOIN predictions p ON p.id = pe.prediction_id AND p.pool_id = pe.pool_id AND p.user_id = pe.user_id") ||
+		len(db.args) != 2 ||
+		db.args[0] != "pool-id" ||
+		db.args[1] != "user-id" {
+		t.Fatalf("ListPointEventDetailsByPoolUser query = %q args = %#v", db.query, db.args)
+	}
+	if len(details) != 1 || details[0].PredictionID != "prediction-id" || details[0].MatchID != "match-id" || details[0].MatchNumber != 1 || details[0].Points != 5 {
+		t.Fatalf("ListPointEventDetailsByPoolUser returned unexpected details: %#v", details)
+	}
+}
+
+func TestPredictionRepositoryRankingQueriesErrors(t *testing.T) {
+	queryErr := errors.New("query failed")
+	scanErr := errors.New("scan failed")
+	rowsErr := errors.New("rows failed")
+	tests := []struct {
+		name string
+		call func(*fakePredictionQueryer) error
+		db   *fakePredictionQueryer
+	}{
+		{
+			name: "pool totals query error",
+			call: func(db *fakePredictionQueryer) error {
+				_, err := NewPredictionRepository(db).ListPointTotalsByPool(context.Background(), "pool-id")
+				return err
+			},
+			db: &fakePredictionQueryer{fakeQueryer: fakeQueryer{err: queryErr}},
+		},
+		{
+			name: "pool totals scan error",
+			call: func(db *fakePredictionQueryer) error {
+				_, err := NewPredictionRepository(db).ListPointTotalsByPool(context.Background(), "pool-id")
+				return err
+			},
+			db: &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: &fakePredictionRows{
+				values:  [][]any{predictionValues("user-id", 5, 1)},
+				scanErr: scanErr,
+			}}},
+		},
+		{
+			name: "point details rows error",
+			call: func(db *fakePredictionQueryer) error {
+				_, err := NewPredictionRepository(db).ListPointEventDetailsByPoolUser(context.Background(), "pool-id", "user-id")
+				return err
+			},
+			db: &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: &fakePredictionRows{
+				values: [][]any{predictionValues("pool-id", "user-id", "prediction-id", "match-id", int64(1), domain.ScoringRuleExactScore, 5, "Marcador exacto", time.Now())},
+				err:    rowsErr,
+			}}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.call(tt.db)
+			if err == nil {
+				t.Fatal("expected query error")
+			}
+		})
+	}
+}
+
 func TestPredictionRepositorySaveMatchResultWithPointEventsMapsResultAndEvents(t *testing.T) {
 	recordedAt := time.Date(2026, time.June, 11, 22, 0, 0, 0, time.UTC)
 	tx := &fakePredictionTx{

@@ -152,6 +152,12 @@ func TestPredictionRepositoryUpsertAndListErrors(t *testing.T) {
 	if _, err := repository.ListByPoolMatch(ctx, "pool-id", "match-id"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ListByPoolMatch context error = %v", err)
 	}
+	if _, err := repository.ListPointTotalsByPool(ctx, "pool-id"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ListPointTotalsByPool context error = %v", err)
+	}
+	if _, err := repository.ListPointEventDetailsByPoolUser(ctx, "pool-id", "user-id"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ListPointEventDetailsByPoolUser context error = %v", err)
+	}
 
 	previousReader := randomReader
 	randomReader = failingRandomReader{}
@@ -222,6 +228,20 @@ func TestPredictionRepositorySaveMatchResultWithPointEvents(t *testing.T) {
 	if len(totals) != 1 || totals[0].PredictionID != prediction.ID || totals[0].Points != 5 || totals[0].EventCount != 1 {
 		t.Fatalf("ListPointTotalsByPoolUser returned unexpected totals: %#v", totals)
 	}
+	poolTotals, err := repository.ListPointTotalsByPool(context.Background(), "pool-id")
+	if err != nil {
+		t.Fatalf("ListPointTotalsByPool returned error: %v", err)
+	}
+	if len(poolTotals) != 1 || poolTotals[0].UserID != "user-id" || poolTotals[0].Points != 5 || poolTotals[0].EventCount != 1 {
+		t.Fatalf("ListPointTotalsByPool returned unexpected totals: %#v", poolTotals)
+	}
+	details, err := repository.ListPointEventDetailsByPoolUser(context.Background(), "pool-id", "user-id")
+	if err != nil {
+		t.Fatalf("ListPointEventDetailsByPoolUser returned error: %v", err)
+	}
+	if len(details) != 1 || details[0].PredictionID != prediction.ID || details[0].MatchID != "fifa-world-cup-2026-match-001" || details[0].Points != 5 {
+		t.Fatalf("ListPointEventDetailsByPoolUser returned unexpected details: %#v", details)
+	}
 
 	_, err = repository.SaveMatchResultWithPointEvents(context.Background(), "pool-id", domain.MatchResult{
 		MatchID:      "fifa-world-cup-2026-match-001",
@@ -239,6 +259,46 @@ func TestPredictionRepositorySaveMatchResultWithPointEvents(t *testing.T) {
 	}
 	if len(totals) != 0 {
 		t.Fatalf("SaveMatchResultWithPointEvents should replace old point events, got %#v", totals)
+	}
+}
+
+func TestPredictionRepositoryPointDetailsDoNotResolveForeignPrediction(t *testing.T) {
+	repository := NewPredictionRepository()
+	now := time.Date(2026, time.June, 11, 22, 0, 0, 0, time.UTC)
+	foreignPrediction, err := repository.Upsert(context.Background(), domain.Prediction{
+		PoolID:    "other-pool",
+		UserID:    "other-user",
+		MatchID:   "fifa-world-cup-2026-match-001",
+		HomeScore: 2,
+		AwayScore: 1,
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("Upsert returned error: %v", err)
+	}
+
+	repository.pointEvents = []domain.PointEvent{
+		{
+			PoolID:       "pool-id",
+			UserID:       "user-id",
+			PredictionID: foreignPrediction.ID,
+			RuleCode:     domain.ScoringRuleExactScore,
+			Points:       5,
+			Explanation:  "Evento inconsistente",
+			CreatedAt:    now,
+		},
+	}
+
+	details, err := repository.ListPointEventDetailsByPoolUser(context.Background(), "pool-id", "user-id")
+	if err != nil {
+		t.Fatalf("ListPointEventDetailsByPoolUser returned error: %v", err)
+	}
+	if len(details) != 1 {
+		t.Fatalf("details length = %d, want 1: %#v", len(details), details)
+	}
+	if details[0].PredictionID != foreignPrediction.ID || details[0].MatchID != "" || details[0].MatchNumber != 0 {
+		t.Fatalf("point detail should not resolve foreign prediction match data: %#v", details[0])
 	}
 }
 

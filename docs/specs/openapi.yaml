@@ -625,6 +625,100 @@ paths:
                 code: pool_not_found
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/ranking:
+    get:
+      tags:
+        - Predictions
+      summary: Lista el ranking general de participantes de la polla.
+      operationId: listPoolRanking
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Ranking general de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RankingListEnvelope"
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/ranking/{user_id}/points:
+    get:
+      tags:
+        - Predictions
+      summary: Lista el detalle explicable de puntos de un participante.
+      operationId: listUserPointDetails
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+        - name: user_id
+          in: path
+          required: true
+          description: ID del participante dentro de la polla.
+          schema:
+            type: string
+          example: user-id
+      responses:
+        "200":
+          description: Detalle de puntos del participante.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PointEventDetailListEnvelope"
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla o participante no encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                pool:
+                  value:
+                    code: pool_not_found
+                user:
+                  value:
+                    code: user_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/predictions/{match_id}:
     put:
       tags:
@@ -1452,6 +1546,26 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PredictionMatchStatus"
+    RankingListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/RankingEntry"
+    PointEventDetailListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/PointEventDetail"
     PredictionSummary:
       type: object
       additionalProperties: false
@@ -1576,6 +1690,105 @@ components:
           nullable: true
           allOf:
             - $ref: "#/components/schemas/MatchResult"
+    RankingEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - position
+        - user_id
+        - user_name
+        - username
+        - points
+        - event_count
+        - payment_status
+        - prize_eligible
+        - participant
+      properties:
+        position:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        user_id:
+          type: string
+          example: user-id
+        user_name:
+          type: string
+          example: Sergio Sierra
+        username:
+          type: string
+          example: ssierraburit
+        points:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 18
+        event_count:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 4
+        payment_status:
+          type: string
+          enum:
+            - pending
+            - confirmed
+            - rejected
+          example: confirmed
+        prize_eligible:
+          type: boolean
+          example: true
+        participant:
+          $ref: "#/components/schemas/PoolParticipant"
+    PointEventDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - pool_id
+        - user_id
+        - prediction_id
+        - match_id
+        - match_number
+        - rule_code
+        - points
+        - explanation
+        - created_at
+      properties:
+        pool_id:
+          type: string
+          example: pool-id
+        user_id:
+          type: string
+          example: user-id
+        prediction_id:
+          type: string
+          example: prediction-id
+        match_id:
+          type: string
+          example: fifa-world-cup-2026-match-001
+        match_number:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 1
+        rule_code:
+          type: string
+          enum:
+            - exact_score
+            - match_result
+          example: exact_score
+        points:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 5
+        explanation:
+          type: string
+          example: Marcador exacto acertado
+        created_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T22:00:00Z
     ScoringRule:
       type: object
       additionalProperties: false

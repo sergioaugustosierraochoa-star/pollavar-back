@@ -53,6 +53,8 @@ type predictionRepositoryStub struct {
 	list           func(context.Context, string, string) ([]domain.Prediction, error)
 	listByMatch    func(context.Context, string, string) ([]domain.Prediction, error)
 	pointTotals    func(context.Context, string, string) ([]domain.PredictionPointTotal, error)
+	poolTotals     func(context.Context, string) ([]domain.UserPointTotal, error)
+	pointDetails   func(context.Context, string, string) ([]domain.PointEventDetail, error)
 	saveResult     func(context.Context, string, domain.MatchResult, string, []domain.PointEvent) (domain.MatchResult, error)
 	upsertStanding func(context.Context, domain.StandingPrediction) (domain.StandingPrediction, error)
 	listStandings  func(context.Context, string, string) ([]domain.StandingPrediction, error)
@@ -105,6 +107,20 @@ func (s predictionRepositoryStub) ListPointTotalsByPoolUser(ctx context.Context,
 		return []domain.PredictionPointTotal{}, nil
 	}
 	return s.pointTotals(ctx, poolID, userID)
+}
+
+func (s predictionRepositoryStub) ListPointTotalsByPool(ctx context.Context, poolID string) ([]domain.UserPointTotal, error) {
+	if s.poolTotals == nil {
+		return []domain.UserPointTotal{}, nil
+	}
+	return s.poolTotals(ctx, poolID)
+}
+
+func (s predictionRepositoryStub) ListPointEventDetailsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.PointEventDetail, error) {
+	if s.pointDetails == nil {
+		return []domain.PointEventDetail{}, nil
+	}
+	return s.pointDetails(ctx, poolID, userID)
 }
 
 func (s predictionRepositoryStub) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent) (domain.MatchResult, error) {
@@ -909,6 +925,117 @@ func TestPredictionServiceListUserPredictionStatusesErrors(t *testing.T) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestPredictionServiceListPoolRanking(t *testing.T) {
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, poolID string, userID string) (domain.Pool, error) {
+			if poolID != "pool-id" || userID != "viewer-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/viewer-id", poolID, userID)
+			}
+			return domain.Pool{
+				ID: "pool-id",
+				Participants: []domain.PoolParticipant{
+					{UserID: "user-a", Username: "ana"},
+					{UserID: "user-b", Username: "ben"},
+					{UserID: "user-c", Username: "cam"},
+				},
+			}, nil
+		},
+	}, predictionRepositoryStub{
+		poolTotals: func(_ context.Context, poolID string) ([]domain.UserPointTotal, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListPointTotalsByPool = %q, want pool-id", poolID)
+			}
+			return []domain.UserPointTotal{
+				{UserID: "user-b", Points: 8, EventCount: 2},
+				{UserID: "user-a", Points: 8, EventCount: 1},
+				{UserID: "user-c", Points: 0, EventCount: 0},
+			}, nil
+		},
+	})
+
+	ranking, err := service.ListPoolRanking(context.Background(), " pool-id ", " viewer-id ")
+	if err != nil {
+		t.Fatalf("ListPoolRanking returned error: %v", err)
+	}
+	if len(ranking) != 3 {
+		t.Fatalf("ranking length = %d, want 3: %#v", len(ranking), ranking)
+	}
+	if ranking[0].Participant.UserID != "user-a" || ranking[0].Position != 1 || ranking[0].Points != 8 {
+		t.Fatalf("unexpected first ranking entry: %#v", ranking[0])
+	}
+	if ranking[1].Participant.UserID != "user-b" || ranking[1].Position != 1 || ranking[1].EventCount != 2 {
+		t.Fatalf("unexpected second ranking entry: %#v", ranking[1])
+	}
+	if ranking[2].Participant.UserID != "user-c" || ranking[2].Position != 3 || ranking[2].Points != 0 {
+		t.Fatalf("unexpected third ranking entry: %#v", ranking[2])
+	}
+}
+
+func TestPredictionServiceListUserPointDetails(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 22, 0, 0, 0, time.UTC)
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, poolID string, userID string) (domain.Pool, error) {
+			if poolID != "pool-id" || userID != "viewer-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/viewer-id", poolID, userID)
+			}
+			return domain.Pool{
+				ID: "pool-id",
+				Participants: []domain.PoolParticipant{
+					{UserID: "viewer-id"},
+					{UserID: "target-id"},
+				},
+			}, nil
+		},
+	}, predictionRepositoryStub{
+		pointDetails: func(_ context.Context, poolID string, userID string) ([]domain.PointEventDetail, error) {
+			if poolID != "pool-id" || userID != "target-id" {
+				t.Fatalf("ListPointEventDetailsByPoolUser = %q/%q, want pool-id/target-id", poolID, userID)
+			}
+			return []domain.PointEventDetail{{UserID: userID, MatchID: "match-id", RuleCode: domain.ScoringRuleExactScore, Points: 5, CreatedAt: now}}, nil
+		},
+	})
+
+	details, err := service.ListUserPointDetails(context.Background(), " pool-id ", " viewer-id ", " target-id ")
+	if err != nil {
+		t.Fatalf("ListUserPointDetails returned error: %v", err)
+	}
+	if len(details) != 1 || details[0].MatchID != "match-id" || details[0].Points != 5 {
+		t.Fatalf("unexpected point details: %#v", details)
+	}
+}
+
+func TestPredictionServiceRankingErrors(t *testing.T) {
+	repositoryErr := errors.New("repository failed")
+	_, err := NewPredictionService(predictionPoolRepositoryStub{}, predictionRepositoryStub{}).ListPoolRanking(context.Background(), "", "user-id")
+	if !errors.Is(err, domain.ErrUnauthorized) {
+		t.Fatalf("blank ranking input error = %v, want ErrUnauthorized", err)
+	}
+
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{ID: "pool-id"}, nil
+		},
+	}, predictionRepositoryStub{
+		poolTotals: func(context.Context, string) ([]domain.UserPointTotal, error) {
+			return nil, repositoryErr
+		},
+	})
+	_, err = service.ListPoolRanking(context.Background(), "pool-id", "user-id")
+	if !errors.Is(err, repositoryErr) {
+		t.Fatalf("ranking repository error = %v, want %v", err, repositoryErr)
+	}
+
+	service = NewPredictionService(predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{ID: "pool-id", Participants: []domain.PoolParticipant{{UserID: "viewer-id"}}}, nil
+		},
+	}, predictionRepositoryStub{})
+	_, err = service.ListUserPointDetails(context.Background(), "pool-id", "viewer-id", "missing-id")
+	if !errors.Is(err, domain.ErrUserNotFound) {
+		t.Fatalf("missing target error = %v, want ErrUserNotFound", err)
 	}
 }
 

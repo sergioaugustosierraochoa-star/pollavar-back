@@ -57,6 +57,30 @@ type predictionMatchStatusResponse struct {
 	OfficialResult    *matchResultResponse `json:"official_result,omitempty"`
 }
 
+type rankingEntryResponse struct {
+	Position      int                     `json:"position"`
+	UserID        string                  `json:"user_id"`
+	UserName      string                  `json:"user_name"`
+	Username      string                  `json:"username"`
+	Points        int                     `json:"points"`
+	EventCount    int                     `json:"event_count"`
+	PaymentStatus string                  `json:"payment_status"`
+	PrizeEligible bool                    `json:"prize_eligible"`
+	Participant   poolParticipantResponse `json:"participant"`
+}
+
+type pointEventDetailResponse struct {
+	PoolID       string    `json:"pool_id"`
+	UserID       string    `json:"user_id"`
+	PredictionID string    `json:"prediction_id"`
+	MatchID      string    `json:"match_id"`
+	MatchNumber  int       `json:"match_number"`
+	RuleCode     string    `json:"rule_code"`
+	Points       int       `json:"points"`
+	Explanation  string    `json:"explanation"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
 func mapPredictions(predictions []domain.Prediction) []predictionResponse {
 	responses := make([]predictionResponse, 0, len(predictions))
 	for _, prediction := range predictions {
@@ -84,6 +108,24 @@ func mapPredictionMatchStatuses(statuses []domain.PredictionMatchStatus) []predi
 	return responses
 }
 
+func mapRankingEntries(entries []domain.RankingEntry) []rankingEntryResponse {
+	responses := make([]rankingEntryResponse, 0, len(entries))
+	for _, entry := range entries {
+		responses = append(responses, mapRankingEntry(entry))
+	}
+
+	return responses
+}
+
+func mapPointEventDetails(details []domain.PointEventDetail) []pointEventDetailResponse {
+	responses := make([]pointEventDetailResponse, 0, len(details))
+	for _, detail := range details {
+		responses = append(responses, mapPointEventDetail(detail))
+	}
+
+	return responses
+}
+
 func mapPrediction(prediction domain.Prediction) predictionResponse {
 	return predictionResponse{
 		ID:        prediction.ID,
@@ -94,6 +136,35 @@ func mapPrediction(prediction domain.Prediction) predictionResponse {
 		AwayScore: prediction.AwayScore,
 		CreatedAt: prediction.CreatedAt,
 		UpdatedAt: prediction.UpdatedAt,
+	}
+}
+
+func mapRankingEntry(entry domain.RankingEntry) rankingEntryResponse {
+	participant := mapPoolParticipant(entry.Participant)
+	return rankingEntryResponse{
+		Position:      entry.Position,
+		UserID:        participant.UserID,
+		UserName:      participant.UserName,
+		Username:      participant.Username,
+		Points:        entry.Points,
+		EventCount:    entry.EventCount,
+		PaymentStatus: participant.PaymentStatus,
+		PrizeEligible: participant.PrizeEligible,
+		Participant:   participant,
+	}
+}
+
+func mapPointEventDetail(detail domain.PointEventDetail) pointEventDetailResponse {
+	return pointEventDetailResponse{
+		PoolID:       detail.PoolID,
+		UserID:       detail.UserID,
+		PredictionID: detail.PredictionID,
+		MatchID:      detail.MatchID,
+		MatchNumber:  detail.MatchNumber,
+		RuleCode:     detail.RuleCode,
+		Points:       detail.Points,
+		Explanation:  detail.Explanation,
+		CreatedAt:    detail.CreatedAt,
 	}
 }
 

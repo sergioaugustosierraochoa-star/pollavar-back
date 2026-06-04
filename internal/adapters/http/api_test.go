@@ -118,6 +118,8 @@ type predictionUseCaseStub struct {
 	list          func(context.Context, string, string) ([]domain.Prediction, error)
 	summary       func(context.Context, string, string) (domain.PredictionSummary, error)
 	statuses      func(context.Context, string, string) ([]domain.PredictionMatchStatus, error)
+	ranking       func(context.Context, string, string) ([]domain.RankingEntry, error)
+	pointDetails  func(context.Context, string, string, string) ([]domain.PointEventDetail, error)
 	saveStanding  func(context.Context, ports.SaveStandingPredictionInput) (domain.StandingPrediction, error)
 	listStandings func(context.Context, string, string) ([]domain.StandingPrediction, error)
 }
@@ -157,6 +159,20 @@ func (s predictionUseCaseStub) ListUserPredictionStatuses(ctx context.Context, p
 	return s.statuses(ctx, poolID, userID)
 }
 
+func (s predictionUseCaseStub) ListPoolRanking(ctx context.Context, poolID string, userID string) ([]domain.RankingEntry, error) {
+	if s.ranking == nil {
+		return nil, errors.New("unexpected ranking")
+	}
+	return s.ranking(ctx, poolID, userID)
+}
+
+func (s predictionUseCaseStub) ListUserPointDetails(ctx context.Context, poolID string, userID string, targetUserID string) ([]domain.PointEventDetail, error) {
+	if s.pointDetails == nil {
+		return nil, errors.New("unexpected point details")
+	}
+	return s.pointDetails(ctx, poolID, userID, targetUserID)
+}
+
 func (s predictionUseCaseStub) SaveStandingPrediction(ctx context.Context, input ports.SaveStandingPredictionInput) (domain.StandingPrediction, error) {
 	if s.saveStanding == nil {
 		return domain.StandingPrediction{}, errors.New("unexpected save standing prediction")
@@ -192,6 +208,11 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var summaryUserID string
 	var statusesPoolID string
 	var statusesUserID string
+	var rankingPoolID string
+	var rankingUserID string
+	var pointDetailsPoolID string
+	var pointDetailsUserID string
+	var pointDetailsTargetUserID string
 	var saveStandingPredictionInput ports.SaveStandingPredictionInput
 	var listStandingPredictionsPoolID string
 	var listStandingPredictionsUserID string
@@ -270,6 +291,17 @@ func TestAPISuccessRoutes(t *testing.T) {
 			statusesUserID = userID
 			return []domain.PredictionMatchStatus{testPredictionMatchStatus(now)}, nil
 		},
+		ranking: func(_ context.Context, poolID string, userID string) ([]domain.RankingEntry, error) {
+			rankingPoolID = poolID
+			rankingUserID = userID
+			return []domain.RankingEntry{testRankingEntry(now)}, nil
+		},
+		pointDetails: func(_ context.Context, poolID string, userID string, targetUserID string) ([]domain.PointEventDetail, error) {
+			pointDetailsPoolID = poolID
+			pointDetailsUserID = userID
+			pointDetailsTargetUserID = targetUserID
+			return []domain.PointEventDetail{testPointEventDetail(now)}, nil
+		},
 		saveStanding: func(_ context.Context, input ports.SaveStandingPredictionInput) (domain.StandingPrediction, error) {
 			saveStandingPredictionInput = input
 			return testStandingPrediction(now), nil
@@ -299,6 +331,8 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions/summary", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions/statuses", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/ranking", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/ranking/user-id/points", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/standing-predictions/group-a", `{"team_ids":["team-mexico","team-canada"]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/standing-predictions", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 
@@ -352,6 +386,12 @@ func TestAPISuccessRoutes(t *testing.T) {
 	}
 	if statusesPoolID != "pool-id" || statusesUserID != "user-id" {
 		t.Fatalf("prediction statuses input = %q/%q, want pool-id/user-id", statusesPoolID, statusesUserID)
+	}
+	if rankingPoolID != "pool-id" || rankingUserID != "user-id" {
+		t.Fatalf("ranking input = %q/%q, want pool-id/user-id", rankingPoolID, rankingUserID)
+	}
+	if pointDetailsPoolID != "pool-id" || pointDetailsUserID != "user-id" || pointDetailsTargetUserID != "user-id" {
+		t.Fatalf("point details input = %q/%q/%q, want pool-id/user-id/user-id", pointDetailsPoolID, pointDetailsUserID, pointDetailsTargetUserID)
 	}
 	if saveStandingPredictionInput.PoolID != "pool-id" || saveStandingPredictionInput.UserID != "user-id" || saveStandingPredictionInput.GroupID != "group-a" {
 		t.Fatalf("save standing prediction input not forwarded: %#v", saveStandingPredictionInput)
@@ -546,6 +586,8 @@ func TestAPIErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions/summary", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions/statuses", "", nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/ranking", "", nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/ranking/user-id/points", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/standing-predictions/group-a", `{"team_ids":["team-a","team-b"]}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/standing-predictions", "", nil, http.StatusUnauthorized)
 }
@@ -604,6 +646,12 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 		statuses: func(context.Context, string, string) ([]domain.PredictionMatchStatus, error) {
 			return nil, domain.ErrPoolNotFound
 		},
+		ranking: func(context.Context, string, string) ([]domain.RankingEntry, error) {
+			return nil, domain.ErrPoolNotFound
+		},
+		pointDetails: func(context.Context, string, string, string) ([]domain.PointEventDetail, error) {
+			return nil, domain.ErrUserNotFound
+		},
 		saveStanding: func(_ context.Context, input ports.SaveStandingPredictionInput) (domain.StandingPrediction, error) {
 			if len(input.TeamIDs) < 2 {
 				return domain.StandingPrediction{}, domain.ErrInvalidInput
@@ -635,6 +683,8 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions/summary", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/predictions/statuses", "", headers, http.StatusNotFound)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/ranking", "", headers, http.StatusNotFound)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/ranking/user-id/points", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/standing-predictions/group-a", "{", headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/standing-predictions/group-a", `{"team_ids":["team-a"]}`, headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/standing-predictions/group-a", `{"team_ids":["team-a","team-b"]}`, headers, http.StatusNotFound)
@@ -694,6 +744,7 @@ func TestWritePredictionError(t *testing.T) {
 		{err: domain.ErrUnauthorized, status: http.StatusUnauthorized, code: "unauthorized"},
 		{err: domain.ErrPoolNotFound, status: http.StatusNotFound, code: "pool_not_found"},
 		{err: domain.ErrMatchNotFound, status: http.StatusNotFound, code: "match_not_found"},
+		{err: domain.ErrUserNotFound, status: http.StatusNotFound, code: "user_not_found"},
 		{err: domain.ErrPredictionClosed, status: http.StatusConflict, code: "prediction_closed"},
 		{err: domain.ErrPredictionStillOpen, status: http.StatusConflict, code: "prediction_open"},
 		{err: errors.New("other"), status: http.StatusInternalServerError, code: "internal_error"},
@@ -971,6 +1022,39 @@ func testMatchResult(now time.Time) domain.MatchResult {
 		AwayScore:    1,
 		ResultStatus: "final",
 		RecordedAt:   now,
+	}
+}
+
+func testRankingEntry(now time.Time) domain.RankingEntry {
+	return domain.RankingEntry{
+		Position: 1,
+		Participant: domain.PoolParticipant{
+			ID:            "participant-id",
+			PoolID:        "pool-id",
+			UserID:        "user-id",
+			UserName:      "Admin",
+			Username:      "admin",
+			Role:          domain.PoolParticipantRoleAdmin,
+			PaymentStatus: domain.PaymentStatusPending,
+			PrizeEligible: true,
+			JoinedAt:      now,
+		},
+		Points:     5,
+		EventCount: 1,
+	}
+}
+
+func testPointEventDetail(now time.Time) domain.PointEventDetail {
+	return domain.PointEventDetail{
+		PoolID:       "pool-id",
+		UserID:       "user-id",
+		PredictionID: "prediction-id",
+		MatchID:      "match-id",
+		MatchNumber:  1,
+		RuleCode:     domain.ScoringRuleExactScore,
+		Points:       5,
+		Explanation:  "Marcador exacto",
+		CreatedAt:    now,
 	}
 }
 

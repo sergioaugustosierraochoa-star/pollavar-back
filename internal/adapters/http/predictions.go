@@ -186,6 +186,40 @@ func (a *API) listPredictionStatuses(w http.ResponseWriter, req *http.Request) {
 	})
 }
 
+func (a *API) listRanking(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	ranking, err := a.predictions.ListPoolRanking(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapRankingEntries(ranking),
+	})
+}
+
+func (a *API) listPointDetails(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	details, err := a.predictions.ListUserPointDetails(req.Context(), req.PathValue("id"), user.ID, req.PathValue("user_id"))
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapPointEventDetails(details),
+	})
+}
+
 func writePredictionError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, domain.ErrInvalidInput):
@@ -196,6 +230,8 @@ func writePredictionError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "pool_not_found")
 	case errors.Is(err, domain.ErrMatchNotFound):
 		writeError(w, http.StatusNotFound, "match_not_found")
+	case errors.Is(err, domain.ErrUserNotFound):
+		writeError(w, http.StatusNotFound, "user_not_found")
 	case errors.Is(err, domain.ErrPredictionClosed):
 		writeError(w, http.StatusConflict, "prediction_closed")
 	case errors.Is(err, domain.ErrPredictionStillOpen):

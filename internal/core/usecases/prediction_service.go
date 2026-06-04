@@ -2,6 +2,7 @@ package usecases
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"time"
 
@@ -265,6 +266,44 @@ func (s PredictionService) ListUserPredictionStatuses(ctx context.Context, poolI
 	return statuses, nil
 }
 
+func (s PredictionService) ListPoolRanking(ctx context.Context, poolID string, userID string) ([]domain.RankingEntry, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+	totals, err := s.predictions.ListPointTotalsByPool(ctx, pool.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	return buildRanking(pool.Participants, totals), nil
+}
+
+func (s PredictionService) ListUserPointDetails(ctx context.Context, poolID string, userID string, targetUserID string) ([]domain.PointEventDetail, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	normalizedTargetUserID := strings.TrimSpace(targetUserID)
+	if normalizedPoolID == "" || normalizedUserID == "" || normalizedTargetUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+	if !poolHasParticipant(pool, normalizedTargetUserID) {
+		return nil, domain.ErrUserNotFound
+	}
+
+	return s.predictions.ListPointEventDetailsByPoolUser(ctx, pool.ID, normalizedTargetUserID)
+}
+
 func (s PredictionService) SaveStandingPrediction(ctx context.Context, input ports.SaveStandingPredictionInput) (domain.StandingPrediction, error) {
 	poolID := strings.TrimSpace(input.PoolID)
 	userID := strings.TrimSpace(input.UserID)
@@ -378,6 +417,67 @@ func matchOutcome(homeScore int, awayScore int) int {
 	default:
 		return 0
 	}
+}
+
+func buildRanking(participants []domain.PoolParticipant, totals []domain.UserPointTotal) []domain.RankingEntry {
+	totalsByUser := make(map[string]domain.UserPointTotal, len(totals))
+	for _, total := range totals {
+		totalsByUser[total.UserID] = total
+	}
+
+	entries := make([]domain.RankingEntry, 0, len(participants))
+	for _, participant := range participants {
+		total := totalsByUser[participant.UserID]
+		entries = append(entries, domain.RankingEntry{
+			Participant: participant,
+			Points:      total.Points,
+			EventCount:  total.EventCount,
+		})
+	}
+
+	sort.SliceStable(entries, func(i int, j int) bool {
+		if entries[i].Points != entries[j].Points {
+			return entries[i].Points > entries[j].Points
+		}
+		leftName := rankingParticipantSortName(entries[i].Participant)
+		rightName := rankingParticipantSortName(entries[j].Participant)
+		if leftName != rightName {
+			return leftName < rightName
+		}
+		return entries[i].Participant.UserID < entries[j].Participant.UserID
+	})
+
+	previousPoints := 0
+	for index := range entries {
+		if index == 0 || entries[index].Points != previousPoints {
+			entries[index].Position = index + 1
+			previousPoints = entries[index].Points
+			continue
+		}
+		entries[index].Position = entries[index-1].Position
+	}
+
+	return entries
+}
+
+func rankingParticipantSortName(participant domain.PoolParticipant) string {
+	if strings.TrimSpace(participant.Username) != "" {
+		return strings.ToLower(strings.TrimSpace(participant.Username))
+	}
+	if strings.TrimSpace(participant.UserName) != "" {
+		return strings.ToLower(strings.TrimSpace(participant.UserName))
+	}
+	return strings.ToLower(strings.TrimSpace(participant.UserID))
+}
+
+func poolHasParticipant(pool domain.Pool, userID string) bool {
+	for _, participant := range pool.Participants {
+		if participant.UserID == userID {
+			return true
+		}
+	}
+
+	return false
 }
 
 func isValidPredictionCloseHours(hours int) bool {
