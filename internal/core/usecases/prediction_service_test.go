@@ -699,6 +699,86 @@ func TestPredictionServiceGeneratePredictionSnapshotErrors(t *testing.T) {
 	}
 }
 
+func TestPredictionServiceGetPredictionSnapshot(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 22, 0, 0, 0, time.UTC)
+	matchStartsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
+	var gotEntries []domain.PredictionSnapshotEntry
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, poolID string, userID string) (domain.Pool, error) {
+			if poolID != "pool-id" || userID != "participant-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/participant-id", poolID, userID)
+			}
+			return domain.Pool{
+				ID:                         "pool-id",
+				TournamentID:               "tournament-id",
+				CurrentUserRole:            domain.PoolParticipantRoleParticipant,
+				PredictionCloseHoursBefore: 6,
+				Participants: []domain.PoolParticipant{
+					{UserID: "participant-id", UserName: "Participant", JoinedAt: matchStartsAt.Add(-24 * time.Hour)},
+					{UserID: "missing-id", Username: "missing", JoinedAt: matchStartsAt.Add(-24 * time.Hour)},
+				},
+			}, nil
+		},
+	}, predictionRepositoryStub{
+		getMatch: func(_ context.Context, tournamentID string, matchID string) (domain.Match, error) {
+			if tournamentID != "tournament-id" || matchID != "match-id" {
+				t.Fatalf("GetMatch = %q/%q, want tournament-id/match-id", tournamentID, matchID)
+			}
+			return domain.Match{ID: "match-id", TournamentID: "tournament-id", StartsAt: matchStartsAt}, nil
+		},
+		listByMatch: func(_ context.Context, poolID string, matchID string) ([]domain.Prediction, error) {
+			if poolID != "pool-id" || matchID != "match-id" {
+				t.Fatalf("ListByPoolMatch = %q/%q, want pool-id/match-id", poolID, matchID)
+			}
+			return []domain.Prediction{
+				{ID: "prediction-id", PoolID: poolID, UserID: "participant-id", MatchID: matchID, HomeScore: 2, AwayScore: 1, CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)},
+			}, nil
+		},
+		ensureSnapshot: func(_ context.Context, poolID string, matchID string, closesAt time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error) {
+			if poolID != "pool-id" || matchID != "match-id" || !closesAt.Equal(matchStartsAt.Add(-6*time.Hour)) || !generatedAt.Equal(now) || checksum == "" {
+				t.Fatalf("EnsurePredictionSnapshot input = %q/%q/%s/%s/%q", poolID, matchID, closesAt, generatedAt, checksum)
+			}
+			gotEntries = entries
+			return domain.PredictionSnapshot{ID: "snapshot-id", PoolID: poolID, MatchID: matchID, GeneratedAt: generatedAt, RowCount: len(entries), Checksum: checksum, Entries: entries}, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	snapshot, err := service.GetPredictionSnapshot(context.Background(), " pool-id ", " participant-id ", " match-id ")
+	if err != nil {
+		t.Fatalf("GetPredictionSnapshot returned error: %v", err)
+	}
+	if snapshot.ID != "snapshot-id" || snapshot.RowCount != 2 {
+		t.Fatalf("GetPredictionSnapshot returned unexpected snapshot: %#v", snapshot)
+	}
+	if len(gotEntries) != 2 ||
+		gotEntries[0].UserID != "participant-id" ||
+		!gotEntries[0].HasPrediction ||
+		gotEntries[1].UserID != "missing-id" ||
+		gotEntries[1].HasPrediction {
+		t.Fatalf("GetPredictionSnapshot entries = %#v", gotEntries)
+	}
+}
+
+func TestPredictionServiceGetPredictionSnapshotRejectsOpenMatch(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{ID: "pool-id", TournamentID: "tournament-id", PredictionCloseHoursBefore: 6}, nil
+		},
+	}, predictionRepositoryStub{
+		getMatch: func(context.Context, string, string) (domain.Match, error) {
+			return domain.Match{ID: "match-id", StartsAt: now.Add(8 * time.Hour)}, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	_, err := service.GetPredictionSnapshot(context.Background(), "pool-id", "participant-id", "match-id")
+	if !errors.Is(err, domain.ErrPredictionStillOpen) {
+		t.Fatalf("GetPredictionSnapshot open match error = %v, want ErrPredictionStillOpen", err)
+	}
+}
+
 func TestPredictionServiceListMatchResultAuditLogs(t *testing.T) {
 	now := time.Date(2026, time.June, 11, 22, 0, 0, 0, time.UTC)
 	service := NewPredictionService(predictionPoolRepositoryStub{

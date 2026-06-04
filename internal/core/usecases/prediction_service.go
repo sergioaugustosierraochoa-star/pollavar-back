@@ -165,6 +165,43 @@ func (s PredictionService) GeneratePredictionSnapshot(ctx context.Context, poolI
 	return s.ensurePredictionSnapshot(ctx, pool, match, predictions, generatedAt)
 }
 
+func (s PredictionService) GetPredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	normalizedMatchID := strings.TrimSpace(matchID)
+	if normalizedPoolID == "" || normalizedUserID == "" || normalizedMatchID == "" {
+		return domain.PredictionSnapshot{}, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return domain.PredictionSnapshot{}, err
+	}
+	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
+		return domain.PredictionSnapshot{}, domain.ErrInvalidInput
+	}
+
+	match, err := s.predictions.GetMatch(ctx, pool.TournamentID, normalizedMatchID)
+	if err != nil {
+		return domain.PredictionSnapshot{}, err
+	}
+	if match.StartsAt.IsZero() {
+		return domain.PredictionSnapshot{}, domain.ErrInvalidInput
+	}
+
+	generatedAt := s.now().UTC()
+	if !isMatchPredictionClosed(match, pool.PredictionCloseHoursBefore, generatedAt) {
+		return domain.PredictionSnapshot{}, domain.ErrPredictionStillOpen
+	}
+
+	predictions, err := s.predictions.ListByPoolMatch(ctx, pool.ID, match.ID)
+	if err != nil {
+		return domain.PredictionSnapshot{}, err
+	}
+
+	return s.ensurePredictionSnapshot(ctx, pool, match, predictions, generatedAt)
+}
+
 func (s PredictionService) ListMatchResultAuditLogs(ctx context.Context, poolID string, userID string, matchID string) ([]domain.MatchResultAuditLog, error) {
 	normalizedPoolID := strings.TrimSpace(poolID)
 	normalizedUserID := strings.TrimSpace(userID)

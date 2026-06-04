@@ -428,6 +428,66 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/matches/{match_id}/prediction-snapshot:
+    get:
+      tags:
+        - Predictions
+      summary: Consulta el snapshot inmutable de pronosticos de un partido cerrado.
+      operationId: getPredictionSnapshot
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+        - name: match_id
+          in: path
+          required: true
+          description: ID del partido.
+          schema:
+            type: string
+          example: fifa-world-cup-2026-match-001
+      responses:
+        "200":
+          description: Snapshot generado o existente.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PredictionSnapshotEnvelope"
+        "401":
+          description: Usuario no autenticado o fuera de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla o partido no encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                pool:
+                  value:
+                    code: pool_not_found
+                match:
+                  value:
+                    code: match_not_found
+        "409":
+          description: El partido aun esta abierto para pronosticos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: prediction_open
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       tags:
         - Predictions
@@ -459,6 +519,67 @@ paths:
                 $ref: "#/components/schemas/PredictionSnapshotEnvelope"
         "401":
           description: Usuario no autenticado o sin permisos de administracion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla o partido no encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                pool:
+                  value:
+                    code: pool_not_found
+                match:
+                  value:
+                    code: match_not_found
+        "409":
+          description: El partido aun esta abierto para pronosticos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: prediction_open
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/matches/{match_id}/prediction-snapshot.csv:
+    get:
+      tags:
+        - Predictions
+      summary: Descarga en CSV el snapshot inmutable de pronosticos de un partido cerrado.
+      operationId: downloadPredictionSnapshotCSV
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+        - name: match_id
+          in: path
+          required: true
+          description: ID del partido.
+          schema:
+            type: string
+          example: fifa-world-cup-2026-match-001
+      responses:
+        "200":
+          description: Archivo CSV con las predicciones cerradas de los participantes.
+          content:
+            text/csv:
+              schema:
+                type: string
+        "401":
+          description: Usuario no autenticado o fuera de la polla.
           content:
             application/json:
               schema:

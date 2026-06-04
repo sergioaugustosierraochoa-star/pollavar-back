@@ -107,6 +107,48 @@ func (a *API) generatePredictionSnapshot(w http.ResponseWriter, req *http.Reques
 	})
 }
 
+func (a *API) getPredictionSnapshot(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	snapshot, err := a.predictions.GetPredictionSnapshot(req.Context(), req.PathValue("id"), user.ID, req.PathValue("match_id"))
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapPredictionSnapshot(snapshot),
+	})
+}
+
+func (a *API) downloadPredictionSnapshotCSV(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	snapshot, err := a.predictions.GetPredictionSnapshot(req.Context(), req.PathValue("id"), user.ID, req.PathValue("match_id"))
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	payload, err := encodePredictionSnapshotCSV(snapshot)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", predictionSnapshotCSVDisposition(snapshot))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
+}
+
 func (a *API) listMatchResultAuditLogs(w http.ResponseWriter, req *http.Request) {
 	user, ok := a.authenticatedUser(w, req)
 	if !ok {
