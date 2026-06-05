@@ -3,14 +3,16 @@ package httpadapter
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"pollavar-back/internal/core/domain"
 	"pollavar-back/internal/core/ports"
 )
 
 type savePredictionRequest struct {
-	HomeScore *int `json:"home_score"`
-	AwayScore *int `json:"away_score"`
+	HomeScore *int   `json:"home_score"`
+	AwayScore *int   `json:"away_score"`
+	Outcome   string `json:"outcome"`
 }
 
 type saveMatchResultRequest struct {
@@ -34,17 +36,28 @@ func (a *API) savePrediction(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	if payload.HomeScore == nil || payload.AwayScore == nil {
+	hasHomeScore := payload.HomeScore != nil
+	hasAwayScore := payload.AwayScore != nil
+	outcome := strings.TrimSpace(payload.Outcome)
+	if hasHomeScore != hasAwayScore || (!hasHomeScore && outcome == "") {
 		writeError(w, http.StatusBadRequest, "invalid_input")
 		return
+	}
+	homeScore := 0
+	awayScore := 0
+	if hasHomeScore {
+		homeScore = *payload.HomeScore
+		awayScore = *payload.AwayScore
 	}
 
 	prediction, err := a.predictions.SaveMatchPrediction(req.Context(), ports.SaveMatchPredictionInput{
 		PoolID:    req.PathValue("id"),
 		UserID:    user.ID,
 		MatchID:   req.PathValue("match_id"),
-		HomeScore: *payload.HomeScore,
-		AwayScore: *payload.AwayScore,
+		HasScore:  hasHomeScore,
+		HomeScore: homeScore,
+		AwayScore: awayScore,
+		Outcome:   outcome,
 	})
 	if err != nil {
 		writePredictionError(w, err)

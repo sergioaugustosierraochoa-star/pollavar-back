@@ -16,6 +16,18 @@ const (
 
 const PrizeRuleRanking = "ranking"
 
+type PredictionMode string
+type MatchResultScoringMode string
+
+const (
+	PredictionModeScore            PredictionMode = "score"
+	PredictionModeOutcome          PredictionMode = "outcome"
+	PredictionModeScoreWithOutcome PredictionMode = "score_with_outcome"
+
+	MatchResultScoringModeExclusive  MatchResultScoringMode = "exclusive"
+	MatchResultScoringModeCumulative MatchResultScoringMode = "cumulative"
+)
+
 type Pool struct {
 	ID                          string
 	TournamentID                string
@@ -26,6 +38,8 @@ type Pool struct {
 	Currency                    string
 	CollectionResponsibleUserID string
 	PredictionCloseHoursBefore  int
+	PredictionMode              PredictionMode
+	MatchResultScoringMode      MatchResultScoringMode
 	CreatedBy                   string
 	CreatedAt                   time.Time
 	UpdatedAt                   time.Time
@@ -114,6 +128,14 @@ func DefaultScoringRules() []ScoringRule {
 		{Code: ScoringRuleMatchResult, Points: 3, Enabled: true},
 		{Code: ScoringRuleGroupPositionExact, Points: 2, Enabled: true},
 	}
+}
+
+func DefaultPredictionMode() PredictionMode {
+	return PredictionModeScoreWithOutcome
+}
+
+func DefaultMatchResultScoringMode() MatchResultScoringMode {
+	return MatchResultScoringModeExclusive
 }
 
 type PrizeRule struct {

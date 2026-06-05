@@ -266,6 +266,8 @@ func scanPool(row Row) (domain.Pool, error) {
 	var participantRole string
 	var paymentStatus string
 	var currentUserRole string
+	var predictionMode string
+	var matchResultScoringMode string
 
 	err := row.Scan(
 		&pool.ID,
@@ -277,6 +279,8 @@ func scanPool(row Row) (domain.Pool, error) {
 		&pool.Currency,
 		&pool.CollectionResponsibleUserID,
 		&pool.PredictionCloseHoursBefore,
+		&predictionMode,
+		&matchResultScoringMode,
 		&pool.CreatedBy,
 		&pool.CreatedAt,
 		&pool.UpdatedAt,
@@ -309,6 +313,8 @@ func scanPool(row Row) (domain.Pool, error) {
 	participant.Role = domain.PoolParticipantRole(participantRole)
 	participant.PaymentStatus = domain.PaymentStatus(paymentStatus)
 	pool.CurrentUserRole = domain.PoolParticipantRole(currentUserRole)
+	pool.PredictionMode = domain.PredictionMode(predictionMode)
+	pool.MatchResultScoringMode = domain.MatchResultScoringMode(matchResultScoringMode)
 	pool.Participants = []domain.PoolParticipant{participant}
 
 	return pool, nil
@@ -477,6 +483,8 @@ const poolRowFields = `
     p.currency,
     COALESCE(p.collection_responsible_user_id::text, ''),
     p.prediction_close_hours_before,
+    COALESCE(p.prediction_mode, 'score_with_outcome'),
+    COALESCE(p.match_result_scoring_mode, 'exclusive'),
     COALESCE(p.created_by::text, ''),
     p.created_at,
     p.updated_at,

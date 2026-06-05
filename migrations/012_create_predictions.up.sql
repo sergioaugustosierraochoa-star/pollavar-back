@@ -3,10 +3,15 @@ CREATE TABLE predictions (
     pool_id UUID NOT NULL REFERENCES pools(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     match_id UUID NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
-    home_score INT NOT NULL CHECK (home_score >= 0),
-    away_score INT NOT NULL CHECK (away_score >= 0),
+    home_score INT CHECK (home_score >= 0),
+    away_score INT CHECK (away_score >= 0),
+    outcome TEXT NOT NULL CHECK (outcome IN ('home', 'draw', 'away')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (
+        (home_score IS NOT NULL AND away_score IS NOT NULL)
+        OR (home_score IS NULL AND away_score IS NULL)
+    ),
     UNIQUE (pool_id, user_id, match_id)
 );
 

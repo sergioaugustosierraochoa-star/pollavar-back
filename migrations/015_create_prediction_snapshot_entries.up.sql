@@ -7,21 +7,26 @@ CREATE TABLE prediction_snapshot_entries (
     has_prediction BOOLEAN NOT NULL DEFAULT false,
     home_score INT CHECK (home_score >= 0),
     away_score INT CHECK (away_score >= 0),
+    outcome TEXT CHECK (outcome IN ('home', 'draw', 'away')),
     predicted_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ,
     CHECK (
         (
             has_prediction = true
-            AND home_score IS NOT NULL
-            AND away_score IS NOT NULL
+            AND outcome IS NOT NULL
             AND predicted_at IS NOT NULL
             AND updated_at IS NOT NULL
+            AND (
+                (home_score IS NOT NULL AND away_score IS NOT NULL)
+                OR (home_score IS NULL AND away_score IS NULL)
+            )
         )
         OR (
             has_prediction = false
             AND prediction_id IS NULL
             AND home_score IS NULL
             AND away_score IS NULL
+            AND outcome IS NULL
             AND predicted_at IS NULL
             AND updated_at IS NULL
         )

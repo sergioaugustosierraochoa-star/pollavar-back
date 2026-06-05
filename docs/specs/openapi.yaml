@@ -1920,9 +1920,12 @@ components:
     SavePredictionRequest:
       type: object
       additionalProperties: false
-      required:
-        - home_score
-        - away_score
+      anyOf:
+        - required:
+            - home_score
+            - away_score
+        - required:
+            - outcome
       properties:
         home_score:
           type: integer
@@ -1934,6 +1937,13 @@ components:
           format: int32
           minimum: 0
           example: 1
+        outcome:
+          type: string
+          enum:
+            - home
+            - draw
+            - away
+          example: home
     SaveMatchResultRequest:
       type: object
       additionalProperties: false
@@ -2309,6 +2319,7 @@ components:
         - has_prediction
         - home_score
         - away_score
+        - outcome
         - predicted_at
         - updated_at
       properties:
@@ -2343,6 +2354,14 @@ components:
           nullable: true
           minimum: 0
           example: 1
+        outcome:
+          type: string
+          enum:
+            - ""
+            - home
+            - draw
+            - away
+          example: home
         predicted_at:
           type: string
           format: date-time
@@ -2798,8 +2817,10 @@ components:
         - pool_id
         - user_id
         - match_id
+        - has_score
         - home_score
         - away_score
+        - outcome
         - created_at
         - updated_at
       properties:
@@ -2815,6 +2836,9 @@ components:
         match_id:
           type: string
           example: fifa-world-cup-2026-match-001
+        has_score:
+          type: boolean
+          example: true
         home_score:
           type: integer
           format: int32
@@ -2823,6 +2847,13 @@ components:
           type: integer
           format: int32
           example: 1
+        outcome:
+          type: string
+          enum:
+            - home
+            - draw
+            - away
+          example: home
         created_at:
           type: string
           format: date-time
@@ -2904,6 +2935,8 @@ components:
         - currency
         - collection_responsible_user_id
         - prediction_close_hours_before
+        - prediction_mode
+        - match_result_scoring_mode
         - created_by
         - created_at
         - updated_at
@@ -2942,6 +2975,19 @@ components:
           minimum: 0
           maximum: 720
           example: 6
+        prediction_mode:
+          type: string
+          enum:
+            - score
+            - outcome
+            - score_with_outcome
+          example: score_with_outcome
+        match_result_scoring_mode:
+          type: string
+          enum:
+            - exclusive
+            - cumulative
+          example: exclusive
         created_by:
           type: string
           example: user-id

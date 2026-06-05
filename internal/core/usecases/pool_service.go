@@ -77,6 +77,8 @@ func (s PoolService) CreatePool(ctx context.Context, input ports.CreatePoolInput
 			Currency:                    currency,
 			CollectionResponsibleUserID: collectionResponsible,
 			PredictionCloseHoursBefore:  input.PredictionCloseHoursBefore,
+			PredictionMode:              domain.DefaultPredictionMode(),
+			MatchResultScoringMode:      domain.DefaultMatchResultScoringMode(),
 			CreatedBy:                   createdBy,
 			CreatedAt:                   now,
 			UpdatedAt:                   now,

@@ -54,6 +54,12 @@ func (r *PoolRepository) Create(ctx context.Context, pool domain.Pool, owner dom
 
 	pool.ID = poolID
 	pool.InviteCode = inviteCode
+	if pool.PredictionMode == "" {
+		pool.PredictionMode = domain.DefaultPredictionMode()
+	}
+	if pool.MatchResultScoringMode == "" {
+		pool.MatchResultScoringMode = domain.DefaultMatchResultScoringMode()
+	}
 	pool.CurrentUserRole = owner.Role
 	pool.Theme.ID = themeID
 	pool.Theme.PoolID = pool.ID

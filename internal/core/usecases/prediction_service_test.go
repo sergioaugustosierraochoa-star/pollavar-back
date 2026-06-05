@@ -221,7 +221,7 @@ func TestPredictionServiceSaveMatchPrediction(t *testing.T) {
 		t.Fatalf("SaveMatchPrediction returned error: %v", err)
 	}
 
-	if prediction.ID != "prediction-id" || prediction.HomeScore != 2 || prediction.AwayScore != 1 {
+	if prediction.ID != "prediction-id" || !prediction.HasScore || prediction.HomeScore != 2 || prediction.AwayScore != 1 || prediction.Outcome != domain.MatchOutcomeHome {
 		t.Fatalf("unexpected prediction: %#v", prediction)
 	}
 	if gotPrediction.PoolID != "pool-id" || gotPrediction.UserID != "user-id" || gotPrediction.MatchID != "match-id" {
@@ -232,6 +232,49 @@ func TestPredictionServiceSaveMatchPrediction(t *testing.T) {
 	}
 }
 
+func TestPredictionServiceSaveMatchPredictionSupportsOutcomeMode(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	matchStartsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
+	var gotPrediction domain.Prediction
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{
+				ID:                         "pool-id",
+				TournamentID:               "tournament-id",
+				PredictionCloseHoursBefore: 6,
+				PredictionMode:             domain.PredictionModeOutcome,
+			}, nil
+		},
+	}, predictionRepositoryStub{
+		getMatch: func(context.Context, string, string) (domain.Match, error) {
+			return domain.Match{ID: "match-id", TournamentID: "tournament-id", StartsAt: matchStartsAt}, nil
+		},
+		upsert: func(_ context.Context, prediction domain.Prediction) (domain.Prediction, error) {
+			gotPrediction = prediction
+			prediction.ID = "prediction-id"
+			return prediction, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	prediction, err := service.SaveMatchPrediction(context.Background(), ports.SaveMatchPredictionInput{
+		PoolID:  "pool-id",
+		UserID:  "user-id",
+		MatchID: "match-id",
+		Outcome: "away",
+	})
+	if err != nil {
+		t.Fatalf("SaveMatchPrediction returned error: %v", err)
+	}
+
+	if prediction.ID != "prediction-id" || prediction.HasScore || prediction.Outcome != domain.MatchOutcomeAway {
+		t.Fatalf("unexpected outcome-only prediction: %#v", prediction)
+	}
+	if gotPrediction.HomeScore != 0 || gotPrediction.AwayScore != 0 {
+		t.Fatalf("outcome-only prediction should not persist scores in domain: %#v", gotPrediction)
+	}
+}
+
 func TestPredictionServiceSaveMatchPredictionRejectsInvalidInput(t *testing.T) {
 	service := NewPredictionService(predictionPoolRepositoryStub{}, predictionRepositoryStub{})
 
@@ -239,6 +282,7 @@ func TestPredictionServiceSaveMatchPredictionRejectsInvalidInput(t *testing.T) {
 		{},
 		{PoolID: "pool-id", UserID: "user-id", MatchID: "match-id", HomeScore: -1},
 		{PoolID: "pool-id", UserID: "user-id", MatchID: "match-id", AwayScore: -1},
+		{PoolID: "pool-id", UserID: "user-id", MatchID: "match-id", Outcome: "   "},
 	}
 
 	for _, input := range tests {
@@ -457,6 +501,47 @@ func TestPredictionServiceSaveMatchResultCalculatesPointEvents(t *testing.T) {
 	}
 	if savedEvents[1].PredictionID != "prediction-result" || savedEvents[1].RuleCode != domain.ScoringRuleMatchResult || savedEvents[1].Points != 3 || savedEvents[1].Explanation != "Resultado correcto" {
 		t.Fatalf("unexpected result event: %#v", savedEvents[1])
+	}
+}
+
+func TestScoreMatchPredictionsSupportsOutcomeOnlyAndCumulativeMode(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 22, 0, 0, 0, time.UTC)
+	pool := domain.Pool{
+		ID:                     "pool-id",
+		MatchResultScoringMode: domain.MatchResultScoringModeCumulative,
+	}
+	events := scoreMatchPredictions(pool, []domain.Prediction{
+		{
+			ID:        "prediction-exact",
+			UserID:    "user-exact",
+			HasScore:  true,
+			HomeScore: 2,
+			AwayScore: 1,
+			Outcome:   domain.MatchOutcomeHome,
+		},
+		{
+			ID:      "prediction-outcome",
+			UserID:  "user-outcome",
+			Outcome: domain.MatchOutcomeHome,
+		},
+		{
+			ID:      "prediction-wrong",
+			UserID:  "user-wrong",
+			Outcome: domain.MatchOutcomeDraw,
+		},
+	}, domain.MatchResult{PoolID: "pool-id", MatchID: "match-id", HomeScore: 2, AwayScore: 1}, domain.DefaultScoringRules(), now)
+
+	if len(events) != 3 {
+		t.Fatalf("scoreMatchPredictions events = %#v, want exact, cumulative result and outcome result", events)
+	}
+	if events[0].PredictionID != "prediction-exact" || events[0].RuleCode != domain.ScoringRuleExactScore {
+		t.Fatalf("first event = %#v, want exact score", events[0])
+	}
+	if events[1].PredictionID != "prediction-exact" || events[1].RuleCode != domain.ScoringRuleMatchResult {
+		t.Fatalf("second event = %#v, want cumulative match result for exact prediction", events[1])
+	}
+	if events[2].PredictionID != "prediction-outcome" || events[2].RuleCode != domain.ScoringRuleMatchResult {
+		t.Fatalf("third event = %#v, want outcome-only match result", events[2])
 	}
 }
 

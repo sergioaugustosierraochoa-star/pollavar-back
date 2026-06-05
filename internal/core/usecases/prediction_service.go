@@ -31,7 +31,13 @@ func (s PredictionService) SaveMatchPrediction(ctx context.Context, input ports.
 	poolID := strings.TrimSpace(input.PoolID)
 	userID := strings.TrimSpace(input.UserID)
 	matchID := strings.TrimSpace(input.MatchID)
-	if poolID == "" || userID == "" || matchID == "" || input.HomeScore < 0 || input.AwayScore < 0 {
+	if poolID == "" || userID == "" || matchID == "" {
+		return domain.Prediction{}, domain.ErrInvalidInput
+	}
+	if input.Outcome != "" && strings.TrimSpace(input.Outcome) == "" {
+		return domain.Prediction{}, domain.ErrInvalidInput
+	}
+	if (input.HasScore || strings.TrimSpace(input.Outcome) == "") && (input.HomeScore < 0 || input.AwayScore < 0) {
 		return domain.Prediction{}, domain.ErrInvalidInput
 	}
 
@@ -56,15 +62,56 @@ func (s PredictionService) SaveMatchPrediction(ctx context.Context, input ports.
 		return domain.Prediction{}, domain.ErrPredictionClosed
 	}
 
-	return s.predictions.Upsert(ctx, domain.Prediction{
+	prediction, err := buildMatchPrediction(pool, input, match.ID, now)
+	if err != nil {
+		return domain.Prediction{}, err
+	}
+
+	return s.predictions.Upsert(ctx, prediction)
+}
+
+func buildMatchPrediction(pool domain.Pool, input ports.SaveMatchPredictionInput, matchID string, now time.Time) (domain.Prediction, error) {
+	userID := strings.TrimSpace(input.UserID)
+	outcomeInput := strings.TrimSpace(input.Outcome)
+	hasScore := input.HasScore || (outcomeInput == "" && input.Outcome == "")
+	if hasScore {
+		if input.HomeScore < 0 || input.AwayScore < 0 || !predictionModeAllowsScore(pool.PredictionMode) {
+			return domain.Prediction{}, domain.ErrInvalidInput
+		}
+		outcome := outcomeFromScore(input.HomeScore, input.AwayScore)
+		if outcomeInput != "" {
+			requestedOutcome := normalizeMatchOutcome(outcomeInput)
+			if requestedOutcome == "" || requestedOutcome != outcome {
+				return domain.Prediction{}, domain.ErrInvalidInput
+			}
+		}
+		return domain.Prediction{
+			PoolID:    pool.ID,
+			UserID:    userID,
+			MatchID:   matchID,
+			HasScore:  true,
+			HomeScore: input.HomeScore,
+			AwayScore: input.AwayScore,
+			Outcome:   outcome,
+			CreatedAt: now,
+			UpdatedAt: now,
+		}, nil
+	}
+
+	outcome := normalizeMatchOutcome(outcomeInput)
+	if outcome == "" || !predictionModeAllowsOutcomeInput(pool.PredictionMode) {
+		return domain.Prediction{}, domain.ErrInvalidInput
+	}
+
+	return domain.Prediction{
 		PoolID:    pool.ID,
 		UserID:    userID,
-		MatchID:   match.ID,
-		HomeScore: input.HomeScore,
-		AwayScore: input.AwayScore,
+		MatchID:   matchID,
+		HasScore:  false,
+		Outcome:   outcome,
 		CreatedAt: now,
 		UpdatedAt: now,
-	})
+	}, nil
 }
 
 func (s PredictionService) SaveMatchResult(ctx context.Context, input ports.SaveMatchResultInput) (domain.MatchResult, error) {
@@ -121,7 +168,7 @@ func (s PredictionService) SaveMatchResult(ctx context.Context, input ports.Save
 		RecordedAt:   recordedAt,
 	}
 	scoringRules := scoringRulesWithDefaults(rules)
-	events := scoreMatchPredictions(pool.ID, predictions, result, scoringRules, recordedAt)
+	events := scoreMatchPredictions(pool, predictions, result, scoringRules, recordedAt)
 	standingGroupID, standingEvents, err := s.scoreStandingPredictionEvents(ctx, pool, match, result, scoringRules, recordedAt)
 	if err != nil {
 		return domain.MatchResult{}, err
@@ -513,8 +560,11 @@ func predictionSnapshotEntries(participants []domain.PoolParticipant, prediction
 			updatedAt := prediction.UpdatedAt
 			entry.PredictionID = prediction.ID
 			entry.HasPrediction = true
-			entry.HomeScore = &homeScore
-			entry.AwayScore = &awayScore
+			if predictionHasScore(prediction) {
+				entry.HomeScore = &homeScore
+				entry.AwayScore = &awayScore
+			}
+			entry.Outcome = predictionOutcome(prediction)
 			entry.PredictedAt = &predictedAt
 			entry.UpdatedAt = &updatedAt
 		}
@@ -551,9 +601,13 @@ func predictionSnapshotChecksum(entries []domain.PredictionSnapshotEntry) string
 		builder.WriteString(strconv.FormatBool(entry.HasPrediction))
 		builder.WriteByte('|')
 		if entry.HasPrediction {
-			builder.WriteString(strconv.Itoa(*entry.HomeScore))
-			builder.WriteByte('-')
-			builder.WriteString(strconv.Itoa(*entry.AwayScore))
+			if entry.HomeScore != nil && entry.AwayScore != nil {
+				builder.WriteString(strconv.Itoa(*entry.HomeScore))
+				builder.WriteByte('-')
+				builder.WriteString(strconv.Itoa(*entry.AwayScore))
+			}
+			builder.WriteByte('|')
+			builder.WriteString(string(entry.Outcome))
 			builder.WriteByte('|')
 			builder.WriteString(entry.PredictedAt.UTC().Format(time.RFC3339Nano))
 			builder.WriteByte('|')
@@ -566,18 +620,21 @@ func predictionSnapshotChecksum(entries []domain.PredictionSnapshotEntry) string
 	return hex.EncodeToString(sum[:])
 }
 
-func scoreMatchPredictions(poolID string, predictions []domain.Prediction, result domain.MatchResult, rules []domain.ScoringRule, createdAt time.Time) []domain.PointEvent {
+func scoreMatchPredictions(pool domain.Pool, predictions []domain.Prediction, result domain.MatchResult, rules []domain.ScoringRule, createdAt time.Time) []domain.PointEvent {
 	rulesByCode := make(map[string]domain.ScoringRule, len(rules))
 	for _, rule := range rules {
 		rulesByCode[rule.Code] = rule
 	}
 
 	events := make([]domain.PointEvent, 0, len(predictions))
+	resultOutcome := outcomeFromScore(result.HomeScore, result.AwayScore)
+	scoringMode := normalizedMatchResultScoringMode(pool.MatchResultScoringMode)
 	for _, prediction := range predictions {
+		exactMatch := false
 		exactRule, exactRuleExists := rulesByCode[domain.ScoringRuleExactScore]
-		if exactRuleExists && exactRule.Enabled && prediction.HomeScore == result.HomeScore && prediction.AwayScore == result.AwayScore {
+		if exactRuleExists && exactRule.Enabled && predictionHasScore(prediction) && prediction.HomeScore == result.HomeScore && prediction.AwayScore == result.AwayScore {
 			events = append(events, domain.PointEvent{
-				PoolID:       poolID,
+				PoolID:       pool.ID,
 				UserID:       prediction.UserID,
 				PredictionID: prediction.ID,
 				RuleCode:     exactRule.Code,
@@ -585,13 +642,16 @@ func scoreMatchPredictions(poolID string, predictions []domain.Prediction, resul
 				Explanation:  "Marcador exacto",
 				CreatedAt:    createdAt,
 			})
+			exactMatch = true
+		}
+		if exactMatch && scoringMode == domain.MatchResultScoringModeExclusive {
 			continue
 		}
 
 		resultRule, resultRuleExists := rulesByCode[domain.ScoringRuleMatchResult]
-		if resultRuleExists && resultRule.Enabled && matchOutcome(prediction.HomeScore, prediction.AwayScore) == matchOutcome(result.HomeScore, result.AwayScore) {
+		if resultRuleExists && resultRule.Enabled && predictionOutcome(prediction) == resultOutcome {
 			events = append(events, domain.PointEvent{
-				PoolID:       poolID,
+				PoolID:       pool.ID,
 				UserID:       prediction.UserID,
 				PredictionID: prediction.ID,
 				RuleCode:     resultRule.Code,
@@ -603,6 +663,64 @@ func scoreMatchPredictions(poolID string, predictions []domain.Prediction, resul
 	}
 
 	return events
+}
+
+func normalizeMatchOutcome(value string) domain.MatchOutcome {
+	switch domain.MatchOutcome(strings.ToLower(strings.TrimSpace(value))) {
+	case domain.MatchOutcomeHome:
+		return domain.MatchOutcomeHome
+	case domain.MatchOutcomeDraw:
+		return domain.MatchOutcomeDraw
+	case domain.MatchOutcomeAway:
+		return domain.MatchOutcomeAway
+	default:
+		return ""
+	}
+}
+
+func normalizedPredictionMode(mode domain.PredictionMode) domain.PredictionMode {
+	switch mode {
+	case domain.PredictionModeScore, domain.PredictionModeOutcome, domain.PredictionModeScoreWithOutcome:
+		return mode
+	default:
+		return domain.DefaultPredictionMode()
+	}
+}
+
+func normalizedMatchResultScoringMode(mode domain.MatchResultScoringMode) domain.MatchResultScoringMode {
+	switch mode {
+	case domain.MatchResultScoringModeExclusive, domain.MatchResultScoringModeCumulative:
+		return mode
+	default:
+		return domain.DefaultMatchResultScoringMode()
+	}
+}
+
+func predictionModeAllowsScore(mode domain.PredictionMode) bool {
+	switch normalizedPredictionMode(mode) {
+	case domain.PredictionModeScore, domain.PredictionModeScoreWithOutcome:
+		return true
+	default:
+		return false
+	}
+}
+
+func predictionModeAllowsOutcomeInput(mode domain.PredictionMode) bool {
+	return normalizedPredictionMode(mode) == domain.PredictionModeOutcome
+}
+
+func predictionOutcome(prediction domain.Prediction) domain.MatchOutcome {
+	if prediction.Outcome != "" {
+		return prediction.Outcome
+	}
+	if predictionHasScore(prediction) {
+		return outcomeFromScore(prediction.HomeScore, prediction.AwayScore)
+	}
+	return ""
+}
+
+func predictionHasScore(prediction domain.Prediction) bool {
+	return prediction.HasScore || prediction.Outcome == ""
 }
 
 func (s PredictionService) scoreStandingPredictionEvents(ctx context.Context, pool domain.Pool, currentMatch domain.Match, currentResult domain.MatchResult, rules []domain.ScoringRule, createdAt time.Time) (string, []domain.PointEvent, error) {
@@ -795,6 +913,17 @@ func matchOutcome(homeScore int, awayScore int) int {
 		return -1
 	default:
 		return 0
+	}
+}
+
+func outcomeFromScore(homeScore int, awayScore int) domain.MatchOutcome {
+	switch matchOutcome(homeScore, awayScore) {
+	case 1:
+		return domain.MatchOutcomeHome
+	case -1:
+		return domain.MatchOutcomeAway
+	default:
+		return domain.MatchOutcomeDraw
 	}
 }
 

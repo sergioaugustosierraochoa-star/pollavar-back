@@ -11,8 +11,10 @@ type predictionResponse struct {
 	PoolID    string    `json:"pool_id"`
 	UserID    string    `json:"user_id"`
 	MatchID   string    `json:"match_id"`
+	HasScore  bool      `json:"has_score"`
 	HomeScore int       `json:"home_score"`
 	AwayScore int       `json:"away_score"`
+	Outcome   string    `json:"outcome"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -81,6 +83,7 @@ type predictionSnapshotEntryResponse struct {
 	HasPrediction   bool       `json:"has_prediction"`
 	HomeScore       *int       `json:"home_score"`
 	AwayScore       *int       `json:"away_score"`
+	Outcome         string     `json:"outcome"`
 	PredictedAt     *time.Time `json:"predicted_at"`
 	UpdatedAt       *time.Time `json:"updated_at"`
 }
@@ -203,6 +206,7 @@ func mapPredictionSnapshotEntry(entry domain.PredictionSnapshotEntry) prediction
 		HasPrediction:   entry.HasPrediction,
 		HomeScore:       entry.HomeScore,
 		AwayScore:       entry.AwayScore,
+		Outcome:         string(entry.Outcome),
 		PredictedAt:     entry.PredictedAt,
 		UpdatedAt:       entry.UpdatedAt,
 	}
@@ -214,8 +218,10 @@ func mapPrediction(prediction domain.Prediction) predictionResponse {
 		PoolID:    prediction.PoolID,
 		UserID:    prediction.UserID,
 		MatchID:   prediction.MatchID,
+		HasScore:  prediction.HasScore,
 		HomeScore: prediction.HomeScore,
 		AwayScore: prediction.AwayScore,
+		Outcome:   string(prediction.Outcome),
 		CreatedAt: prediction.CreatedAt,
 		UpdatedAt: prediction.UpdatedAt,
 	}

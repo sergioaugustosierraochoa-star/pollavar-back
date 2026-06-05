@@ -379,10 +379,10 @@ func TestPredictionRepositoryUpsertMapsPrediction(t *testing.T) {
 		t.Fatalf("Upsert returned error: %v", err)
 	}
 
-	if !strings.Contains(db.rowQuery, "INSERT INTO predictions") || len(db.rowArgs) != 7 {
+	if !strings.Contains(db.rowQuery, "INSERT INTO predictions") || len(db.rowArgs) != 8 || db.rowArgs[5] != string(domain.MatchOutcomeHome) {
 		t.Fatalf("Upsert query = %q args = %#v", db.rowQuery, db.rowArgs)
 	}
-	if prediction.ID != "prediction-id" || prediction.HomeScore != 2 || prediction.AwayScore != 1 || !prediction.UpdatedAt.Equal(updatedAt) {
+	if prediction.ID != "prediction-id" || !prediction.HasScore || prediction.HomeScore != 2 || prediction.AwayScore != 1 || prediction.Outcome != domain.MatchOutcomeHome || !prediction.UpdatedAt.Equal(updatedAt) {
 		t.Fatalf("Upsert returned unexpected prediction: %#v", prediction)
 	}
 }
@@ -1181,7 +1181,7 @@ type fakePredictionRow struct {
 }
 
 func predictionRow(values ...any) fakePredictionRow {
-	return fakePredictionRow{values: values}
+	return fakePredictionRow{values: predictionValues(values...)}
 }
 
 func (f fakePredictionRow) Scan(dest ...any) error {
@@ -1229,7 +1229,52 @@ func (f *fakePredictionRows) Scan(dest ...any) error {
 }
 
 func predictionValues(values ...any) []any {
+	switch len(values) {
+	case 8:
+		expanded := make([]any, 0, 9)
+		expanded = append(expanded, values[:6]...)
+		expanded = append(expanded, predictionOutcomeValue(values[4], values[5]))
+		expanded = append(expanded, values[6:]...)
+		return expanded
+	case 16:
+		expanded := make([]any, 0, 17)
+		expanded = append(expanded, values[:14]...)
+		expanded = append(expanded, predictionOutcomeValue(values[12], values[13]))
+		expanded = append(expanded, values[14:]...)
+		return expanded
+	default:
+	}
 	return values
+}
+
+func predictionOutcomeValue(home any, away any) any {
+	if home == nil || away == nil {
+		return nil
+	}
+	homeScore, homeOK := int64Value(home)
+	awayScore, awayOK := int64Value(away)
+	if !homeOK || !awayOK {
+		return nil
+	}
+	switch {
+	case homeScore > awayScore:
+		return string(domain.MatchOutcomeHome)
+	case awayScore > homeScore:
+		return string(domain.MatchOutcomeAway)
+	default:
+		return string(domain.MatchOutcomeDraw)
+	}
+}
+
+func int64Value(value any) (int64, bool) {
+	switch typed := value.(type) {
+	case int:
+		return int64(typed), true
+	case int64:
+		return typed, true
+	default:
+		return 0, false
+	}
 }
 
 func assignPredictionValue(dest any, value any) {
@@ -1267,7 +1312,11 @@ func assignPredictionValue(dest any, value any) {
 			*target = sql.NullInt64{}
 			return
 		}
-		*target = sql.NullInt64{Int64: value.(int64), Valid: true}
+		integer, ok := int64Value(value)
+		if !ok {
+			panic("unsupported integer value")
+		}
+		*target = sql.NullInt64{Int64: integer, Valid: true}
 	default:
 		panic("unsupported destination")
 	}

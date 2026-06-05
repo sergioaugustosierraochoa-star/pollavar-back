@@ -8,6 +8,8 @@ CREATE TABLE pools (
     currency TEXT NOT NULL DEFAULT 'COP',
     collection_responsible_user_id UUID REFERENCES users(id),
     prediction_close_hours_before INT NOT NULL DEFAULT 0 CHECK (prediction_close_hours_before >= 0 AND prediction_close_hours_before <= 720),
+    prediction_mode TEXT NOT NULL DEFAULT 'score_with_outcome' CHECK (prediction_mode IN ('score', 'outcome', 'score_with_outcome')),
+    match_result_scoring_mode TEXT NOT NULL DEFAULT 'exclusive' CHECK (match_result_scoring_mode IN ('exclusive', 'cumulative')),
     created_by UUID REFERENCES users(id),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()

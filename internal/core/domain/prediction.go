@@ -4,6 +4,7 @@ import "time"
 
 type PredictionClosureStatus string
 type PredictionMatchStatusCode string
+type MatchOutcome string
 
 const (
 	PredictionClosureStatusOpen   PredictionClosureStatus = "open"
@@ -14,6 +15,10 @@ const (
 	PredictionMatchStatusClosed         PredictionMatchStatusCode = "closed"
 	PredictionMatchStatusOfficialResult PredictionMatchStatusCode = "official_result"
 	PredictionMatchStatusScored         PredictionMatchStatusCode = "scored"
+
+	MatchOutcomeHome MatchOutcome = "home"
+	MatchOutcomeDraw MatchOutcome = "draw"
+	MatchOutcomeAway MatchOutcome = "away"
 )
 
 type Prediction struct {
@@ -21,8 +26,10 @@ type Prediction struct {
 	PoolID    string
 	UserID    string
 	MatchID   string
+	HasScore  bool
 	HomeScore int
 	AwayScore int
+	Outcome   MatchOutcome
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -164,6 +171,7 @@ type PredictionSnapshotEntry struct {
 	HasPrediction   bool
 	HomeScore       *int
 	AwayScore       *int
+	Outcome         MatchOutcome
 	PredictedAt     *time.Time
 	UpdatedAt       *time.Time
 }

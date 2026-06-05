@@ -187,6 +187,10 @@ func (r *PredictionRepository) Upsert(ctx context.Context, prediction domain.Pre
 	prediction.PoolID = strings.TrimSpace(prediction.PoolID)
 	prediction.UserID = strings.TrimSpace(prediction.UserID)
 	prediction.MatchID = strings.TrimSpace(prediction.MatchID)
+	prediction.HasScore = prediction.HasScore || prediction.Outcome == ""
+	if prediction.Outcome == "" && prediction.HasScore {
+		prediction.Outcome = outcomeFromScore(prediction.HomeScore, prediction.AwayScore)
+	}
 	key := predictionKey(prediction.PoolID, prediction.UserID, prediction.MatchID)
 	existing, exists := r.predictions[key]
 	if exists {
@@ -608,5 +612,16 @@ func matchResultSnapshot(result domain.MatchResult) domain.MatchResultSnapshot {
 		HomeScore:    result.HomeScore,
 		AwayScore:    result.AwayScore,
 		ResultStatus: result.ResultStatus,
+	}
+}
+
+func outcomeFromScore(homeScore int, awayScore int) domain.MatchOutcome {
+	switch {
+	case homeScore > awayScore:
+		return domain.MatchOutcomeHome
+	case awayScore > homeScore:
+		return domain.MatchOutcomeAway
+	default:
+		return domain.MatchOutcomeDraw
 	}
 }

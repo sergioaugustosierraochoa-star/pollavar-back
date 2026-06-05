@@ -792,13 +792,28 @@ func (f fakePoolRow) Scan(dest ...any) error {
 }
 
 func poolValues(values ...any) []any {
+	if len(values) == 33 {
+		expanded := make([]any, 0, 35)
+		expanded = append(expanded, values[:9]...)
+		expanded = append(expanded,
+			string(domain.DefaultPredictionMode()),
+			string(domain.DefaultMatchResultScoringMode()),
+		)
+		expanded = append(expanded, values[9:]...)
+		return expanded
+	}
 	if len(values) != 19 {
 		return values
 	}
 
 	now := values[10].(time.Time)
-	expanded := make([]any, 0, 33)
-	expanded = append(expanded, values[:15]...)
+	expanded := make([]any, 0, 35)
+	expanded = append(expanded, values[:9]...)
+	expanded = append(expanded,
+		string(domain.DefaultPredictionMode()),
+		string(domain.DefaultMatchResultScoringMode()),
+	)
+	expanded = append(expanded, values[9:15]...)
 	expanded = append(expanded,
 		"Participant",
 		"participant",

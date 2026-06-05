@@ -25,6 +25,7 @@ func encodePredictionSnapshotCSV(snapshot domain.PredictionSnapshot) ([]byte, er
 		"has_prediction",
 		"home_score",
 		"away_score",
+		"outcome",
 		"predicted_at",
 		"updated_at",
 	}); err != nil {
@@ -43,6 +44,7 @@ func encodePredictionSnapshotCSV(snapshot domain.PredictionSnapshot) ([]byte, er
 			fmt.Sprintf("%t", entry.HasPrediction),
 			formatCSVIntPointer(entry.HomeScore),
 			formatCSVIntPointer(entry.AwayScore),
+			csvSafeCell(string(entry.Outcome)),
 			formatCSVTimePointer(entry.PredictedAt),
 			formatCSVTimePointer(entry.UpdatedAt),
 		}); err != nil {

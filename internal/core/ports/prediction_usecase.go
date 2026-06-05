@@ -10,8 +10,10 @@ type SaveMatchPredictionInput struct {
 	PoolID    string
 	UserID    string
 	MatchID   string
+	HasScore  bool
 	HomeScore int
 	AwayScore int
+	Outcome   string
 }
 
 type SaveMatchResultInput struct {

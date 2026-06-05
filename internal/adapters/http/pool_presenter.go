@@ -16,6 +16,8 @@ type poolResponse struct {
 	Currency                    string                    `json:"currency"`
 	CollectionResponsibleUserID string                    `json:"collection_responsible_user_id"`
 	PredictionCloseHoursBefore  int                       `json:"prediction_close_hours_before"`
+	PredictionMode              string                    `json:"prediction_mode"`
+	MatchResultScoringMode      string                    `json:"match_result_scoring_mode"`
 	CreatedBy                   string                    `json:"created_by"`
 	CreatedAt                   time.Time                 `json:"created_at"`
 	UpdatedAt                   time.Time                 `json:"updated_at"`
@@ -130,6 +132,8 @@ func mapPool(pool domain.Pool) poolResponse {
 		Currency:                    pool.Currency,
 		CollectionResponsibleUserID: pool.CollectionResponsibleUserID,
 		PredictionCloseHoursBefore:  pool.PredictionCloseHoursBefore,
+		PredictionMode:              string(pool.PredictionMode),
+		MatchResultScoringMode:      string(pool.MatchResultScoringMode),
 		CreatedBy:                   pool.CreatedBy,
 		CreatedAt:                   pool.CreatedAt,
 		UpdatedAt:                   pool.UpdatedAt,

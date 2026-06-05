@@ -152,6 +152,7 @@ func (r PredictionRepository) EnsurePredictionSnapshot(ctx context.Context, pool
 			entry.HasPrediction,
 			nullableIntPointer(entry.HomeScore),
 			nullableIntPointer(entry.AwayScore),
+			nullableString(string(entry.Outcome)),
 			nullableTimePointer(entry.PredictedAt),
 			nullableTimePointer(entry.UpdatedAt),
 		); err != nil {
@@ -175,12 +176,18 @@ func (r PredictionRepository) EnsurePredictionSnapshot(ctx context.Context, pool
 }
 
 func (r PredictionRepository) Upsert(ctx context.Context, prediction domain.Prediction) (domain.Prediction, error) {
+	hasScore := prediction.HasScore || prediction.Outcome == ""
+	outcome := prediction.Outcome
+	if outcome == "" && hasScore {
+		outcome = outcomeFromScore(prediction.HomeScore, prediction.AwayScore)
+	}
 	savedPrediction, err := scanPrediction(r.db.QueryRow(ctx, upsertPredictionQuery,
 		prediction.PoolID,
 		prediction.UserID,
 		prediction.MatchID,
-		prediction.HomeScore,
-		prediction.AwayScore,
+		nullablePredictionScore(hasScore, prediction.HomeScore),
+		nullablePredictionScore(hasScore, prediction.AwayScore),
+		string(outcome),
 		prediction.CreatedAt,
 		prediction.UpdatedAt,
 	))
@@ -534,18 +541,31 @@ func scanPredictionMatches(rows Rows) ([]domain.Match, error) {
 
 func scanPrediction(row Row) (domain.Prediction, error) {
 	var prediction domain.Prediction
+	var homeScore sql.NullInt64
+	var awayScore sql.NullInt64
+	var outcome string
 	err := row.Scan(
 		&prediction.ID,
 		&prediction.PoolID,
 		&prediction.UserID,
 		&prediction.MatchID,
-		&prediction.HomeScore,
-		&prediction.AwayScore,
+		&homeScore,
+		&awayScore,
+		&outcome,
 		&prediction.CreatedAt,
 		&prediction.UpdatedAt,
 	)
 	if err != nil {
 		return domain.Prediction{}, err
+	}
+	prediction.HasScore = homeScore.Valid && awayScore.Valid
+	if prediction.HasScore {
+		prediction.HomeScore = int(homeScore.Int64)
+		prediction.AwayScore = int(awayScore.Int64)
+	}
+	prediction.Outcome = domain.MatchOutcome(outcome)
+	if prediction.Outcome == "" && prediction.HasScore {
+		prediction.Outcome = outcomeFromScore(prediction.HomeScore, prediction.AwayScore)
 	}
 
 	return prediction, nil
@@ -657,6 +677,7 @@ func scanPredictionSnapshotRow(row Row) (domain.PredictionSnapshot, domain.Predi
 	var hasPrediction sql.NullBool
 	var homeScore sql.NullInt64
 	var awayScore sql.NullInt64
+	var outcome sql.NullString
 	var predictedAt sql.NullTime
 	var updatedAt sql.NullTime
 	err := row.Scan(
@@ -674,6 +695,7 @@ func scanPredictionSnapshotRow(row Row) (domain.PredictionSnapshot, domain.Predi
 		&hasPrediction,
 		&homeScore,
 		&awayScore,
+		&outcome,
 		&predictedAt,
 		&updatedAt,
 	)
@@ -692,6 +714,7 @@ func scanPredictionSnapshotRow(row Row) (domain.PredictionSnapshot, domain.Predi
 	entry.HasPrediction = hasPrediction.Bool
 	entry.HomeScore = intPointerValue(homeScore)
 	entry.AwayScore = intPointerValue(awayScore)
+	entry.Outcome = domain.MatchOutcome(stringValue(outcome))
 	entry.PredictedAt = timePointerValue(predictedAt)
 	entry.UpdatedAt = timePointerValue(updatedAt)
 
@@ -952,11 +975,29 @@ func nullableIntPointer(value *int) any {
 	return *value
 }
 
+func nullablePredictionScore(hasScore bool, value int) any {
+	if !hasScore {
+		return nil
+	}
+	return value
+}
+
 func nullableTimePointer(value *time.Time) any {
 	if value == nil {
 		return nil
 	}
 	return value.UTC()
+}
+
+func outcomeFromScore(homeScore int, awayScore int) domain.MatchOutcome {
+	switch {
+	case homeScore > awayScore:
+		return domain.MatchOutcomeHome
+	case awayScore > homeScore:
+		return domain.MatchOutcomeAway
+	default:
+		return domain.MatchOutcomeDraw
+	}
 }
 
 func mapPredictionWriteError(err error) error {
@@ -975,6 +1016,7 @@ const predictionRowFields = `
     match_id::text,
     home_score,
     away_score,
+    outcome,
     created_at,
     updated_at
 `
@@ -1097,6 +1139,7 @@ SELECT
     pse.has_prediction,
     pse.home_score,
     pse.away_score,
+    pse.outcome,
     pse.predicted_at,
     pse.updated_at
 FROM prediction_snapshots ps
@@ -1112,14 +1155,16 @@ INSERT INTO predictions (
     match_id,
     home_score,
     away_score,
+    outcome,
     created_at,
     updated_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (pool_id, user_id, match_id) DO UPDATE
 SET
     home_score = EXCLUDED.home_score,
     away_score = EXCLUDED.away_score,
+    outcome = EXCLUDED.outcome,
     updated_at = EXCLUDED.updated_at
 RETURNING` + predictionRowFields + `
 `
@@ -1132,6 +1177,7 @@ SELECT
     p.match_id::text,
     p.home_score,
     p.away_score,
+    p.outcome,
     p.created_at,
     p.updated_at
 FROM predictions p
@@ -1148,6 +1194,7 @@ SELECT
     p.match_id::text,
     p.home_score,
     p.away_score,
+    p.outcome,
     p.created_at,
     p.updated_at
 FROM predictions p
@@ -1262,10 +1309,11 @@ INSERT INTO prediction_snapshot_entries (
     has_prediction,
     home_score,
     away_score,
+    outcome,
     predicted_at,
     updated_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 const matchResultForUpdateQuery = `
