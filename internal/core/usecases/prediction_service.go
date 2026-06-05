@@ -64,13 +64,17 @@ func (s PredictionService) SaveMatchPrediction(ctx context.Context, input ports.
 	if match.StartsAt.IsZero() {
 		return domain.Prediction{}, domain.ErrInvalidInput
 	}
+	settings, err := s.effectiveSettingsForMatch(ctx, pool, match, nil)
+	if err != nil {
+		return domain.Prediction{}, err
+	}
 
 	now := s.now().UTC()
 	if isMatchPredictionClosed(match, pool.PredictionCloseHoursBefore, now) {
 		return domain.Prediction{}, domain.ErrPredictionClosed
 	}
 
-	prediction, err := buildMatchPrediction(pool, input, match.ID, now)
+	prediction, err := buildMatchPrediction(pool.ID, settings.PredictionMode, input, match.ID, now)
 	if err != nil {
 		return domain.Prediction{}, err
 	}
@@ -78,12 +82,12 @@ func (s PredictionService) SaveMatchPrediction(ctx context.Context, input ports.
 	return s.predictions.Upsert(ctx, prediction)
 }
 
-func buildMatchPrediction(pool domain.Pool, input ports.SaveMatchPredictionInput, matchID string, now time.Time) (domain.Prediction, error) {
+func buildMatchPrediction(poolID string, predictionMode domain.PredictionMode, input ports.SaveMatchPredictionInput, matchID string, now time.Time) (domain.Prediction, error) {
 	userID := strings.TrimSpace(input.UserID)
 	outcomeInput := strings.TrimSpace(input.Outcome)
 	hasScore := input.HasScore || (outcomeInput == "" && input.Outcome == "")
 	if hasScore {
-		if input.HomeScore < 0 || input.AwayScore < 0 || !predictionModeAllowsScore(pool.PredictionMode) {
+		if input.HomeScore < 0 || input.AwayScore < 0 || !predictionModeAllowsScore(predictionMode) {
 			return domain.Prediction{}, domain.ErrInvalidInput
 		}
 		outcome := outcomeFromScore(input.HomeScore, input.AwayScore)
@@ -94,7 +98,7 @@ func buildMatchPrediction(pool domain.Pool, input ports.SaveMatchPredictionInput
 			}
 		}
 		return domain.Prediction{
-			PoolID:    pool.ID,
+			PoolID:    poolID,
 			UserID:    userID,
 			MatchID:   matchID,
 			HasScore:  true,
@@ -107,12 +111,12 @@ func buildMatchPrediction(pool domain.Pool, input ports.SaveMatchPredictionInput
 	}
 
 	outcome := normalizeMatchOutcome(outcomeInput)
-	if outcome == "" || !predictionModeAllowsOutcomeInput(pool.PredictionMode) {
+	if outcome == "" || !predictionModeAllowsOutcomeInput(predictionMode) {
 		return domain.Prediction{}, domain.ErrInvalidInput
 	}
 
 	return domain.Prediction{
-		PoolID:    pool.ID,
+		PoolID:    poolID,
 		UserID:    userID,
 		MatchID:   matchID,
 		HasScore:  false,
@@ -180,8 +184,12 @@ func (s PredictionService) SaveMatchResult(ctx context.Context, input ports.Save
 		RecordedAt:   recordedAt,
 	}
 	scoringRules := scoringRulesWithDefaults(rules)
+	settings, err := s.effectiveSettingsForMatch(ctx, pool, match, scoringRules)
+	if err != nil {
+		return domain.MatchResult{}, err
+	}
 	underdogBonus := matchUnderdogBonusByMatch(underdogBonuses, match.ID)
-	events := scoreMatchPredictions(pool, predictions, result, scoringRules, underdogBonus, recordedAt)
+	events := scoreMatchPredictions(pool, predictions, result, scoringRules, underdogBonus, settings, recordedAt)
 	standingGroupID, standingEvents, err := s.scoreStandingPredictionEvents(ctx, pool, match, result, scoringRules, recordedAt)
 	if err != nil {
 		return domain.MatchResult{}, err
@@ -246,6 +254,111 @@ func (s PredictionService) SaveMatchUnderdogBonus(ctx context.Context, input por
 	}
 
 	return s.predictions.UpsertMatchUnderdogBonus(ctx, bonus)
+}
+
+func (s PredictionService) ListPredictionSettingsOverrides(ctx context.Context, poolID string, userID string) ([]domain.PredictionSettingsOverride, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+	if !pool.CanManagePredictionSettings() {
+		return nil, domain.ErrForbidden
+	}
+
+	return s.pools.ListPredictionSettingsOverrides(ctx, pool.ID)
+}
+
+func (s PredictionService) UpdatePredictionSettingsOverrides(ctx context.Context, input ports.UpdatePredictionSettingsOverridesInput) ([]domain.PredictionSettingsOverride, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	if poolID == "" || userID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !pool.CanManagePredictionSettings() {
+		return nil, domain.ErrForbidden
+	}
+	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
+		return nil, domain.ErrInvalidInput
+	}
+
+	matches, err := s.predictions.ListMatches(ctx, pool.TournamentID)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now().UTC()
+	overrides, err := normalizePredictionSettingsOverrideInputs(input.Overrides, pool.ID, matches, pool.PredictionCloseHoursBefore, now)
+	if err != nil {
+		return nil, err
+	}
+	currentOverrides, err := s.pools.ListPredictionSettingsOverrides(ctx, pool.ID)
+	if err != nil {
+		return nil, err
+	}
+	if predictionSettingsModeOverridesChanged(currentOverrides, overrides) {
+		hasActivity, err := s.predictions.HasPoolPredictionActivity(ctx, pool.ID)
+		if err != nil {
+			return nil, err
+		}
+		if hasActivity {
+			return nil, domain.ErrPredictionSettingsLocked
+		}
+	}
+	if predictionSettingsUnderdogOverridesChangedForClosedScope(currentOverrides, overrides, matches, pool.PredictionCloseHoursBefore, now) {
+		return nil, domain.ErrPredictionClosed
+	}
+
+	return s.pools.ReplacePredictionSettingsOverrides(ctx, pool.ID, overrides)
+}
+
+func (s PredictionService) ListEffectiveMatchPredictionSettings(ctx context.Context, poolID string, userID string) ([]domain.EffectiveMatchPredictionSettings, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	matches, err := s.predictions.ListMatches(ctx, pool.TournamentID)
+	if err != nil {
+		return nil, err
+	}
+	rules, err := s.pools.ListScoringRules(ctx, pool.ID)
+	if err != nil {
+		return nil, err
+	}
+	overrides, err := s.pools.ListPredictionSettingsOverrides(ctx, pool.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	sort.Slice(matches, func(i int, j int) bool {
+		if matches[i].MatchNumber != matches[j].MatchNumber {
+			return matches[i].MatchNumber < matches[j].MatchNumber
+		}
+		return matches[i].ID < matches[j].ID
+	})
+	scoringRules := scoringRulesWithDefaults(rules)
+	settings := make([]domain.EffectiveMatchPredictionSettings, 0, len(matches))
+	for _, match := range matches {
+		settings = append(settings, effectiveMatchPredictionSettings(pool, match, scoringRules, overrides))
+	}
+
+	return settings, nil
 }
 
 func (s PredictionService) ListGlobalPredictionTemplates(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionTemplate, error) {
@@ -853,6 +966,310 @@ func (s PredictionService) ListUserStandingPredictions(ctx context.Context, pool
 	return s.predictions.ListStandingsByPoolUser(ctx, pool.ID, normalizedUserID)
 }
 
+func (s PredictionService) effectiveSettingsForMatch(ctx context.Context, pool domain.Pool, match domain.Match, rules []domain.ScoringRule) (domain.EffectiveMatchPredictionSettings, error) {
+	overrides, err := s.pools.ListPredictionSettingsOverrides(ctx, pool.ID)
+	if err != nil {
+		return domain.EffectiveMatchPredictionSettings{}, err
+	}
+
+	return effectiveMatchPredictionSettings(pool, match, scoringRulesWithDefaults(rules), overrides), nil
+}
+
+func effectiveMatchPredictionSettings(pool domain.Pool, match domain.Match, rules []domain.ScoringRule, overrides []domain.PredictionSettingsOverride) domain.EffectiveMatchPredictionSettings {
+	underdogRule, _ := scoringRuleByCodeIncludingDisabled(scoringRulesWithDefaults(rules), domain.ScoringRuleUnderdogBonus)
+	settings := domain.EffectiveMatchPredictionSettings{
+		PoolID:                       pool.ID,
+		MatchID:                      match.ID,
+		StageID:                      match.StageID,
+		PredictionMode:               normalizedPredictionMode(pool.PredictionMode),
+		MatchResultScoringMode:       normalizedMatchResultScoringMode(pool.MatchResultScoringMode),
+		UnderdogBonusEnabled:         underdogRule.Enabled,
+		UnderdogBonusPoints:          underdogRule.Points,
+		PredictionModeSource:         domain.PredictionSettingsSourcePool,
+		MatchResultScoringModeSource: domain.PredictionSettingsSourcePool,
+		UnderdogBonusEnabledSource:   domain.PredictionSettingsSourcePool,
+		UnderdogBonusPointsSource:    domain.PredictionSettingsSourcePool,
+	}
+
+	for _, override := range overrides {
+		if override.ScopeType == domain.PredictionSettingsOverrideScopeStage && strings.TrimSpace(override.StageID) == match.StageID {
+			settings = applyPredictionSettingsOverride(settings, override, domain.PredictionSettingsSourceStage)
+		}
+	}
+	for _, override := range overrides {
+		if override.ScopeType == domain.PredictionSettingsOverrideScopeMatch && strings.TrimSpace(override.MatchID) == match.ID {
+			settings = applyPredictionSettingsOverride(settings, override, domain.PredictionSettingsSourceMatch)
+		}
+	}
+
+	return settings
+}
+
+func applyPredictionSettingsOverride(settings domain.EffectiveMatchPredictionSettings, override domain.PredictionSettingsOverride, source string) domain.EffectiveMatchPredictionSettings {
+	if override.PredictionMode != nil {
+		settings.PredictionMode = normalizedPredictionMode(*override.PredictionMode)
+		settings.PredictionModeSource = source
+	}
+	if override.MatchResultScoringMode != nil {
+		settings.MatchResultScoringMode = normalizedMatchResultScoringMode(*override.MatchResultScoringMode)
+		settings.MatchResultScoringModeSource = source
+	}
+	if override.UnderdogBonusEnabled != nil {
+		settings.UnderdogBonusEnabled = *override.UnderdogBonusEnabled
+		settings.UnderdogBonusEnabledSource = source
+	}
+	if override.UnderdogBonusPoints != nil {
+		settings.UnderdogBonusPoints = *override.UnderdogBonusPoints
+		settings.UnderdogBonusPointsSource = source
+	}
+
+	return settings
+}
+
+func normalizePredictionSettingsOverrideInputs(inputs []ports.PredictionSettingsOverrideInput, poolID string, matches []domain.Match, closeHours int, now time.Time) ([]domain.PredictionSettingsOverride, error) {
+	if len(inputs) > 500 {
+		return nil, domain.ErrInvalidInput
+	}
+
+	matchesByID := make(map[string]domain.Match, len(matches))
+	stageIDs := make(map[string]struct{}, len(matches))
+	for _, match := range matches {
+		matchesByID[match.ID] = match
+		if strings.TrimSpace(match.StageID) != "" {
+			stageIDs[match.StageID] = struct{}{}
+		}
+	}
+
+	seen := make(map[string]struct{}, len(inputs))
+	overrides := make([]domain.PredictionSettingsOverride, 0, len(inputs))
+	for _, input := range inputs {
+		override, err := normalizePredictionSettingsOverrideInput(input, poolID, matchesByID, stageIDs, closeHours, now)
+		if err != nil {
+			return nil, err
+		}
+		key := predictionSettingsOverrideInputKey(override)
+		if _, exists := seen[key]; exists {
+			return nil, domain.ErrInvalidInput
+		}
+		seen[key] = struct{}{}
+		overrides = append(overrides, override)
+	}
+	sort.Slice(overrides, func(i int, j int) bool {
+		if overrides[i].ScopeType != overrides[j].ScopeType {
+			return overrides[i].ScopeType < overrides[j].ScopeType
+		}
+		if overrides[i].StageID != overrides[j].StageID {
+			return overrides[i].StageID < overrides[j].StageID
+		}
+		return overrides[i].MatchID < overrides[j].MatchID
+	})
+
+	return overrides, nil
+}
+
+func normalizePredictionSettingsOverrideInput(input ports.PredictionSettingsOverrideInput, poolID string, matchesByID map[string]domain.Match, stageIDs map[string]struct{}, closeHours int, now time.Time) (domain.PredictionSettingsOverride, error) {
+	scopeType := domain.PredictionSettingsOverrideScope(strings.ToLower(strings.TrimSpace(input.ScopeType)))
+	stageID := strings.TrimSpace(input.StageID)
+	matchID := strings.TrimSpace(input.MatchID)
+	if scopeType != domain.PredictionSettingsOverrideScopeStage && scopeType != domain.PredictionSettingsOverrideScopeMatch {
+		return domain.PredictionSettingsOverride{}, domain.ErrInvalidInput
+	}
+	if scopeType == domain.PredictionSettingsOverrideScopeStage {
+		if stageID == "" || matchID != "" {
+			return domain.PredictionSettingsOverride{}, domain.ErrInvalidInput
+		}
+		if _, exists := stageIDs[stageID]; !exists {
+			return domain.PredictionSettingsOverride{}, domain.ErrInvalidInput
+		}
+	}
+	if scopeType == domain.PredictionSettingsOverrideScopeMatch {
+		if matchID == "" || stageID != "" {
+			return domain.PredictionSettingsOverride{}, domain.ErrInvalidInput
+		}
+		if _, exists := matchesByID[matchID]; !exists {
+			return domain.PredictionSettingsOverride{}, domain.ErrInvalidInput
+		}
+	}
+
+	predictionMode, err := predictionModeOverridePointer(input.PredictionMode)
+	if err != nil {
+		return domain.PredictionSettingsOverride{}, err
+	}
+	scoringMode, err := matchResultScoringModeOverridePointer(input.MatchResultScoringMode)
+	if err != nil {
+		return domain.PredictionSettingsOverride{}, err
+	}
+	underdogPoints, err := underdogBonusPointsOverridePointer(input.UnderdogBonusPoints)
+	if err != nil {
+		return domain.PredictionSettingsOverride{}, err
+	}
+	if predictionMode == nil && scoringMode == nil && input.UnderdogBonusEnabled == nil && underdogPoints == nil {
+		return domain.PredictionSettingsOverride{}, domain.ErrInvalidInput
+	}
+	if (input.UnderdogBonusEnabled != nil || underdogPoints != nil) && predictionSettingsOverrideScopeClosed(scopeType, stageID, matchID, matchesByID, closeHours, now) {
+		return domain.PredictionSettingsOverride{}, domain.ErrPredictionClosed
+	}
+
+	return domain.PredictionSettingsOverride{
+		PoolID:                 strings.TrimSpace(poolID),
+		ScopeType:              scopeType,
+		StageID:                stageID,
+		MatchID:                matchID,
+		PredictionMode:         predictionMode,
+		MatchResultScoringMode: scoringMode,
+		UnderdogBonusEnabled:   cloneBoolPointer(input.UnderdogBonusEnabled),
+		UnderdogBonusPoints:    underdogPoints,
+		CreatedAt:              now,
+		UpdatedAt:              now,
+	}, nil
+}
+
+func predictionModeOverridePointer(value *string) (*domain.PredictionMode, error) {
+	if value == nil {
+		return nil, nil
+	}
+	mode, err := normalizePredictionModeInput(*value)
+	if err != nil {
+		return nil, err
+	}
+	return &mode, nil
+}
+
+func matchResultScoringModeOverridePointer(value *string) (*domain.MatchResultScoringMode, error) {
+	if value == nil {
+		return nil, nil
+	}
+	mode, err := normalizeMatchResultScoringModeInput(*value)
+	if err != nil {
+		return nil, err
+	}
+	return &mode, nil
+}
+
+func underdogBonusPointsOverridePointer(value *int) (*int, error) {
+	if value == nil {
+		return nil, nil
+	}
+	if *value < 0 || *value > domain.MaxScoringRulePoints {
+		return nil, domain.ErrInvalidInput
+	}
+	points := *value
+	return &points, nil
+}
+
+func predictionSettingsOverrideScopeClosed(scopeType domain.PredictionSettingsOverrideScope, stageID string, matchID string, matchesByID map[string]domain.Match, closeHours int, now time.Time) bool {
+	if scopeType == domain.PredictionSettingsOverrideScopeMatch {
+		match, exists := matchesByID[matchID]
+		return exists && isMatchPredictionClosed(match, closeHours, now)
+	}
+
+	for _, match := range matchesByID {
+		if match.StageID == stageID && isMatchPredictionClosed(match, closeHours, now) {
+			return true
+		}
+	}
+	return false
+}
+
+func predictionSettingsOverrideInputKey(override domain.PredictionSettingsOverride) string {
+	if override.ScopeType == domain.PredictionSettingsOverrideScopeStage {
+		return string(override.ScopeType) + ":" + override.StageID
+	}
+	return string(override.ScopeType) + ":" + override.MatchID
+}
+
+func predictionSettingsModeOverridesChanged(current []domain.PredictionSettingsOverride, next []domain.PredictionSettingsOverride) bool {
+	currentByKey := predictionSettingsOverridesByKey(current)
+	nextByKey := predictionSettingsOverridesByKey(next)
+	for key, currentOverride := range currentByKey {
+		nextOverride := nextByKey[key]
+		if predictionSettingsModeOverrideChanged(currentOverride, nextOverride) {
+			return true
+		}
+		delete(nextByKey, key)
+	}
+	for _, nextOverride := range nextByKey {
+		if predictionSettingsModeOverrideChanged(domain.PredictionSettingsOverride{}, nextOverride) {
+			return true
+		}
+	}
+	return false
+}
+
+func predictionSettingsUnderdogOverridesChangedForClosedScope(current []domain.PredictionSettingsOverride, next []domain.PredictionSettingsOverride, matches []domain.Match, closeHours int, now time.Time) bool {
+	matchesByID := make(map[string]domain.Match, len(matches))
+	for _, match := range matches {
+		matchesByID[match.ID] = match
+	}
+
+	currentByKey := predictionSettingsOverridesByKey(current)
+	nextByKey := predictionSettingsOverridesByKey(next)
+	for key, currentOverride := range currentByKey {
+		nextOverride := nextByKey[key]
+		if predictionSettingsUnderdogOverrideChanged(currentOverride, nextOverride) &&
+			predictionSettingsOverrideScopeClosed(currentOverride.ScopeType, currentOverride.StageID, currentOverride.MatchID, matchesByID, closeHours, now) {
+			return true
+		}
+		delete(nextByKey, key)
+	}
+	for _, nextOverride := range nextByKey {
+		if predictionSettingsUnderdogOverrideChanged(domain.PredictionSettingsOverride{}, nextOverride) &&
+			predictionSettingsOverrideScopeClosed(nextOverride.ScopeType, nextOverride.StageID, nextOverride.MatchID, matchesByID, closeHours, now) {
+			return true
+		}
+	}
+	return false
+}
+
+func predictionSettingsOverridesByKey(overrides []domain.PredictionSettingsOverride) map[string]domain.PredictionSettingsOverride {
+	overridesByKey := make(map[string]domain.PredictionSettingsOverride, len(overrides))
+	for _, override := range overrides {
+		overridesByKey[predictionSettingsOverrideInputKey(override)] = override
+	}
+	return overridesByKey
+}
+
+func predictionSettingsModeOverrideChanged(current domain.PredictionSettingsOverride, next domain.PredictionSettingsOverride) bool {
+	return predictionModePointerValue(current.PredictionMode) != predictionModePointerValue(next.PredictionMode) ||
+		matchResultScoringModePointerValue(current.MatchResultScoringMode) != matchResultScoringModePointerValue(next.MatchResultScoringMode)
+}
+
+func predictionSettingsUnderdogOverrideChanged(current domain.PredictionSettingsOverride, next domain.PredictionSettingsOverride) bool {
+	return boolPointerValue(current.UnderdogBonusEnabled) != boolPointerValue(next.UnderdogBonusEnabled) ||
+		intPointerValue(current.UnderdogBonusPoints) != intPointerValue(next.UnderdogBonusPoints)
+}
+
+func predictionModePointerValue(value *domain.PredictionMode) string {
+	if value == nil {
+		return ""
+	}
+	return string(*value)
+}
+
+func matchResultScoringModePointerValue(value *domain.MatchResultScoringMode) string {
+	if value == nil {
+		return ""
+	}
+	return string(*value)
+}
+
+func boolPointerValue(value *bool) string {
+	if value == nil {
+		return ""
+	}
+	if *value {
+		return "true"
+	}
+	return "false"
+}
+
+func intPointerValue(value *int) string {
+	if value == nil {
+		return ""
+	}
+	return strconv.Itoa(*value)
+}
+
 func normalizeMatchResultStatus(value string) string {
 	normalized := strings.ToLower(strings.TrimSpace(value))
 	if normalized == "" {
@@ -956,7 +1373,7 @@ func predictionSnapshotChecksum(entries []domain.PredictionSnapshotEntry) string
 	return hex.EncodeToString(sum[:])
 }
 
-func scoreMatchPredictions(pool domain.Pool, predictions []domain.Prediction, result domain.MatchResult, rules []domain.ScoringRule, underdogBonus *domain.MatchUnderdogBonus, createdAt time.Time) []domain.PointEvent {
+func scoreMatchPredictions(pool domain.Pool, predictions []domain.Prediction, result domain.MatchResult, rules []domain.ScoringRule, underdogBonus *domain.MatchUnderdogBonus, settings domain.EffectiveMatchPredictionSettings, createdAt time.Time) []domain.PointEvent {
 	rulesByCode := make(map[string]domain.ScoringRule, len(rules))
 	for _, rule := range rules {
 		rulesByCode[rule.Code] = rule
@@ -964,7 +1381,7 @@ func scoreMatchPredictions(pool domain.Pool, predictions []domain.Prediction, re
 
 	events := make([]domain.PointEvent, 0, len(predictions))
 	resultOutcome := outcomeFromScore(result.HomeScore, result.AwayScore)
-	scoringMode := normalizedMatchResultScoringMode(pool.MatchResultScoringMode)
+	scoringMode := normalizedMatchResultScoringMode(settings.MatchResultScoringMode)
 	underdogApplies := matchUnderdogBonusApplies(underdogBonus, resultOutcome)
 	for _, prediction := range predictions {
 		exactMatch := false
@@ -995,14 +1412,13 @@ func scoreMatchPredictions(pool domain.Pool, predictions []domain.Prediction, re
 			})
 		}
 
-		underdogRule, underdogRuleExists := rulesByCode[domain.ScoringRuleUnderdogBonus]
-		if underdogRuleExists && underdogRule.Enabled && underdogApplies && predictionOutcome(prediction) == resultOutcome {
+		if settings.UnderdogBonusEnabled && underdogApplies && predictionOutcome(prediction) == resultOutcome {
 			events = append(events, domain.PointEvent{
 				PoolID:       pool.ID,
 				UserID:       prediction.UserID,
 				PredictionID: prediction.ID,
-				RuleCode:     underdogRule.Code,
-				Points:       underdogRule.Points,
+				RuleCode:     domain.ScoringRuleUnderdogBonus,
+				Points:       settings.UnderdogBonusPoints,
 				Explanation:  "Bonus sorpresa: " + matchOutcomeLabel(resultOutcome),
 				CreatedAt:    createdAt,
 			})
@@ -1635,6 +2051,14 @@ func cloneFloat64Pointer(value *float64) *float64 {
 	return &clone
 }
 
+func cloneBoolPointer(value *bool) *bool {
+	if value == nil {
+		return nil
+	}
+	clone := *value
+	return &clone
+}
+
 func cloneTimePointer(value *time.Time) *time.Time {
 	if value == nil {
 		return nil
@@ -1776,6 +2200,16 @@ func (s PredictionService) scoreStandingPredictionEvents(ctx context.Context, po
 func scoringRuleByCode(rules []domain.ScoringRule, code string) (domain.ScoringRule, bool) {
 	for _, rule := range rules {
 		if rule.Code == code && rule.Enabled {
+			return rule, true
+		}
+	}
+
+	return domain.ScoringRule{}, false
+}
+
+func scoringRuleByCodeIncludingDisabled(rules []domain.ScoringRule, code string) (domain.ScoringRule, bool) {
+	for _, rule := range rules {
+		if rule.Code == code {
 			return rule, true
 		}
 	}

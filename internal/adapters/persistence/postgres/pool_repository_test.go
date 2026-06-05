@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -245,6 +246,118 @@ func TestPoolRepositoryScoringRulesErrors(t *testing.T) {
 				t.Fatalf("scoring rules error = %v, want %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestPoolRepositoryListPredictionSettingsOverridesMapsOverrides(t *testing.T) {
+	now := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	db := &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{
+		predictionSettingsOverrideValues(
+			"override-id",
+			"pool-id",
+			"stage",
+			sql.NullString{String: "stage-id", Valid: true},
+			sql.NullString{},
+			sql.NullString{String: "outcome", Valid: true},
+			sql.NullString{String: "cumulative", Valid: true},
+			sql.NullBool{Bool: true, Valid: true},
+			sql.NullInt64{Int64: 5, Valid: true},
+			now,
+			now,
+		),
+	}}}
+
+	overrides, err := NewPoolRepository(db).ListPredictionSettingsOverrides(context.Background(), " pool-id ")
+	if err != nil {
+		t.Fatalf("ListPredictionSettingsOverrides returned error: %v", err)
+	}
+
+	if len(overrides) != 1 ||
+		overrides[0].ID != "override-id" ||
+		overrides[0].ScopeType != domain.PredictionSettingsOverrideScopeStage ||
+		overrides[0].StageID != "stage-id" ||
+		overrides[0].PredictionMode == nil ||
+		*overrides[0].PredictionMode != domain.PredictionModeOutcome ||
+		overrides[0].MatchResultScoringMode == nil ||
+		*overrides[0].MatchResultScoringMode != domain.MatchResultScoringModeCumulative ||
+		overrides[0].UnderdogBonusEnabled == nil ||
+		!*overrides[0].UnderdogBonusEnabled ||
+		overrides[0].UnderdogBonusPoints == nil ||
+		*overrides[0].UnderdogBonusPoints != 5 {
+		t.Fatalf("ListPredictionSettingsOverrides returned unexpected overrides: %#v", overrides)
+	}
+	if !strings.Contains(db.query, "FROM pool_prediction_settings_overrides") {
+		t.Fatalf("ListPredictionSettingsOverrides query = %q", db.query)
+	}
+	if len(db.queryArgs) != 1 || db.queryArgs[0] != "pool-id" {
+		t.Fatalf("ListPredictionSettingsOverrides args = %#v", db.queryArgs)
+	}
+}
+
+func TestPoolRepositoryReplacePredictionSettingsOverridesMapsOverrides(t *testing.T) {
+	now := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	predictionMode := domain.PredictionModeOutcome
+	scoringMode := domain.MatchResultScoringModeCumulative
+	underdogEnabled := true
+	underdogPoints := 5
+	db := &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{
+		predictionSettingsOverrideValues(
+			"override-id",
+			"pool-id",
+			"stage",
+			sql.NullString{String: "stage-id", Valid: true},
+			sql.NullString{},
+			sql.NullString{String: "outcome", Valid: true},
+			sql.NullString{String: "cumulative", Valid: true},
+			sql.NullBool{Bool: true, Valid: true},
+			sql.NullInt64{Int64: 5, Valid: true},
+			now,
+			now,
+		),
+	}}}
+
+	overrides, err := NewPoolRepository(db).ReplacePredictionSettingsOverrides(context.Background(), " pool-id ", []domain.PredictionSettingsOverride{{
+		ScopeType:              domain.PredictionSettingsOverrideScopeStage,
+		StageID:                "stage-id",
+		PredictionMode:         &predictionMode,
+		MatchResultScoringMode: &scoringMode,
+		UnderdogBonusEnabled:   &underdogEnabled,
+		UnderdogBonusPoints:    &underdogPoints,
+		CreatedAt:              now,
+		UpdatedAt:              now,
+	}})
+	if err != nil {
+		t.Fatalf("ReplacePredictionSettingsOverrides returned error: %v", err)
+	}
+
+	if len(overrides) != 1 || overrides[0].ID != "override-id" {
+		t.Fatalf("ReplacePredictionSettingsOverrides returned unexpected overrides: %#v", overrides)
+	}
+	if !strings.Contains(db.query, "DELETE FROM pool_prediction_settings_overrides") || !strings.Contains(db.query, "INSERT INTO pool_prediction_settings_overrides") {
+		t.Fatalf("ReplacePredictionSettingsOverrides query = %q", db.query)
+	}
+	if len(db.queryArgs) != 10 || db.queryArgs[0] != "pool-id" {
+		t.Fatalf("ReplacePredictionSettingsOverrides args = %#v", db.queryArgs)
+	}
+	scopeTypes, ok := db.queryArgs[1].([]string)
+	if !ok || len(scopeTypes) != 1 || scopeTypes[0] != "stage" {
+		t.Fatalf("ReplacePredictionSettingsOverrides scope types = %#v", db.queryArgs[1])
+	}
+	stageIDs, ok := db.queryArgs[2].([]string)
+	if !ok || len(stageIDs) != 1 || stageIDs[0] != "stage-id" {
+		t.Fatalf("ReplacePredictionSettingsOverrides stage IDs = %#v", db.queryArgs[2])
+	}
+	predictionModes, ok := db.queryArgs[4].([]string)
+	if !ok || len(predictionModes) != 1 || predictionModes[0] != "outcome" {
+		t.Fatalf("ReplacePredictionSettingsOverrides prediction modes = %#v", db.queryArgs[4])
+	}
+	enabled, ok := db.queryArgs[6].([]string)
+	if !ok || len(enabled) != 1 || enabled[0] != "true" {
+		t.Fatalf("ReplacePredictionSettingsOverrides enabled = %#v", db.queryArgs[6])
+	}
+	points, ok := db.queryArgs[7].([]string)
+	if !ok || len(points) != 1 || points[0] != "5" {
+		t.Fatalf("ReplacePredictionSettingsOverrides points = %#v", db.queryArgs[7])
 	}
 }
 
@@ -969,6 +1082,10 @@ func prizeRuleValues(values ...any) []any {
 	return values
 }
 
+func predictionSettingsOverrideValues(values ...any) []any {
+	return values
+}
+
 func assignPoolValues(dest []any, values []any) {
 	for i := range dest {
 		switch target := dest[i].(type) {
@@ -982,6 +1099,41 @@ func assignPoolValues(dest []any, values []any) {
 			*target = values[i].(float64)
 		case *bool:
 			*target = values[i].(bool)
+		case *sql.NullString:
+			switch value := values[i].(type) {
+			case nil:
+				*target = sql.NullString{}
+			case string:
+				*target = sql.NullString{String: value, Valid: true}
+			case sql.NullString:
+				*target = value
+			default:
+				panic("unsupported nullable string value")
+			}
+		case *sql.NullBool:
+			switch value := values[i].(type) {
+			case nil:
+				*target = sql.NullBool{}
+			case bool:
+				*target = sql.NullBool{Bool: value, Valid: true}
+			case sql.NullBool:
+				*target = value
+			default:
+				panic("unsupported nullable bool value")
+			}
+		case *sql.NullInt64:
+			switch value := values[i].(type) {
+			case nil:
+				*target = sql.NullInt64{}
+			case int:
+				*target = sql.NullInt64{Int64: int64(value), Valid: true}
+			case int64:
+				*target = sql.NullInt64{Int64: value, Valid: true}
+			case sql.NullInt64:
+				*target = value
+			default:
+				panic("unsupported nullable int value")
+			}
 		case *time.Time:
 			*target = values[i].(time.Time)
 		case **time.Time:

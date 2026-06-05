@@ -15,6 +15,8 @@ type PoolRepository interface {
 	ListScoringRules(ctx context.Context, poolID string) ([]domain.ScoringRule, error)
 	ReplaceScoringRules(ctx context.Context, poolID string, rules []domain.ScoringRule) ([]domain.ScoringRule, error)
 	UpdatePredictionSettings(ctx context.Context, poolID string, predictionMode domain.PredictionMode, matchResultScoringMode domain.MatchResultScoringMode, updatedAt time.Time) error
+	ListPredictionSettingsOverrides(ctx context.Context, poolID string) ([]domain.PredictionSettingsOverride, error)
+	ReplacePredictionSettingsOverrides(ctx context.Context, poolID string, overrides []domain.PredictionSettingsOverride) ([]domain.PredictionSettingsOverride, error)
 	UpdateTheme(ctx context.Context, poolID string, theme domain.PoolTheme) error
 	ListPrizeRules(ctx context.Context, poolID string) ([]domain.PrizeRule, error)
 	ReplacePrizeRules(ctx context.Context, poolID string, rules []domain.PrizeRule) ([]domain.PrizeRule, error)

@@ -173,6 +173,9 @@ type predictionUseCaseStub struct {
 	saveResult            func(context.Context, ports.SaveMatchResultInput) (domain.MatchResult, error)
 	listBonuses           func(context.Context, string, string) ([]domain.MatchUnderdogBonus, error)
 	saveBonus             func(context.Context, ports.SaveMatchUnderdogBonusInput) (domain.MatchUnderdogBonus, error)
+	listOverrides         func(context.Context, string, string) ([]domain.PredictionSettingsOverride, error)
+	updateOverrides       func(context.Context, ports.UpdatePredictionSettingsOverridesInput) ([]domain.PredictionSettingsOverride, error)
+	effectiveSettings     func(context.Context, string, string) ([]domain.EffectiveMatchPredictionSettings, error)
 	listGlobalTemplates   func(context.Context, string, string) ([]domain.GlobalPredictionTemplate, error)
 	saveGlobalTemplate    func(context.Context, ports.GlobalPredictionTemplateInput) (domain.GlobalPredictionTemplate, error)
 	listGlobalDefs        func(context.Context, string, string) ([]domain.GlobalPredictionDefinition, error)
@@ -220,6 +223,27 @@ func (s predictionUseCaseStub) SaveMatchUnderdogBonus(ctx context.Context, input
 		return domain.MatchUnderdogBonus{}, errors.New("unexpected save match underdog bonus")
 	}
 	return s.saveBonus(ctx, input)
+}
+
+func (s predictionUseCaseStub) ListPredictionSettingsOverrides(ctx context.Context, poolID string, userID string) ([]domain.PredictionSettingsOverride, error) {
+	if s.listOverrides == nil {
+		return nil, errors.New("unexpected list prediction settings overrides")
+	}
+	return s.listOverrides(ctx, poolID, userID)
+}
+
+func (s predictionUseCaseStub) UpdatePredictionSettingsOverrides(ctx context.Context, input ports.UpdatePredictionSettingsOverridesInput) ([]domain.PredictionSettingsOverride, error) {
+	if s.updateOverrides == nil {
+		return nil, errors.New("unexpected update prediction settings overrides")
+	}
+	return s.updateOverrides(ctx, input)
+}
+
+func (s predictionUseCaseStub) ListEffectiveMatchPredictionSettings(ctx context.Context, poolID string, userID string) ([]domain.EffectiveMatchPredictionSettings, error) {
+	if s.effectiveSettings == nil {
+		return nil, errors.New("unexpected effective match prediction settings")
+	}
+	return s.effectiveSettings(ctx, poolID, userID)
 }
 
 func (s predictionUseCaseStub) ListGlobalPredictionTemplates(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionTemplate, error) {
@@ -392,6 +416,11 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var listBonusesPoolID string
 	var listBonusesUserID string
 	var saveBonusInput ports.SaveMatchUnderdogBonusInput
+	var listOverridesPoolID string
+	var listOverridesUserID string
+	var updateOverridesInput ports.UpdatePredictionSettingsOverridesInput
+	var effectiveSettingsPoolID string
+	var effectiveSettingsUserID string
 	var listGlobalTemplatesPoolID string
 	var listGlobalTemplatesUserID string
 	var saveGlobalTemplateInput ports.GlobalPredictionTemplateInput
@@ -549,6 +578,20 @@ func TestAPISuccessRoutes(t *testing.T) {
 			saveBonusInput = input
 			return testMatchUnderdogBonus(now), nil
 		},
+		listOverrides: func(_ context.Context, poolID string, userID string) ([]domain.PredictionSettingsOverride, error) {
+			listOverridesPoolID = poolID
+			listOverridesUserID = userID
+			return []domain.PredictionSettingsOverride{testPredictionSettingsOverride(now)}, nil
+		},
+		updateOverrides: func(_ context.Context, input ports.UpdatePredictionSettingsOverridesInput) ([]domain.PredictionSettingsOverride, error) {
+			updateOverridesInput = input
+			return []domain.PredictionSettingsOverride{testPredictionSettingsOverride(now)}, nil
+		},
+		effectiveSettings: func(_ context.Context, poolID string, userID string) ([]domain.EffectiveMatchPredictionSettings, error) {
+			effectiveSettingsPoolID = poolID
+			effectiveSettingsUserID = userID
+			return []domain.EffectiveMatchPredictionSettings{testEffectiveMatchPredictionSettings()}, nil
+		},
 		listGlobalTemplates: func(_ context.Context, poolID string, userID string) ([]domain.GlobalPredictionTemplate, error) {
 			listGlobalTemplatesPoolID = poolID
 			listGlobalTemplatesUserID = userID
@@ -652,6 +695,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/underdog-bonuses", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/underdog-bonuses/match-id", `{"enabled":true,"outcome":"away","home_probability":70.5,"draw_probability":20,"away_probability":9.5}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/prediction-settings-overrides", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/prediction-settings-overrides", `{"overrides":[{"scope_type":"stage","stage_id":"stage-id","prediction_mode":"outcome","match_result_scoring_mode":"cumulative","underdog_bonus_enabled":true,"underdog_bonus_points":5}]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/match-prediction-settings", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/global-prediction-templates", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/global-prediction-templates/global_best_defense", `{"label":"Valla menos vencida","value_type":"team","sport":"football","category":"teams","resolution_mode":"manual","enabled":true,"points_enabled":true,"prize_enabled":false,"points":4,"sort_order":65,"default_enabled":false}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/global-prediction-templates/global_best_defense", `{"label":"Valla menos vencida","value_type":"team","sport":"football","category":"teams","resolution_mode":"manual","points":4,"sort_order":65,"default_enabled":false}`, map[string]string{"Authorization": "Bearer token"}, http.StatusBadRequest)
@@ -783,6 +829,27 @@ func TestAPISuccessRoutes(t *testing.T) {
 		saveBonusInput.AwayProbability == nil ||
 		*saveBonusInput.AwayProbability != 9.5 {
 		t.Fatalf("save bonus input not forwarded: %#v", saveBonusInput)
+	}
+	if listOverridesPoolID != "pool-id" || listOverridesUserID != "user-id" {
+		t.Fatalf("list overrides input = %q/%q, want pool-id/user-id", listOverridesPoolID, listOverridesUserID)
+	}
+	if updateOverridesInput.PoolID != "pool-id" ||
+		updateOverridesInput.UserID != "user-id" ||
+		len(updateOverridesInput.Overrides) != 1 ||
+		updateOverridesInput.Overrides[0].ScopeType != "stage" ||
+		updateOverridesInput.Overrides[0].StageID != "stage-id" ||
+		updateOverridesInput.Overrides[0].PredictionMode == nil ||
+		*updateOverridesInput.Overrides[0].PredictionMode != "outcome" ||
+		updateOverridesInput.Overrides[0].MatchResultScoringMode == nil ||
+		*updateOverridesInput.Overrides[0].MatchResultScoringMode != "cumulative" ||
+		updateOverridesInput.Overrides[0].UnderdogBonusEnabled == nil ||
+		!*updateOverridesInput.Overrides[0].UnderdogBonusEnabled ||
+		updateOverridesInput.Overrides[0].UnderdogBonusPoints == nil ||
+		*updateOverridesInput.Overrides[0].UnderdogBonusPoints != 5 {
+		t.Fatalf("update overrides input not forwarded: %#v", updateOverridesInput)
+	}
+	if effectiveSettingsPoolID != "pool-id" || effectiveSettingsUserID != "user-id" {
+		t.Fatalf("effective settings input = %q/%q, want pool-id/user-id", effectiveSettingsPoolID, effectiveSettingsUserID)
 	}
 	if listGlobalTemplatesPoolID != "pool-id" || listGlobalTemplatesUserID != "user-id" {
 		t.Fatalf("list global templates input = %q/%q, want pool-id/user-id", listGlobalTemplatesPoolID, listGlobalTemplatesUserID)
@@ -1824,6 +1891,41 @@ func testMatchUnderdogBonus(now time.Time) domain.MatchUnderdogBonus {
 		AwayProbability: &awayProbability,
 		CreatedAt:       now,
 		UpdatedAt:       now,
+	}
+}
+
+func testPredictionSettingsOverride(now time.Time) domain.PredictionSettingsOverride {
+	predictionMode := domain.PredictionModeOutcome
+	scoringMode := domain.MatchResultScoringModeCumulative
+	underdogEnabled := true
+	underdogPoints := 5
+	return domain.PredictionSettingsOverride{
+		ID:                     "override-id",
+		PoolID:                 "pool-id",
+		ScopeType:              domain.PredictionSettingsOverrideScopeStage,
+		StageID:                "stage-id",
+		PredictionMode:         &predictionMode,
+		MatchResultScoringMode: &scoringMode,
+		UnderdogBonusEnabled:   &underdogEnabled,
+		UnderdogBonusPoints:    &underdogPoints,
+		CreatedAt:              now,
+		UpdatedAt:              now,
+	}
+}
+
+func testEffectiveMatchPredictionSettings() domain.EffectiveMatchPredictionSettings {
+	return domain.EffectiveMatchPredictionSettings{
+		PoolID:                       "pool-id",
+		MatchID:                      "match-id",
+		StageID:                      "stage-id",
+		PredictionMode:               domain.PredictionModeOutcome,
+		MatchResultScoringMode:       domain.MatchResultScoringModeCumulative,
+		UnderdogBonusEnabled:         true,
+		UnderdogBonusPoints:          5,
+		PredictionModeSource:         domain.PredictionSettingsSourceStage,
+		MatchResultScoringModeSource: domain.PredictionSettingsSourceStage,
+		UnderdogBonusEnabledSource:   domain.PredictionSettingsSourceStage,
+		UnderdogBonusPointsSource:    domain.PredictionSettingsSourceStage,
 	}
 }
 

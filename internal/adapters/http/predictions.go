@@ -34,6 +34,20 @@ type saveMatchUnderdogBonusRequest struct {
 	AwayProbability *float64 `json:"away_probability"`
 }
 
+type predictionSettingsOverrideRequest struct {
+	ScopeType              string  `json:"scope_type"`
+	StageID                string  `json:"stage_id"`
+	MatchID                string  `json:"match_id"`
+	PredictionMode         *string `json:"prediction_mode"`
+	MatchResultScoringMode *string `json:"match_result_scoring_mode"`
+	UnderdogBonusEnabled   *bool   `json:"underdog_bonus_enabled"`
+	UnderdogBonusPoints    *int    `json:"underdog_bonus_points"`
+}
+
+type updatePredictionSettingsOverridesRequest struct {
+	Overrides []predictionSettingsOverrideRequest `json:"overrides"`
+}
+
 type globalPredictionDefinitionRequest struct {
 	Code                  string     `json:"code"`
 	Label                 string     `json:"label"`
@@ -275,6 +289,67 @@ func (a *API) saveMatchUnderdogBonus(w http.ResponseWriter, req *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"data": mapMatchUnderdogBonus(bonus),
+	})
+}
+
+func (a *API) listPredictionSettingsOverrides(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	overrides, err := a.predictions.ListPredictionSettingsOverrides(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapPredictionSettingsOverrides(overrides),
+	})
+}
+
+func (a *API) updatePredictionSettingsOverrides(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload updatePredictionSettingsOverridesRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	overrides, err := a.predictions.UpdatePredictionSettingsOverrides(req.Context(), ports.UpdatePredictionSettingsOverridesInput{
+		PoolID:    req.PathValue("id"),
+		UserID:    user.ID,
+		Overrides: mapPredictionSettingsOverrideInputs(payload.Overrides),
+	})
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapPredictionSettingsOverrides(overrides),
+	})
+}
+
+func (a *API) listEffectiveMatchPredictionSettings(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	settings, err := a.predictions.ListEffectiveMatchPredictionSettings(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapEffectiveMatchPredictionSettingsList(settings),
 	})
 }
 
@@ -525,6 +600,47 @@ func (a *API) saveStandingPrediction(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"data": mapStandingPrediction(prediction),
 	})
+}
+
+func mapPredictionSettingsOverrideInputs(payload []predictionSettingsOverrideRequest) []ports.PredictionSettingsOverrideInput {
+	inputs := make([]ports.PredictionSettingsOverrideInput, 0, len(payload))
+	for _, override := range payload {
+		inputs = append(inputs, ports.PredictionSettingsOverrideInput{
+			ScopeType:              override.ScopeType,
+			StageID:                override.StageID,
+			MatchID:                override.MatchID,
+			PredictionMode:         cloneStringPointer(override.PredictionMode),
+			MatchResultScoringMode: cloneStringPointer(override.MatchResultScoringMode),
+			UnderdogBonusEnabled:   cloneBoolPointerHTTP(override.UnderdogBonusEnabled),
+			UnderdogBonusPoints:    cloneIntPointer(override.UnderdogBonusPoints),
+		})
+	}
+
+	return inputs
+}
+
+func cloneStringPointer(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	clone := *value
+	return &clone
+}
+
+func cloneBoolPointerHTTP(value *bool) *bool {
+	if value == nil {
+		return nil
+	}
+	clone := *value
+	return &clone
+}
+
+func cloneIntPointer(value *int) *int {
+	if value == nil {
+		return nil
+	}
+	clone := *value
+	return &clone
 }
 
 func mapGlobalPredictionDefinitionInputs(definitions []globalPredictionDefinitionRequest) []ports.GlobalPredictionDefinitionInput {

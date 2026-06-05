@@ -44,6 +44,22 @@ type SaveMatchUnderdogBonusInput struct {
 	AwayProbability *float64
 }
 
+type PredictionSettingsOverrideInput struct {
+	ScopeType              string
+	StageID                string
+	MatchID                string
+	PredictionMode         *string
+	MatchResultScoringMode *string
+	UnderdogBonusEnabled   *bool
+	UnderdogBonusPoints    *int
+}
+
+type UpdatePredictionSettingsOverridesInput struct {
+	PoolID    string
+	UserID    string
+	Overrides []PredictionSettingsOverrideInput
+}
+
 type GlobalPredictionDefinitionInput struct {
 	Code                  string
 	Label                 string
@@ -108,6 +124,9 @@ type PredictionUseCase interface {
 	SaveMatchResult(ctx context.Context, input SaveMatchResultInput) (domain.MatchResult, error)
 	ListMatchUnderdogBonuses(ctx context.Context, poolID string, userID string) ([]domain.MatchUnderdogBonus, error)
 	SaveMatchUnderdogBonus(ctx context.Context, input SaveMatchUnderdogBonusInput) (domain.MatchUnderdogBonus, error)
+	ListPredictionSettingsOverrides(ctx context.Context, poolID string, userID string) ([]domain.PredictionSettingsOverride, error)
+	UpdatePredictionSettingsOverrides(ctx context.Context, input UpdatePredictionSettingsOverridesInput) ([]domain.PredictionSettingsOverride, error)
+	ListEffectiveMatchPredictionSettings(ctx context.Context, poolID string, userID string) ([]domain.EffectiveMatchPredictionSettings, error)
 	ListGlobalPredictionTemplates(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionTemplate, error)
 	SaveGlobalPredictionTemplate(ctx context.Context, input GlobalPredictionTemplateInput) (domain.GlobalPredictionTemplate, error)
 	ListGlobalPredictionDefinitions(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionDefinition, error)

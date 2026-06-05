@@ -11,9 +11,11 @@ import (
 )
 
 type predictionPoolRepositoryStub struct {
-	get          func(context.Context, string, string) (domain.Pool, error)
-	listScoring  func(context.Context, string) ([]domain.ScoringRule, error)
-	listPayments func(context.Context, string) ([]domain.Payment, error)
+	get              func(context.Context, string, string) (domain.Pool, error)
+	listScoring      func(context.Context, string) ([]domain.ScoringRule, error)
+	listOverrides    func(context.Context, string) ([]domain.PredictionSettingsOverride, error)
+	replaceOverrides func(context.Context, string, []domain.PredictionSettingsOverride) ([]domain.PredictionSettingsOverride, error)
+	listPayments     func(context.Context, string) ([]domain.Payment, error)
 }
 
 type predictionTournamentRepositoryStub struct {
@@ -65,6 +67,20 @@ func (s predictionPoolRepositoryStub) UpdatePredictionSettings(context.Context, 
 	return errors.New("unexpected update prediction settings")
 }
 
+func (s predictionPoolRepositoryStub) ListPredictionSettingsOverrides(ctx context.Context, poolID string) ([]domain.PredictionSettingsOverride, error) {
+	if s.listOverrides == nil {
+		return nil, nil
+	}
+	return s.listOverrides(ctx, poolID)
+}
+
+func (s predictionPoolRepositoryStub) ReplacePredictionSettingsOverrides(ctx context.Context, poolID string, overrides []domain.PredictionSettingsOverride) ([]domain.PredictionSettingsOverride, error) {
+	if s.replaceOverrides == nil {
+		return nil, errors.New("unexpected replace prediction settings overrides")
+	}
+	return s.replaceOverrides(ctx, poolID, overrides)
+}
+
 func (s predictionPoolRepositoryStub) UpdateTheme(context.Context, string, domain.PoolTheme) error {
 	return errors.New("unexpected update theme")
 }
@@ -89,6 +105,7 @@ func (s predictionPoolRepositoryStub) UpsertPayment(context.Context, domain.Paym
 }
 
 type predictionRepositoryStub struct {
+	activity                          func(context.Context, string) (bool, error)
 	getMatch                          func(context.Context, string, string) (domain.Match, error)
 	matches                           func(context.Context, string) ([]domain.Match, error)
 	matchResults                      func(context.Context, string) ([]domain.MatchResult, error)
@@ -117,8 +134,11 @@ type predictionRepositoryStub struct {
 	groupStandings                    func(context.Context, string, string) ([]domain.StandingPrediction, error)
 }
 
-func (s predictionRepositoryStub) HasPoolPredictionActivity(context.Context, string) (bool, error) {
-	return false, errors.New("unexpected prediction activity")
+func (s predictionRepositoryStub) HasPoolPredictionActivity(ctx context.Context, poolID string) (bool, error) {
+	if s.activity == nil {
+		return false, errors.New("unexpected prediction activity")
+	}
+	return s.activity(ctx, poolID)
 }
 
 func (s predictionRepositoryStub) GetMatch(ctx context.Context, tournamentID string, matchID string) (domain.Match, error) {
@@ -391,6 +411,58 @@ func TestPredictionServiceSaveMatchPredictionSupportsOutcomeMode(t *testing.T) {
 	}
 	if gotPrediction.HomeScore != 0 || gotPrediction.AwayScore != 0 {
 		t.Fatalf("outcome-only prediction should not persist scores in domain: %#v", gotPrediction)
+	}
+}
+
+func TestPredictionServiceSaveMatchPredictionUsesMatchPredictionModeOverride(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	matchStartsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
+	outcomeMode := domain.PredictionModeOutcome
+	var gotPrediction domain.Prediction
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{
+				ID:                         "pool-id",
+				TournamentID:               "tournament-id",
+				PredictionCloseHoursBefore: 6,
+				PredictionMode:             domain.PredictionModeScore,
+			}, nil
+		},
+		listOverrides: func(context.Context, string) ([]domain.PredictionSettingsOverride, error) {
+			return []domain.PredictionSettingsOverride{{
+				PoolID:         "pool-id",
+				ScopeType:      domain.PredictionSettingsOverrideScopeMatch,
+				MatchID:        "match-id",
+				PredictionMode: &outcomeMode,
+			}}, nil
+		},
+	}, predictionRepositoryStub{
+		getMatch: func(context.Context, string, string) (domain.Match, error) {
+			return domain.Match{ID: "match-id", TournamentID: "tournament-id", StartsAt: matchStartsAt}, nil
+		},
+		upsert: func(_ context.Context, prediction domain.Prediction) (domain.Prediction, error) {
+			gotPrediction = prediction
+			prediction.ID = "prediction-id"
+			return prediction, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	prediction, err := service.SaveMatchPrediction(context.Background(), ports.SaveMatchPredictionInput{
+		PoolID:  "pool-id",
+		UserID:  "user-id",
+		MatchID: "match-id",
+		Outcome: "draw",
+	})
+	if err != nil {
+		t.Fatalf("SaveMatchPrediction returned error: %v", err)
+	}
+
+	if prediction.ID != "prediction-id" || prediction.HasScore || prediction.Outcome != domain.MatchOutcomeDraw {
+		t.Fatalf("unexpected prediction with match override: %#v", prediction)
+	}
+	if gotPrediction.PoolID != "pool-id" || gotPrediction.MatchID != "match-id" {
+		t.Fatalf("upsert prediction = %#v", gotPrediction)
 	}
 }
 
@@ -739,6 +811,226 @@ func TestPredictionServiceSaveMatchUnderdogBonusErrors(t *testing.T) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestPredictionServiceListEffectiveMatchPredictionSettingsAppliesStageAndMatchOverrides(t *testing.T) {
+	stageMode := domain.PredictionModeOutcome
+	matchMode := domain.PredictionModeScore
+	stageUnderdogEnabled := true
+	stageUnderdogPoints := 4
+	matchUnderdogPoints := 6
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{
+				ID:                         "pool-id",
+				TournamentID:               "tournament-id",
+				PredictionMode:             domain.PredictionModeScoreWithOutcome,
+				MatchResultScoringMode:     domain.MatchResultScoringModeExclusive,
+				PredictionCloseHoursBefore: 6,
+			}, nil
+		},
+		listScoring: func(context.Context, string) ([]domain.ScoringRule, error) {
+			return []domain.ScoringRule{{Code: domain.ScoringRuleUnderdogBonus, Points: 2, Enabled: false}}, nil
+		},
+		listOverrides: func(context.Context, string) ([]domain.PredictionSettingsOverride, error) {
+			return []domain.PredictionSettingsOverride{
+				{
+					PoolID:               "pool-id",
+					ScopeType:            domain.PredictionSettingsOverrideScopeStage,
+					StageID:              "stage-group",
+					PredictionMode:       &stageMode,
+					UnderdogBonusEnabled: &stageUnderdogEnabled,
+					UnderdogBonusPoints:  &stageUnderdogPoints,
+				},
+				{
+					PoolID:              "pool-id",
+					ScopeType:           domain.PredictionSettingsOverrideScopeMatch,
+					MatchID:             "match-1",
+					PredictionMode:      &matchMode,
+					UnderdogBonusPoints: &matchUnderdogPoints,
+				},
+			}, nil
+		},
+	}, predictionRepositoryStub{
+		matches: func(context.Context, string) ([]domain.Match, error) {
+			return []domain.Match{
+				{ID: "match-2", StageID: "stage-group", MatchNumber: 2},
+				{ID: "match-1", StageID: "stage-group", MatchNumber: 1},
+			}, nil
+		},
+	})
+
+	settings, err := service.ListEffectiveMatchPredictionSettings(context.Background(), " pool-id ", " user-id ")
+	if err != nil {
+		t.Fatalf("ListEffectiveMatchPredictionSettings returned error: %v", err)
+	}
+	if len(settings) != 2 {
+		t.Fatalf("settings length = %d, want 2", len(settings))
+	}
+	if settings[0].MatchID != "match-1" || settings[0].PredictionMode != domain.PredictionModeScore || settings[0].PredictionModeSource != domain.PredictionSettingsSourceMatch {
+		t.Fatalf("first settings = %#v, want match override", settings[0])
+	}
+	if !settings[0].UnderdogBonusEnabled || settings[0].UnderdogBonusEnabledSource != domain.PredictionSettingsSourceStage || settings[0].UnderdogBonusPoints != 6 || settings[0].UnderdogBonusPointsSource != domain.PredictionSettingsSourceMatch {
+		t.Fatalf("first underdog settings = %#v, want stage enabled and match points", settings[0])
+	}
+	if settings[1].MatchID != "match-2" || settings[1].PredictionMode != domain.PredictionModeOutcome || settings[1].PredictionModeSource != domain.PredictionSettingsSourceStage {
+		t.Fatalf("second settings = %#v, want stage override", settings[1])
+	}
+	if settings[1].UnderdogBonusPoints != 4 || settings[1].UnderdogBonusPointsSource != domain.PredictionSettingsSourceStage {
+		t.Fatalf("second underdog settings = %#v, want stage points", settings[1])
+	}
+}
+
+func TestPredictionServiceUpdatePredictionSettingsOverridesPersistsNormalizedOverrides(t *testing.T) {
+	now := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	predictionMode := "outcome"
+	scoringMode := "cumulative"
+	underdogEnabled := true
+	underdogPoints := 5
+	var replaced []domain.PredictionSettingsOverride
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{
+				ID:                         "pool-id",
+				TournamentID:               "tournament-id",
+				CurrentUserRole:            domain.PoolParticipantRoleAdmin,
+				PredictionCloseHoursBefore: 6,
+			}, nil
+		},
+		replaceOverrides: func(_ context.Context, poolID string, overrides []domain.PredictionSettingsOverride) ([]domain.PredictionSettingsOverride, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ReplacePredictionSettingsOverrides pool = %q, want pool-id", poolID)
+			}
+			replaced = overrides
+			return overrides, nil
+		},
+	}, predictionRepositoryStub{
+		activity: func(context.Context, string) (bool, error) {
+			return false, nil
+		},
+		matches: func(context.Context, string) ([]domain.Match, error) {
+			return []domain.Match{{ID: "match-id", StageID: "stage-id", StartsAt: now.Add(48 * time.Hour)}}, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	overrides, err := service.UpdatePredictionSettingsOverrides(context.Background(), ports.UpdatePredictionSettingsOverridesInput{
+		PoolID: " pool-id ",
+		UserID: " admin-id ",
+		Overrides: []ports.PredictionSettingsOverrideInput{{
+			ScopeType:              "stage",
+			StageID:                " stage-id ",
+			PredictionMode:         &predictionMode,
+			MatchResultScoringMode: &scoringMode,
+			UnderdogBonusEnabled:   &underdogEnabled,
+			UnderdogBonusPoints:    &underdogPoints,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("UpdatePredictionSettingsOverrides returned error: %v", err)
+	}
+	if len(overrides) != 1 || len(replaced) != 1 {
+		t.Fatalf("overrides = %#v replaced = %#v, want one", overrides, replaced)
+	}
+	if replaced[0].ScopeType != domain.PredictionSettingsOverrideScopeStage || replaced[0].StageID != "stage-id" || replaced[0].PredictionMode == nil || *replaced[0].PredictionMode != domain.PredictionModeOutcome {
+		t.Fatalf("replaced override = %#v, want normalized stage outcome", replaced[0])
+	}
+	if replaced[0].MatchResultScoringMode == nil || *replaced[0].MatchResultScoringMode != domain.MatchResultScoringModeCumulative || replaced[0].UnderdogBonusPoints == nil || *replaced[0].UnderdogBonusPoints != 5 {
+		t.Fatalf("replaced override config = %#v", replaced[0])
+	}
+	if !replaced[0].CreatedAt.Equal(now) || !replaced[0].UpdatedAt.Equal(now) {
+		t.Fatalf("replaced timestamps = %v/%v, want %v", replaced[0].CreatedAt, replaced[0].UpdatedAt, now)
+	}
+}
+
+func TestPredictionServiceUpdatePredictionSettingsOverridesLocksDeletedModeOverrideWithActivity(t *testing.T) {
+	now := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	predictionMode := domain.PredictionModeOutcome
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{
+				ID:                         "pool-id",
+				TournamentID:               "tournament-id",
+				CurrentUserRole:            domain.PoolParticipantRoleAdmin,
+				PredictionCloseHoursBefore: 6,
+			}, nil
+		},
+		listOverrides: func(context.Context, string) ([]domain.PredictionSettingsOverride, error) {
+			return []domain.PredictionSettingsOverride{{
+				PoolID:         "pool-id",
+				ScopeType:      domain.PredictionSettingsOverrideScopeMatch,
+				MatchID:        "match-id",
+				PredictionMode: &predictionMode,
+			}}, nil
+		},
+		replaceOverrides: func(context.Context, string, []domain.PredictionSettingsOverride) ([]domain.PredictionSettingsOverride, error) {
+			t.Fatalf("ReplacePredictionSettingsOverrides should not be called")
+			return nil, nil
+		},
+	}, predictionRepositoryStub{
+		activity: func(_ context.Context, poolID string) (bool, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("HasPoolPredictionActivity pool = %q, want pool-id", poolID)
+			}
+			return true, nil
+		},
+		matches: func(context.Context, string) ([]domain.Match, error) {
+			return []domain.Match{{ID: "match-id", StageID: "stage-id", StartsAt: now.Add(48 * time.Hour)}}, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	_, err := service.UpdatePredictionSettingsOverrides(context.Background(), ports.UpdatePredictionSettingsOverridesInput{
+		PoolID:    "pool-id",
+		UserID:    "admin-id",
+		Overrides: []ports.PredictionSettingsOverrideInput{},
+	})
+	if !errors.Is(err, domain.ErrPredictionSettingsLocked) {
+		t.Fatalf("err = %v, want ErrPredictionSettingsLocked", err)
+	}
+}
+
+func TestPredictionServiceUpdatePredictionSettingsOverridesRejectsDeletedUnderdogOverrideForClosedMatch(t *testing.T) {
+	now := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	underdogEnabled := true
+	underdogPoints := 5
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{
+				ID:                         "pool-id",
+				TournamentID:               "tournament-id",
+				CurrentUserRole:            domain.PoolParticipantRoleAdmin,
+				PredictionCloseHoursBefore: 6,
+			}, nil
+		},
+		listOverrides: func(context.Context, string) ([]domain.PredictionSettingsOverride, error) {
+			return []domain.PredictionSettingsOverride{{
+				PoolID:               "pool-id",
+				ScopeType:            domain.PredictionSettingsOverrideScopeMatch,
+				MatchID:              "match-id",
+				UnderdogBonusEnabled: &underdogEnabled,
+				UnderdogBonusPoints:  &underdogPoints,
+			}}, nil
+		},
+		replaceOverrides: func(context.Context, string, []domain.PredictionSettingsOverride) ([]domain.PredictionSettingsOverride, error) {
+			t.Fatalf("ReplacePredictionSettingsOverrides should not be called")
+			return nil, nil
+		},
+	}, predictionRepositoryStub{
+		matches: func(context.Context, string) ([]domain.Match, error) {
+			return []domain.Match{{ID: "match-id", StageID: "stage-id", StartsAt: now.Add(6 * time.Hour)}}, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	_, err := service.UpdatePredictionSettingsOverrides(context.Background(), ports.UpdatePredictionSettingsOverridesInput{
+		PoolID:    "pool-id",
+		UserID:    "admin-id",
+		Overrides: []ports.PredictionSettingsOverrideInput{},
+	})
+	if !errors.Is(err, domain.ErrPredictionClosed) {
+		t.Fatalf("err = %v, want ErrPredictionClosed", err)
 	}
 }
 
@@ -1434,6 +1726,9 @@ func TestScoreMatchPredictionsSupportsOutcomeOnlyAndCumulativeMode(t *testing.T)
 		ID:                     "pool-id",
 		MatchResultScoringMode: domain.MatchResultScoringModeCumulative,
 	}
+	settings := domain.EffectiveMatchPredictionSettings{
+		MatchResultScoringMode: domain.MatchResultScoringModeCumulative,
+	}
 	events := scoreMatchPredictions(pool, []domain.Prediction{
 		{
 			ID:        "prediction-exact",
@@ -1453,7 +1748,7 @@ func TestScoreMatchPredictionsSupportsOutcomeOnlyAndCumulativeMode(t *testing.T)
 			UserID:  "user-wrong",
 			Outcome: domain.MatchOutcomeDraw,
 		},
-	}, domain.MatchResult{PoolID: "pool-id", MatchID: "match-id", HomeScore: 2, AwayScore: 1}, domain.DefaultScoringRules(), nil, now)
+	}, domain.MatchResult{PoolID: "pool-id", MatchID: "match-id", HomeScore: 2, AwayScore: 1}, domain.DefaultScoringRules(), nil, settings, now)
 
 	if len(events) != 3 {
 		t.Fatalf("scoreMatchPredictions events = %#v, want exact, cumulative result and outcome result", events)
@@ -1480,6 +1775,11 @@ func TestScoreMatchPredictionsAddsUnderdogBonus(t *testing.T) {
 		{Code: domain.ScoringRuleMatchResult, Points: 3, Enabled: true},
 		{Code: domain.ScoringRuleUnderdogBonus, Points: 2, Enabled: true},
 	}
+	settings := domain.EffectiveMatchPredictionSettings{
+		MatchResultScoringMode: domain.MatchResultScoringModeExclusive,
+		UnderdogBonusEnabled:   true,
+		UnderdogBonusPoints:    2,
+	}
 	events := scoreMatchPredictions(pool, []domain.Prediction{
 		{
 			ID:        "prediction-exact",
@@ -1505,7 +1805,7 @@ func TestScoreMatchPredictionsAddsUnderdogBonus(t *testing.T) {
 		Enabled: true,
 		Outcome: domain.MatchOutcomeAway,
 		Source:  "manual",
-	}, now)
+	}, settings, now)
 
 	if len(events) != 4 {
 		t.Fatalf("scoreMatchPredictions events = %#v, want exact, two underdog bonuses and outcome result", events)

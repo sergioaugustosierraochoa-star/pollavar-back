@@ -12,17 +12,19 @@ import (
 )
 
 type PoolRepository struct {
-	mu       sync.RWMutex
-	pools    map[string]domain.Pool
-	byInvite map[string]string
-	payments map[string]domain.Payment
+	mu                          sync.RWMutex
+	pools                       map[string]domain.Pool
+	byInvite                    map[string]string
+	payments                    map[string]domain.Payment
+	predictionSettingsOverrides map[string]domain.PredictionSettingsOverride
 }
 
 func NewPoolRepository() *PoolRepository {
 	return &PoolRepository{
-		pools:    make(map[string]domain.Pool),
-		byInvite: make(map[string]string),
-		payments: make(map[string]domain.Payment),
+		pools:                       make(map[string]domain.Pool),
+		byInvite:                    make(map[string]string),
+		payments:                    make(map[string]domain.Payment),
+		predictionSettingsOverrides: make(map[string]domain.PredictionSettingsOverride),
 	}
 }
 
@@ -209,6 +211,68 @@ func (r *PoolRepository) UpdatePredictionSettings(ctx context.Context, poolID st
 	return nil
 }
 
+func (r *PoolRepository) ListPredictionSettingsOverrides(ctx context.Context, poolID string) ([]domain.PredictionSettingsOverride, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	if _, exists := r.pools[normalizedPoolID]; !exists {
+		return nil, domain.ErrPoolNotFound
+	}
+
+	overrides := make([]domain.PredictionSettingsOverride, 0)
+	for _, override := range r.predictionSettingsOverrides {
+		if override.PoolID == normalizedPoolID {
+			overrides = append(overrides, clonePredictionSettingsOverride(override))
+		}
+	}
+	sortPredictionSettingsOverrides(overrides)
+
+	return overrides, nil
+}
+
+func (r *PoolRepository) ReplacePredictionSettingsOverrides(ctx context.Context, poolID string, overrides []domain.PredictionSettingsOverride) ([]domain.PredictionSettingsOverride, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	if _, exists := r.pools[normalizedPoolID]; !exists {
+		return nil, domain.ErrPoolNotFound
+	}
+
+	for key, override := range r.predictionSettingsOverrides {
+		if override.PoolID == normalizedPoolID {
+			delete(r.predictionSettingsOverrides, key)
+		}
+	}
+
+	saved := make([]domain.PredictionSettingsOverride, 0, len(overrides))
+	for _, override := range overrides {
+		nextOverride := clonePredictionSettingsOverride(override)
+		if nextOverride.ID == "" {
+			overrideID, err := newID()
+			if err != nil {
+				return nil, err
+			}
+			nextOverride.ID = overrideID
+		}
+		nextOverride.PoolID = normalizedPoolID
+		r.predictionSettingsOverrides[predictionSettingsOverrideKey(nextOverride)] = clonePredictionSettingsOverride(nextOverride)
+		saved = append(saved, clonePredictionSettingsOverride(nextOverride))
+	}
+	sortPredictionSettingsOverrides(saved)
+
+	return saved, nil
+}
+
 func (r *PoolRepository) UpdateTheme(ctx context.Context, poolID string, theme domain.PoolTheme) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -359,6 +423,27 @@ func paymentKey(poolID string, userID string) string {
 	return strings.TrimSpace(poolID) + ":" + strings.TrimSpace(userID)
 }
 
+func predictionSettingsOverrideKey(override domain.PredictionSettingsOverride) string {
+	targetID := strings.TrimSpace(override.StageID)
+	if override.ScopeType == domain.PredictionSettingsOverrideScopeMatch {
+		targetID = strings.TrimSpace(override.MatchID)
+	}
+
+	return strings.TrimSpace(override.PoolID) + ":" + string(override.ScopeType) + ":" + targetID
+}
+
+func sortPredictionSettingsOverrides(overrides []domain.PredictionSettingsOverride) {
+	sort.Slice(overrides, func(i int, j int) bool {
+		if overrides[i].ScopeType != overrides[j].ScopeType {
+			return overrides[i].ScopeType < overrides[j].ScopeType
+		}
+		if overrides[i].StageID != overrides[j].StageID {
+			return overrides[i].StageID < overrides[j].StageID
+		}
+		return overrides[i].MatchID < overrides[j].MatchID
+	})
+}
+
 func hasPoolParticipant(pool domain.Pool, userID string) bool {
 	_, ok := findPoolParticipant(pool, userID)
 	return ok
@@ -379,6 +464,26 @@ func clonePool(pool domain.Pool) domain.Pool {
 	pool.PrizeRules = slices.Clone(pool.PrizeRules)
 	pool.ScoringRules = slices.Clone(pool.ScoringRules)
 	return pool
+}
+
+func clonePredictionSettingsOverride(override domain.PredictionSettingsOverride) domain.PredictionSettingsOverride {
+	if override.PredictionMode != nil {
+		predictionMode := *override.PredictionMode
+		override.PredictionMode = &predictionMode
+	}
+	if override.MatchResultScoringMode != nil {
+		matchResultScoringMode := *override.MatchResultScoringMode
+		override.MatchResultScoringMode = &matchResultScoringMode
+	}
+	if override.UnderdogBonusEnabled != nil {
+		underdogBonusEnabled := *override.UnderdogBonusEnabled
+		override.UnderdogBonusEnabled = &underdogBonusEnabled
+	}
+	if override.UnderdogBonusPoints != nil {
+		underdogBonusPoints := *override.UnderdogBonusPoints
+		override.UnderdogBonusPoints = &underdogBonusPoints
+	}
+	return override
 }
 
 func clonePoolTheme(theme domain.PoolTheme) domain.PoolTheme {

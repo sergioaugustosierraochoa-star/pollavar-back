@@ -68,6 +68,14 @@ func (s poolRepositoryStub) UpdatePredictionSettings(ctx context.Context, poolID
 	return s.updateSettings(ctx, poolID, predictionMode, matchResultScoringMode, updatedAt)
 }
 
+func (s poolRepositoryStub) ListPredictionSettingsOverrides(context.Context, string) ([]domain.PredictionSettingsOverride, error) {
+	return nil, errors.New("unexpected list prediction settings overrides")
+}
+
+func (s poolRepositoryStub) ReplacePredictionSettingsOverrides(context.Context, string, []domain.PredictionSettingsOverride) ([]domain.PredictionSettingsOverride, error) {
+	return nil, errors.New("unexpected replace prediction settings overrides")
+}
+
 func (s poolRepositoryStub) UpdateTheme(ctx context.Context, poolID string, theme domain.PoolTheme) error {
 	return s.updateTheme(ctx, poolID, theme)
 }

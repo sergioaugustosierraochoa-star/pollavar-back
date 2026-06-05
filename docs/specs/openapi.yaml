@@ -802,6 +802,163 @@ paths:
                 code: prediction_settings_locked
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/prediction-settings-overrides:
+    get:
+      tags:
+        - Predictions
+      summary: Lista overrides de configuracion de pronosticos por ronda o partido.
+      operationId: listPredictionSettingsOverrides
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Overrides configurados para la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PredictionSettingsOverrideListEnvelope"
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "403":
+          description: Usuario autenticado sin permisos de administracion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: forbidden
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags:
+        - Predictions
+      summary: Reemplaza los overrides de configuracion de pronosticos por ronda o partido.
+      operationId: updatePredictionSettingsOverrides
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePredictionSettingsOverridesRequest"
+      responses:
+        "200":
+          description: Overrides actualizados.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PredictionSettingsOverrideListEnvelope"
+        "400":
+          description: Solicitud invalida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: invalid_input
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "403":
+          description: Usuario autenticado sin permisos de administracion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: forbidden
+        "409":
+          description: La configuracion no puede cambiarse porque ya hay actividad o el evento esta cerrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                locked:
+                  value:
+                    code: prediction_settings_locked
+                closed:
+                  value:
+                    code: prediction_closed
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/match-prediction-settings:
+    get:
+      tags:
+        - Predictions
+      summary: Lista la configuracion efectiva de pronosticos para cada partido.
+      operationId: listEffectiveMatchPredictionSettings
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Configuracion efectiva por partido despues de aplicar polla, ronda y partido.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EffectiveMatchPredictionSettingsListEnvelope"
+        "401":
+          description: Usuario no autenticado o fuera de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/underdog-bonuses:
     get:
       tags:
@@ -2711,6 +2868,61 @@ components:
             - exclusive
             - cumulative
           example: cumulative
+    UpdatePredictionSettingsOverridesRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - overrides
+      properties:
+        overrides:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/PredictionSettingsOverrideInput"
+    PredictionSettingsOverrideInput:
+      type: object
+      additionalProperties: false
+      required:
+        - scope_type
+      properties:
+        scope_type:
+          type: string
+          enum:
+            - stage
+            - match
+          example: stage
+        stage_id:
+          type: string
+          example: fifa-world-cup-2026-group-stage
+        match_id:
+          type: string
+          example: fifa-world-cup-2026-match-001
+        prediction_mode:
+          type: string
+          nullable: true
+          enum:
+            - score
+            - outcome
+            - score_with_outcome
+          example: outcome
+        match_result_scoring_mode:
+          type: string
+          nullable: true
+          enum:
+            - exclusive
+            - cumulative
+          example: cumulative
+        underdog_bonus_enabled:
+          type: boolean
+          nullable: true
+          example: true
+        underdog_bonus_points:
+          type: integer
+          format: int32
+          nullable: true
+          minimum: 0
+          maximum: 1000
+          example: 5
     ScoringRuleInput:
       type: object
       additionalProperties: false
@@ -3117,6 +3329,26 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MatchUnderdogBonus"
+    PredictionSettingsOverrideListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/PredictionSettingsOverride"
+    EffectiveMatchPredictionSettingsListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/EffectiveMatchPredictionSettings"
     MatchUnderdogBonusEnvelope:
       type: object
       additionalProperties: false
@@ -4070,6 +4302,147 @@ components:
         enabled:
           type: boolean
           example: true
+    PredictionSettingsOverride:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - scope_type
+        - stage_id
+        - match_id
+        - prediction_mode
+        - match_result_scoring_mode
+        - underdog_bonus_enabled
+        - underdog_bonus_points
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          example: override-id
+        pool_id:
+          type: string
+          example: pool-id
+        scope_type:
+          type: string
+          enum:
+            - stage
+            - match
+          example: stage
+        stage_id:
+          type: string
+          example: fifa-world-cup-2026-group-stage
+        match_id:
+          type: string
+          example: ""
+        prediction_mode:
+          type: string
+          nullable: true
+          enum:
+            - score
+            - outcome
+            - score_with_outcome
+          example: outcome
+        match_result_scoring_mode:
+          type: string
+          nullable: true
+          enum:
+            - exclusive
+            - cumulative
+          example: cumulative
+        underdog_bonus_enabled:
+          type: boolean
+          nullable: true
+          example: true
+        underdog_bonus_points:
+          type: integer
+          format: int32
+          nullable: true
+          minimum: 0
+          maximum: 1000
+          example: 5
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    EffectiveMatchPredictionSettings:
+      type: object
+      additionalProperties: false
+      required:
+        - pool_id
+        - match_id
+        - stage_id
+        - prediction_mode
+        - match_result_scoring_mode
+        - underdog_bonus_enabled
+        - underdog_bonus_points
+        - prediction_mode_source
+        - match_result_scoring_mode_source
+        - underdog_bonus_enabled_source
+        - underdog_bonus_points_source
+      properties:
+        pool_id:
+          type: string
+          example: pool-id
+        match_id:
+          type: string
+          example: fifa-world-cup-2026-match-001
+        stage_id:
+          type: string
+          example: fifa-world-cup-2026-group-stage
+        prediction_mode:
+          type: string
+          enum:
+            - score
+            - outcome
+            - score_with_outcome
+          example: outcome
+        match_result_scoring_mode:
+          type: string
+          enum:
+            - exclusive
+            - cumulative
+          example: cumulative
+        underdog_bonus_enabled:
+          type: boolean
+          example: true
+        underdog_bonus_points:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 1000
+          example: 5
+        prediction_mode_source:
+          type: string
+          enum:
+            - pool
+            - stage
+            - match
+          example: stage
+        match_result_scoring_mode_source:
+          type: string
+          enum:
+            - pool
+            - stage
+            - match
+          example: pool
+        underdog_bonus_enabled_source:
+          type: string
+          enum:
+            - pool
+            - stage
+            - match
+          example: stage
+        underdog_bonus_points_source:
+          type: string
+          enum:
+            - pool
+            - stage
+            - match
+          example: match
     MatchUnderdogBonus:
       type: object
       additionalProperties: false

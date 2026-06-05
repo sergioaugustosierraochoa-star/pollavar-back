@@ -103,6 +103,34 @@ type matchUnderdogBonusResponse struct {
 	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
+type predictionSettingsOverrideResponse struct {
+	ID                     string    `json:"id"`
+	PoolID                 string    `json:"pool_id"`
+	ScopeType              string    `json:"scope_type"`
+	StageID                string    `json:"stage_id"`
+	MatchID                string    `json:"match_id"`
+	PredictionMode         *string   `json:"prediction_mode"`
+	MatchResultScoringMode *string   `json:"match_result_scoring_mode"`
+	UnderdogBonusEnabled   *bool     `json:"underdog_bonus_enabled"`
+	UnderdogBonusPoints    *int      `json:"underdog_bonus_points"`
+	CreatedAt              time.Time `json:"created_at"`
+	UpdatedAt              time.Time `json:"updated_at"`
+}
+
+type effectiveMatchPredictionSettingsResponse struct {
+	PoolID                       string `json:"pool_id"`
+	MatchID                      string `json:"match_id"`
+	StageID                      string `json:"stage_id"`
+	PredictionMode               string `json:"prediction_mode"`
+	MatchResultScoringMode       string `json:"match_result_scoring_mode"`
+	UnderdogBonusEnabled         bool   `json:"underdog_bonus_enabled"`
+	UnderdogBonusPoints          int    `json:"underdog_bonus_points"`
+	PredictionModeSource         string `json:"prediction_mode_source"`
+	MatchResultScoringModeSource string `json:"match_result_scoring_mode_source"`
+	UnderdogBonusEnabledSource   string `json:"underdog_bonus_enabled_source"`
+	UnderdogBonusPointsSource    string `json:"underdog_bonus_points_source"`
+}
+
 type globalPredictionDefinitionResponse struct {
 	ID                    string     `json:"id"`
 	PoolID                string     `json:"pool_id"`
@@ -275,6 +303,24 @@ func mapMatchUnderdogBonuses(bonuses []domain.MatchUnderdogBonus) []matchUnderdo
 	return responses
 }
 
+func mapPredictionSettingsOverrides(overrides []domain.PredictionSettingsOverride) []predictionSettingsOverrideResponse {
+	responses := make([]predictionSettingsOverrideResponse, 0, len(overrides))
+	for _, override := range overrides {
+		responses = append(responses, mapPredictionSettingsOverride(override))
+	}
+
+	return responses
+}
+
+func mapEffectiveMatchPredictionSettingsList(settings []domain.EffectiveMatchPredictionSettings) []effectiveMatchPredictionSettingsResponse {
+	responses := make([]effectiveMatchPredictionSettingsResponse, 0, len(settings))
+	for _, setting := range settings {
+		responses = append(responses, mapEffectiveMatchPredictionSettings(setting))
+	}
+
+	return responses
+}
+
 func mapGlobalPredictionDefinitions(definitions []domain.GlobalPredictionDefinition) []globalPredictionDefinitionResponse {
 	responses := make([]globalPredictionDefinitionResponse, 0, len(definitions))
 	for _, definition := range definitions {
@@ -386,6 +432,54 @@ func mapMatchUnderdogBonus(bonus domain.MatchUnderdogBonus) matchUnderdogBonusRe
 		CreatedAt:       bonus.CreatedAt,
 		UpdatedAt:       bonus.UpdatedAt,
 	}
+}
+
+func mapPredictionSettingsOverride(override domain.PredictionSettingsOverride) predictionSettingsOverrideResponse {
+	return predictionSettingsOverrideResponse{
+		ID:                     override.ID,
+		PoolID:                 override.PoolID,
+		ScopeType:              string(override.ScopeType),
+		StageID:                override.StageID,
+		MatchID:                override.MatchID,
+		PredictionMode:         predictionModeResponsePointer(override.PredictionMode),
+		MatchResultScoringMode: matchResultScoringModeResponsePointer(override.MatchResultScoringMode),
+		UnderdogBonusEnabled:   override.UnderdogBonusEnabled,
+		UnderdogBonusPoints:    override.UnderdogBonusPoints,
+		CreatedAt:              override.CreatedAt,
+		UpdatedAt:              override.UpdatedAt,
+	}
+}
+
+func mapEffectiveMatchPredictionSettings(settings domain.EffectiveMatchPredictionSettings) effectiveMatchPredictionSettingsResponse {
+	return effectiveMatchPredictionSettingsResponse{
+		PoolID:                       settings.PoolID,
+		MatchID:                      settings.MatchID,
+		StageID:                      settings.StageID,
+		PredictionMode:               string(settings.PredictionMode),
+		MatchResultScoringMode:       string(settings.MatchResultScoringMode),
+		UnderdogBonusEnabled:         settings.UnderdogBonusEnabled,
+		UnderdogBonusPoints:          settings.UnderdogBonusPoints,
+		PredictionModeSource:         settings.PredictionModeSource,
+		MatchResultScoringModeSource: settings.MatchResultScoringModeSource,
+		UnderdogBonusEnabledSource:   settings.UnderdogBonusEnabledSource,
+		UnderdogBonusPointsSource:    settings.UnderdogBonusPointsSource,
+	}
+}
+
+func predictionModeResponsePointer(value *domain.PredictionMode) *string {
+	if value == nil {
+		return nil
+	}
+	responseValue := string(*value)
+	return &responseValue
+}
+
+func matchResultScoringModeResponsePointer(value *domain.MatchResultScoringMode) *string {
+	if value == nil {
+		return nil
+	}
+	responseValue := string(*value)
+	return &responseValue
 }
 
 func mapPrediction(prediction domain.Prediction) predictionResponse {

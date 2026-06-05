@@ -40,6 +40,7 @@ const (
 
 type PredictionMode string
 type MatchResultScoringMode string
+type PredictionSettingsOverrideScope string
 
 const (
 	PredictionModeScore            PredictionMode = "score"
@@ -48,6 +49,13 @@ const (
 
 	MatchResultScoringModeExclusive  MatchResultScoringMode = "exclusive"
 	MatchResultScoringModeCumulative MatchResultScoringMode = "cumulative"
+
+	PredictionSettingsOverrideScopeStage PredictionSettingsOverrideScope = "stage"
+	PredictionSettingsOverrideScopeMatch PredictionSettingsOverrideScope = "match"
+
+	PredictionSettingsSourcePool  = "pool"
+	PredictionSettingsSourceStage = "stage"
+	PredictionSettingsSourceMatch = "match"
 )
 
 type Pool struct {
@@ -154,6 +162,34 @@ type ScoringRule struct {
 	Code    string
 	Points  int
 	Enabled bool
+}
+
+type PredictionSettingsOverride struct {
+	ID                     string
+	PoolID                 string
+	ScopeType              PredictionSettingsOverrideScope
+	StageID                string
+	MatchID                string
+	PredictionMode         *PredictionMode
+	MatchResultScoringMode *MatchResultScoringMode
+	UnderdogBonusEnabled   *bool
+	UnderdogBonusPoints    *int
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+}
+
+type EffectiveMatchPredictionSettings struct {
+	PoolID                       string
+	MatchID                      string
+	StageID                      string
+	PredictionMode               PredictionMode
+	MatchResultScoringMode       MatchResultScoringMode
+	UnderdogBonusEnabled         bool
+	UnderdogBonusPoints          int
+	PredictionModeSource         string
+	MatchResultScoringModeSource string
+	UnderdogBonusEnabledSource   string
+	UnderdogBonusPointsSource    string
 }
 
 func DefaultScoringRules() []ScoringRule {

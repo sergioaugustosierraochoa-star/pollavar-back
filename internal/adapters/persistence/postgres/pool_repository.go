@@ -2,7 +2,9 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -178,6 +180,54 @@ func (r PoolRepository) UpdatePredictionSettings(ctx context.Context, poolID str
 	}
 
 	return nil
+}
+
+func (r PoolRepository) ListPredictionSettingsOverrides(ctx context.Context, poolID string) ([]domain.PredictionSettingsOverride, error) {
+	rows, err := r.db.Query(ctx, listPredictionSettingsOverridesQuery, strings.TrimSpace(poolID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	overrides, err := scanPredictionSettingsOverrides(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return overrides, nil
+}
+
+func (r PoolRepository) ReplacePredictionSettingsOverrides(ctx context.Context, poolID string, overrides []domain.PredictionSettingsOverride) ([]domain.PredictionSettingsOverride, error) {
+	scopeTypes, stageIDs, matchIDs, predictionModes, scoringModes, underdogEnabled, underdogPoints, createdAt, updatedAt := splitPredictionSettingsOverrides(overrides)
+	rows, err := r.db.Query(ctx, replacePredictionSettingsOverridesQuery,
+		strings.TrimSpace(poolID),
+		scopeTypes,
+		stageIDs,
+		matchIDs,
+		predictionModes,
+		scoringModes,
+		underdogEnabled,
+		underdogPoints,
+		createdAt,
+		updatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	savedOverrides, err := scanPredictionSettingsOverrides(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return savedOverrides, nil
 }
 
 func (r PoolRepository) UpdateTheme(ctx context.Context, poolID string, theme domain.PoolTheme) error {
@@ -382,6 +432,68 @@ func scanScoringRules(rows Rows) ([]domain.ScoringRule, error) {
 	return rules, nil
 }
 
+func scanPredictionSettingsOverrides(rows Rows) ([]domain.PredictionSettingsOverride, error) {
+	overrides := make([]domain.PredictionSettingsOverride, 0)
+	for rows.Next() {
+		override, err := scanPredictionSettingsOverride(rows)
+		if err != nil {
+			return nil, err
+		}
+		overrides = append(overrides, override)
+	}
+
+	return overrides, nil
+}
+
+func scanPredictionSettingsOverride(row Row) (domain.PredictionSettingsOverride, error) {
+	var override domain.PredictionSettingsOverride
+	var scopeType string
+	var stageID sql.NullString
+	var matchID sql.NullString
+	var predictionMode sql.NullString
+	var scoringMode sql.NullString
+	var underdogEnabled sql.NullBool
+	var underdogPoints sql.NullInt64
+
+	if err := row.Scan(
+		&override.ID,
+		&override.PoolID,
+		&scopeType,
+		&stageID,
+		&matchID,
+		&predictionMode,
+		&scoringMode,
+		&underdogEnabled,
+		&underdogPoints,
+		&override.CreatedAt,
+		&override.UpdatedAt,
+	); err != nil {
+		return domain.PredictionSettingsOverride{}, err
+	}
+
+	override.ScopeType = domain.PredictionSettingsOverrideScope(scopeType)
+	override.StageID = stringFromSQLNull(stageID)
+	override.MatchID = stringFromSQLNull(matchID)
+	if predictionMode.Valid {
+		mode := domain.PredictionMode(predictionMode.String)
+		override.PredictionMode = &mode
+	}
+	if scoringMode.Valid {
+		mode := domain.MatchResultScoringMode(scoringMode.String)
+		override.MatchResultScoringMode = &mode
+	}
+	if underdogEnabled.Valid {
+		enabled := underdogEnabled.Bool
+		override.UnderdogBonusEnabled = &enabled
+	}
+	if underdogPoints.Valid {
+		points := int(underdogPoints.Int64)
+		override.UnderdogBonusPoints = &points
+	}
+
+	return override, nil
+}
+
 func scanPayments(rows Rows) ([]domain.Payment, error) {
 	payments := make([]domain.Payment, 0)
 	for rows.Next() {
@@ -503,6 +615,70 @@ func splitPrizeRules(rules []domain.PrizeRule) ([]int, []float64, []string, stri
 	}
 
 	return positions, percentages, descriptions, currency
+}
+
+func splitPredictionSettingsOverrides(overrides []domain.PredictionSettingsOverride) ([]string, []string, []string, []string, []string, []string, []string, []time.Time, []time.Time) {
+	scopeTypes := make([]string, 0, len(overrides))
+	stageIDs := make([]string, 0, len(overrides))
+	matchIDs := make([]string, 0, len(overrides))
+	predictionModes := make([]string, 0, len(overrides))
+	scoringModes := make([]string, 0, len(overrides))
+	underdogEnabled := make([]string, 0, len(overrides))
+	underdogPoints := make([]string, 0, len(overrides))
+	createdAt := make([]time.Time, 0, len(overrides))
+	updatedAt := make([]time.Time, 0, len(overrides))
+
+	for _, override := range overrides {
+		scopeTypes = append(scopeTypes, string(override.ScopeType))
+		stageIDs = append(stageIDs, strings.TrimSpace(override.StageID))
+		matchIDs = append(matchIDs, strings.TrimSpace(override.MatchID))
+		predictionModes = append(predictionModes, predictionModeOverrideDBValue(override.PredictionMode))
+		scoringModes = append(scoringModes, matchResultScoringModeOverrideDBValue(override.MatchResultScoringMode))
+		underdogEnabled = append(underdogEnabled, boolOverrideDBValue(override.UnderdogBonusEnabled))
+		underdogPoints = append(underdogPoints, intOverrideDBValue(override.UnderdogBonusPoints))
+		createdAt = append(createdAt, override.CreatedAt)
+		updatedAt = append(updatedAt, override.UpdatedAt)
+	}
+
+	return scopeTypes, stageIDs, matchIDs, predictionModes, scoringModes, underdogEnabled, underdogPoints, createdAt, updatedAt
+}
+
+func predictionModeOverrideDBValue(value *domain.PredictionMode) string {
+	if value == nil {
+		return ""
+	}
+	return string(*value)
+}
+
+func matchResultScoringModeOverrideDBValue(value *domain.MatchResultScoringMode) string {
+	if value == nil {
+		return ""
+	}
+	return string(*value)
+}
+
+func boolOverrideDBValue(value *bool) string {
+	if value == nil {
+		return ""
+	}
+	if *value {
+		return "true"
+	}
+	return "false"
+}
+
+func intOverrideDBValue(value *int) string {
+	if value == nil {
+		return ""
+	}
+	return strconv.Itoa(*value)
+}
+
+func stringFromSQLNull(value sql.NullString) string {
+	if !value.Valid {
+		return ""
+	}
+	return value.String
 }
 
 func defaultString(value string, fallback string) string {
@@ -722,6 +898,112 @@ SET
     updated_at = $4
 WHERE id = $1
 RETURNING id::text
+`
+
+const listPredictionSettingsOverridesQuery = `
+SELECT
+    id::text,
+    pool_id::text,
+    scope_type,
+    stage_id::text,
+    match_id::text,
+    prediction_mode,
+    match_result_scoring_mode,
+    underdog_bonus_enabled,
+    underdog_bonus_points,
+    created_at,
+    updated_at
+FROM pool_prediction_settings_overrides
+WHERE pool_id = $1
+ORDER BY
+    CASE scope_type
+        WHEN 'stage' THEN 1
+        WHEN 'match' THEN 2
+        ELSE 99
+    END,
+    COALESCE(stage_id::text, ''),
+    COALESCE(match_id::text, '')
+`
+
+const replacePredictionSettingsOverridesQuery = `
+WITH target_pool AS (
+    SELECT id
+    FROM pools
+    WHERE id = $1
+),
+deleted AS (
+    DELETE FROM pool_prediction_settings_overrides
+    WHERE pool_id = $1
+),
+inserted AS (
+    INSERT INTO pool_prediction_settings_overrides (
+        pool_id,
+        scope_type,
+        stage_id,
+        match_id,
+        prediction_mode,
+        match_result_scoring_mode,
+        underdog_bonus_enabled,
+        underdog_bonus_points,
+        created_at,
+        updated_at
+    )
+    SELECT
+        target_pool.id,
+        override.scope_type,
+        NULLIF(override.stage_id, '')::uuid,
+        NULLIF(override.match_id, '')::uuid,
+        NULLIF(override.prediction_mode, ''),
+        NULLIF(override.match_result_scoring_mode, ''),
+        NULLIF(override.underdog_bonus_enabled, '')::boolean,
+        NULLIF(override.underdog_bonus_points, '')::integer,
+        override.created_at,
+        override.updated_at
+    FROM target_pool
+    JOIN unnest(
+        $2::text[],
+        $3::text[],
+        $4::text[],
+        $5::text[],
+        $6::text[],
+        $7::text[],
+        $8::text[],
+        $9::timestamptz[],
+        $10::timestamptz[]
+    ) AS override(
+        scope_type,
+        stage_id,
+        match_id,
+        prediction_mode,
+        match_result_scoring_mode,
+        underdog_bonus_enabled,
+        underdog_bonus_points,
+        created_at,
+        updated_at
+    ) ON true
+    RETURNING
+        id::text,
+        pool_id::text,
+        scope_type,
+        stage_id::text,
+        match_id::text,
+        prediction_mode,
+        match_result_scoring_mode,
+        underdog_bonus_enabled,
+        underdog_bonus_points,
+        created_at,
+        updated_at
+)
+SELECT *
+FROM inserted
+ORDER BY
+    CASE scope_type
+        WHEN 'stage' THEN 1
+        WHEN 'match' THEN 2
+        ELSE 99
+    END,
+    COALESCE(stage_id::text, ''),
+    COALESCE(match_id::text, '')
 `
 
 const updateThemeQuery = `
