@@ -89,6 +89,10 @@ type saveGlobalPredictionRequest struct {
 	RangeMax    *int   `json:"range_max"`
 }
 
+type updateGlobalPredictionAliasesRequest struct {
+	AliasValues []string `json:"alias_values"`
+}
+
 func (a *API) savePrediction(w http.ResponseWriter, req *http.Request) {
 	user, ok := a.authenticatedUser(w, req)
 	if !ok {
@@ -554,6 +558,51 @@ func (a *API) saveGlobalPredictionResult(w http.ResponseWriter, req *http.Reques
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"data": mapGlobalPredictionResult(result),
+	})
+}
+
+func (a *API) getGlobalPredictionAnswerSummary(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	summary, err := a.predictions.GetGlobalPredictionAnswerSummary(req.Context(), req.PathValue("id"), user.ID, req.PathValue("definition_code"))
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapGlobalPredictionAnswerSummary(summary),
+	})
+}
+
+func (a *API) updateGlobalPredictionAliases(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload updateGlobalPredictionAliasesRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	summary, err := a.predictions.UpdateGlobalPredictionAliases(req.Context(), ports.UpdateGlobalPredictionAliasesInput{
+		PoolID:         req.PathValue("id"),
+		UserID:         user.ID,
+		DefinitionCode: req.PathValue("definition_code"),
+		AliasValues:    payload.AliasValues,
+	})
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapGlobalPredictionAnswerSummary(summary),
 	})
 }
 

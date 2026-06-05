@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -324,6 +325,24 @@ func (r PredictionRepository) ListGlobalPredictionResults(ctx context.Context, p
 	return results, nil
 }
 
+func (r PredictionRepository) ListGlobalPredictionAliases(ctx context.Context, poolID string, definitionID string) ([]domain.GlobalPredictionAlias, error) {
+	rows, err := r.db.Query(ctx, globalPredictionAliasesByDefinitionQuery, strings.TrimSpace(poolID), strings.TrimSpace(definitionID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	aliases, err := scanGlobalPredictionAliases(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return aliases, nil
+}
+
 func (r PredictionRepository) SaveGlobalPredictionResultWithPointEvents(ctx context.Context, poolID string, result domain.GlobalPredictionResult, recordedBy string, events []domain.PointEvent) (domain.GlobalPredictionResult, error) {
 	globalUserIDs, globalPredictionIDs, globalRuleCodes, globalPoints, globalExplanations := splitGlobalPointEvents(events)
 	tx, err := r.db.Begin(ctx)
@@ -382,6 +401,114 @@ func (r PredictionRepository) SaveGlobalPredictionResultWithPointEvents(ctx cont
 	committed = true
 
 	return savedResult, nil
+}
+
+func (r PredictionRepository) ReplaceGlobalPredictionAliasesWithPointEvents(ctx context.Context, poolID string, definitionID string, targetKey string, aliases []domain.GlobalPredictionAlias, recordedBy string, events []domain.PointEvent) ([]domain.GlobalPredictionAlias, error) {
+	aliasTexts, aliasKeys, targetTexts, targetKeys, createdBy, updatedBy, createdAt, updatedAt := splitGlobalPredictionAliases(aliases)
+	globalUserIDs, globalPredictionIDs, globalRuleCodes, globalPoints, globalExplanations := splitGlobalPointEvents(events)
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback(ctx)
+		}
+	}()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedDefinitionID := strings.TrimSpace(definitionID)
+	normalizedTargetKey := strings.TrimSpace(targetKey)
+	if _, err := tx.Exec(ctx, lockGlobalPredictionResultScopeQuery, normalizedPoolID, normalizedDefinitionID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, lockGlobalPredictionsByDefinitionQuery, normalizedPoolID, normalizedDefinitionID); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, globalPredictionAliasesByDefinitionQuery, normalizedPoolID, normalizedDefinitionID)
+	if err != nil {
+		return nil, err
+	}
+	existingAliases, err := scanGlobalPredictionAliases(rows)
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	previousAliasTexts := globalPredictionAliasTextsForTarget(existingAliases, normalizedTargetKey)
+	currentAliasTexts := globalPredictionAliasTextsForTarget(aliases, normalizedTargetKey)
+	if _, err := tx.Exec(ctx,
+		insertGlobalPredictionAliasesAuditLogQuery,
+		strings.TrimSpace(recordedBy),
+		normalizedPoolID,
+		normalizedDefinitionID,
+		normalizedTargetKey,
+		previousAliasTexts,
+		currentAliasTexts,
+		time.Now().UTC(),
+	); err != nil {
+		return nil, mapPredictionWriteError(err)
+	}
+	if _, err := tx.Exec(ctx, deleteGlobalPredictionAliasesByTargetQuery, normalizedPoolID, normalizedDefinitionID, normalizedTargetKey); err != nil {
+		return nil, err
+	}
+	if len(aliases) > 0 {
+		if _, err := tx.Exec(ctx, upsertGlobalPredictionAliasesQuery,
+			normalizedPoolID,
+			normalizedDefinitionID,
+			aliasTexts,
+			aliasKeys,
+			targetTexts,
+			targetKeys,
+			createdBy,
+			updatedBy,
+			createdAt,
+			updatedAt,
+		); err != nil {
+			return nil, mapPredictionWriteError(err)
+		}
+	}
+	if _, err := tx.Exec(ctx, deleteGlobalPointEventsByDefinitionQuery, normalizedPoolID, normalizedDefinitionID); err != nil {
+		return nil, err
+	}
+	if len(globalPredictionIDs) > 0 {
+		globalEventsCreatedAt := time.Now().UTC()
+		if !events[0].CreatedAt.IsZero() {
+			globalEventsCreatedAt = events[0].CreatedAt
+		}
+		if _, err := tx.Exec(ctx, upsertGlobalPointEventsQuery,
+			normalizedPoolID,
+			globalUserIDs,
+			globalPredictionIDs,
+			globalRuleCodes,
+			globalPoints,
+			globalExplanations,
+			globalEventsCreatedAt,
+		); err != nil {
+			return nil, mapPredictionWriteError(err)
+		}
+	}
+	rows, err = tx.Query(ctx, globalPredictionAliasesByDefinitionQuery, normalizedPoolID, normalizedDefinitionID)
+	if err != nil {
+		return nil, err
+	}
+	savedAliases, err := scanGlobalPredictionAliases(rows)
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	committed = true
+
+	return savedAliases, nil
 }
 
 func (r PredictionRepository) EnsurePredictionSnapshot(ctx context.Context, poolID string, matchID string, closesAt time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error) {
@@ -812,6 +939,19 @@ func scanGlobalPredictionResults(rows Rows) ([]domain.GlobalPredictionResult, er
 	return results, nil
 }
 
+func scanGlobalPredictionAliases(rows Rows) ([]domain.GlobalPredictionAlias, error) {
+	aliases := make([]domain.GlobalPredictionAlias, 0)
+	for rows.Next() {
+		alias, err := scanGlobalPredictionAlias(rows)
+		if err != nil {
+			return nil, err
+		}
+		aliases = append(aliases, alias)
+	}
+
+	return aliases, nil
+}
+
 func scanPredictionPointTotals(rows Rows) ([]domain.PredictionPointTotal, error) {
 	totals := make([]domain.PredictionPointTotal, 0)
 	for rows.Next() {
@@ -1143,6 +1283,29 @@ func scanGlobalPredictionResult(row Row) (domain.GlobalPredictionResult, error) 
 	return result, nil
 }
 
+func scanGlobalPredictionAlias(row Row) (domain.GlobalPredictionAlias, error) {
+	var alias domain.GlobalPredictionAlias
+	err := row.Scan(
+		&alias.ID,
+		&alias.PoolID,
+		&alias.DefinitionID,
+		&alias.Code,
+		&alias.AliasText,
+		&alias.AliasKey,
+		&alias.TargetText,
+		&alias.TargetKey,
+		&alias.CreatedBy,
+		&alias.UpdatedBy,
+		&alias.CreatedAt,
+		&alias.UpdatedAt,
+	)
+	if err != nil {
+		return domain.GlobalPredictionAlias{}, err
+	}
+
+	return alias, nil
+}
+
 func scanPredictionSnapshotHeader(row Row) (domain.PredictionSnapshot, error) {
 	var snapshot domain.PredictionSnapshot
 	err := row.Scan(
@@ -1459,6 +1622,43 @@ func splitGlobalPointEvents(events []domain.PointEvent) ([]string, []string, []s
 	return userIDs, predictionIDs, ruleCodes, points, explanations
 }
 
+func splitGlobalPredictionAliases(aliases []domain.GlobalPredictionAlias) ([]string, []string, []string, []string, []string, []string, []time.Time, []time.Time) {
+	aliasTexts := make([]string, 0, len(aliases))
+	aliasKeys := make([]string, 0, len(aliases))
+	targetTexts := make([]string, 0, len(aliases))
+	targetKeys := make([]string, 0, len(aliases))
+	createdBy := make([]string, 0, len(aliases))
+	updatedBy := make([]string, 0, len(aliases))
+	createdAt := make([]time.Time, 0, len(aliases))
+	updatedAt := make([]time.Time, 0, len(aliases))
+	for _, alias := range aliases {
+		aliasTexts = append(aliasTexts, alias.AliasText)
+		aliasKeys = append(aliasKeys, alias.AliasKey)
+		targetTexts = append(targetTexts, alias.TargetText)
+		targetKeys = append(targetKeys, alias.TargetKey)
+		createdBy = append(createdBy, alias.CreatedBy)
+		updatedBy = append(updatedBy, alias.UpdatedBy)
+		createdAt = append(createdAt, alias.CreatedAt)
+		updatedAt = append(updatedAt, alias.UpdatedAt)
+	}
+
+	return aliasTexts, aliasKeys, targetTexts, targetKeys, createdBy, updatedBy, createdAt, updatedAt
+}
+
+func globalPredictionAliasTextsForTarget(aliases []domain.GlobalPredictionAlias, targetKey string) []string {
+	normalizedTargetKey := strings.TrimSpace(targetKey)
+	values := make([]string, 0, len(aliases))
+	for _, alias := range aliases {
+		if strings.TrimSpace(alias.TargetKey) != normalizedTargetKey {
+			continue
+		}
+		values = append(values, alias.AliasText)
+	}
+	sort.Strings(values)
+
+	return values
+}
+
 func splitGlobalPredictionDefinitions(definitions []domain.GlobalPredictionDefinition) ([]string, []string, []string, []bool, []bool, []bool, []string, []int64, []float64, []string, []int, []int, []*time.Time, []time.Time, []time.Time) {
 	codes := make([]string, 0, len(definitions))
 	labels := make([]string, 0, len(definitions))
@@ -1715,6 +1915,21 @@ const globalPredictionResultRowFields = `
     range_max,
     COALESCE(recorded_by::text, ''),
     recorded_at,
+    created_at,
+    updated_at
+`
+
+const globalPredictionAliasRowFields = `
+    id::text,
+    pool_id::text,
+    definition_id::text,
+    code,
+    alias_text,
+    alias_key,
+    target_text,
+    target_key,
+    COALESCE(created_by::text, ''),
+    COALESCE(updated_by::text, ''),
     created_at,
     updated_at
 `
@@ -2050,6 +2265,13 @@ WHERE pool_id = $1
 ORDER BY code ASC, updated_at ASC
 `
 
+const globalPredictionAliasesByDefinitionQuery = `
+SELECT` + globalPredictionAliasRowFields + `
+FROM global_prediction_aliases
+WHERE pool_id = $1 AND definition_id = $2
+ORDER BY target_key ASC, alias_key ASC
+`
+
 const lockGlobalPredictionResultScopeQuery = `
 SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))
 `
@@ -2059,6 +2281,36 @@ SELECT id
 FROM global_predictions
 WHERE pool_id = $1 AND definition_id = $2
 FOR UPDATE
+`
+
+const deleteGlobalPredictionAliasesByTargetQuery = `
+DELETE FROM global_prediction_aliases
+WHERE pool_id = $1 AND definition_id = $2 AND target_key = $3
+`
+
+const insertGlobalPredictionAliasesAuditLogQuery = `
+INSERT INTO audit_logs (
+    actor_user_id,
+    entity_type,
+    entity_id,
+    action,
+    metadata,
+    created_at
+)
+VALUES (
+    $1::uuid,
+    'global_prediction_aliases',
+    $3::uuid,
+    'global_prediction_aliases_updated',
+    jsonb_build_object(
+        'pool_id', $2::text,
+        'definition_id', $3::text,
+        'target_key', $4::text,
+        'previous_aliases', to_jsonb($5::text[]),
+        'current_aliases', to_jsonb($6::text[])
+    ),
+    $7
+)
 `
 
 const upsertGlobalPredictionResultQuery = `
@@ -2088,6 +2340,53 @@ ON CONFLICT (pool_id, definition_id) DO UPDATE SET
     recorded_at = EXCLUDED.recorded_at,
     updated_at = EXCLUDED.updated_at
 RETURNING` + globalPredictionResultRowFields + `
+`
+
+const upsertGlobalPredictionAliasesQuery = `
+INSERT INTO global_prediction_aliases (
+    pool_id,
+    definition_id,
+    code,
+    alias_text,
+    alias_key,
+    target_text,
+    target_key,
+    created_by,
+    updated_by,
+    created_at,
+    updated_at
+)
+SELECT
+    $1::uuid,
+    $2::uuid,
+    gpd.code,
+    input_aliases.alias_text,
+    input_aliases.alias_key,
+    input_aliases.target_text,
+    input_aliases.target_key,
+    input_aliases.created_by::uuid,
+    input_aliases.updated_by::uuid,
+    input_aliases.created_at,
+    input_aliases.updated_at
+FROM unnest(
+    $3::text[],
+    $4::text[],
+    $5::text[],
+    $6::text[],
+    $7::text[],
+    $8::text[],
+    $9::timestamptz[],
+    $10::timestamptz[]
+) AS input_aliases(alias_text, alias_key, target_text, target_key, created_by, updated_by, created_at, updated_at)
+JOIN global_prediction_definitions gpd
+    ON gpd.pool_id = $1::uuid
+    AND gpd.id = $2::uuid
+ON CONFLICT (pool_id, definition_id, target_key, alias_key) DO UPDATE SET
+    code = EXCLUDED.code,
+    alias_text = EXCLUDED.alias_text,
+    target_text = EXCLUDED.target_text,
+    updated_by = EXCLUDED.updated_by,
+    updated_at = EXCLUDED.updated_at
 `
 
 const deleteGlobalPointEventsByDefinitionQuery = `

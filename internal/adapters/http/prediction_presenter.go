@@ -200,6 +200,30 @@ type globalPredictionResultResponse struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
+type globalPredictionAnswerSummaryResponse struct {
+	PoolID                string                                `json:"pool_id"`
+	DefinitionID          string                                `json:"definition_id"`
+	Code                  string                                `json:"code"`
+	Label                 string                                `json:"label"`
+	ValueType             string                                `json:"value_type"`
+	ResultRecorded        bool                                  `json:"result_recorded"`
+	ResultValueText       string                                `json:"result_value_text"`
+	ResultNormalizedValue string                                `json:"result_normalized_value"`
+	Answers               []globalPredictionAnswerGroupResponse `json:"answers"`
+}
+
+type globalPredictionAnswerGroupResponse struct {
+	ValueText             string    `json:"value_text"`
+	NormalizedValue       string    `json:"normalized_value"`
+	PredictionCount       int       `json:"prediction_count"`
+	Approved              bool      `json:"approved"`
+	AliasID               string    `json:"alias_id"`
+	TargetValueText       string    `json:"target_value_text"`
+	TargetNormalizedValue string    `json:"target_normalized_value"`
+	UpdatedBy             string    `json:"updated_by"`
+	UpdatedAt             time.Time `json:"updated_at"`
+}
+
 type globalPredictionPrizePreviewResponse struct {
 	PoolID              string                          `json:"pool_id"`
 	Currency            string                          `json:"currency"`
@@ -355,6 +379,35 @@ func mapGlobalPredictionResults(results []domain.GlobalPredictionResult) []globa
 	}
 
 	return responses
+}
+
+func mapGlobalPredictionAnswerSummary(summary domain.GlobalPredictionAnswerSummary) globalPredictionAnswerSummaryResponse {
+	answers := make([]globalPredictionAnswerGroupResponse, 0, len(summary.Answers))
+	for _, answer := range summary.Answers {
+		answers = append(answers, globalPredictionAnswerGroupResponse{
+			ValueText:             answer.ValueText,
+			NormalizedValue:       answer.NormalizedValue,
+			PredictionCount:       answer.PredictionCount,
+			Approved:              answer.Approved,
+			AliasID:               answer.AliasID,
+			TargetValueText:       answer.TargetValueText,
+			TargetNormalizedValue: answer.TargetNormalizedValue,
+			UpdatedBy:             answer.UpdatedBy,
+			UpdatedAt:             answer.UpdatedAt,
+		})
+	}
+
+	return globalPredictionAnswerSummaryResponse{
+		PoolID:                summary.PoolID,
+		DefinitionID:          summary.DefinitionID,
+		Code:                  summary.Code,
+		Label:                 summary.Label,
+		ValueType:             string(summary.ValueType),
+		ResultRecorded:        summary.ResultRecorded,
+		ResultValueText:       summary.ResultValueText,
+		ResultNormalizedValue: summary.ResultNormalizedValue,
+		Answers:               answers,
+	}
 }
 
 func mapRankingEntries(entries []domain.RankingEntry) []rankingEntryResponse {

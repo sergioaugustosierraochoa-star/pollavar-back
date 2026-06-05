@@ -559,9 +559,107 @@ func (s PredictionService) SaveGlobalPredictionResult(ctx context.Context, input
 	if err != nil {
 		return domain.GlobalPredictionResult{}, err
 	}
-	events := scoreGlobalPredictions(definition, predictions, result, recordedAt)
+	aliases, err := s.predictions.ListGlobalPredictionAliases(ctx, pool.ID, definition.ID)
+	if err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+	events := scoreGlobalPredictions(definition, predictions, result, aliases, recordedAt)
 
 	return s.predictions.SaveGlobalPredictionResultWithPointEvents(ctx, pool.ID, result, userID, events)
+}
+
+func (s PredictionService) GetGlobalPredictionAnswerSummary(ctx context.Context, poolID string, userID string, definitionCode string) (domain.GlobalPredictionAnswerSummary, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	normalizedDefinitionCode := normalizeGlobalPredictionCode(definitionCode)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return domain.GlobalPredictionAnswerSummary{}, domain.ErrUnauthorized
+	}
+	if normalizedDefinitionCode == "" {
+		return domain.GlobalPredictionAnswerSummary{}, domain.ErrInvalidInput
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return domain.GlobalPredictionAnswerSummary{}, err
+	}
+	if !pool.CanManageResults() {
+		return domain.GlobalPredictionAnswerSummary{}, domain.ErrForbidden
+	}
+	definition, err := s.globalPredictionDefinitionByCode(ctx, pool, normalizedDefinitionCode, true)
+	if err != nil {
+		return domain.GlobalPredictionAnswerSummary{}, err
+	}
+	if !globalPredictionValueTypeAllowsAliases(definition.ValueType) {
+		return domain.GlobalPredictionAnswerSummary{}, domain.ErrInvalidInput
+	}
+
+	predictions, err := s.predictions.ListGlobalPredictionsByPoolDefinition(ctx, pool.ID, definition.ID)
+	if err != nil {
+		return domain.GlobalPredictionAnswerSummary{}, err
+	}
+	results, err := s.predictions.ListGlobalPredictionResults(ctx, pool.ID)
+	if err != nil {
+		return domain.GlobalPredictionAnswerSummary{}, err
+	}
+	aliases, err := s.predictions.ListGlobalPredictionAliases(ctx, pool.ID, definition.ID)
+	if err != nil {
+		return domain.GlobalPredictionAnswerSummary{}, err
+	}
+	result := globalPredictionResultByDefinitionID(results, definition.ID)
+
+	return buildGlobalPredictionAnswerSummary(pool.ID, definition, predictions, result, aliases), nil
+}
+
+func (s PredictionService) UpdateGlobalPredictionAliases(ctx context.Context, input ports.UpdateGlobalPredictionAliasesInput) (domain.GlobalPredictionAnswerSummary, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	definitionCode := normalizeGlobalPredictionCode(input.DefinitionCode)
+	if poolID == "" || userID == "" {
+		return domain.GlobalPredictionAnswerSummary{}, domain.ErrUnauthorized
+	}
+	if definitionCode == "" {
+		return domain.GlobalPredictionAnswerSummary{}, domain.ErrInvalidInput
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return domain.GlobalPredictionAnswerSummary{}, err
+	}
+	if !pool.CanManageResults() {
+		return domain.GlobalPredictionAnswerSummary{}, domain.ErrForbidden
+	}
+	definition, err := s.globalPredictionDefinitionByCode(ctx, pool, definitionCode, true)
+	if err != nil {
+		return domain.GlobalPredictionAnswerSummary{}, err
+	}
+	if !globalPredictionValueTypeAllowsAliases(definition.ValueType) {
+		return domain.GlobalPredictionAnswerSummary{}, domain.ErrInvalidInput
+	}
+	results, err := s.predictions.ListGlobalPredictionResults(ctx, pool.ID)
+	if err != nil {
+		return domain.GlobalPredictionAnswerSummary{}, err
+	}
+	result := globalPredictionResultByDefinitionID(results, definition.ID)
+	if result == nil || result.ValueText == "" {
+		return domain.GlobalPredictionAnswerSummary{}, domain.ErrInvalidInput
+	}
+	now := s.now().UTC()
+	aliases, err := normalizeGlobalPredictionAliases(input.AliasValues, pool.ID, userID, definition, *result, now)
+	if err != nil {
+		return domain.GlobalPredictionAnswerSummary{}, err
+	}
+	predictions, err := s.predictions.ListGlobalPredictionsByPoolDefinition(ctx, pool.ID, definition.ID)
+	if err != nil {
+		return domain.GlobalPredictionAnswerSummary{}, err
+	}
+	events := scoreGlobalPredictions(definition, predictions, *result, aliases, now)
+	savedAliases, err := s.predictions.ReplaceGlobalPredictionAliasesWithPointEvents(ctx, pool.ID, definition.ID, comparableGlobalText(result.ValueText), aliases, userID, events)
+	if err != nil {
+		return domain.GlobalPredictionAnswerSummary{}, err
+	}
+
+	return buildGlobalPredictionAnswerSummary(pool.ID, definition, predictions, result, savedAliases), nil
 }
 
 func (s PredictionService) GetGlobalPredictionPrizePreview(ctx context.Context, poolID string, userID string) (domain.GlobalPredictionPrizePreview, error) {
@@ -619,7 +717,11 @@ func (s PredictionService) GetGlobalPredictionPrizePreview(ctx context.Context, 
 			if err != nil {
 				return domain.GlobalPredictionPrizePreview{}, err
 			}
-			prize.Winners = globalPredictionPrizeWinners(predictions, result, participantsByUserID, prize.EstimatedTotalCents)
+			aliases, err := s.predictions.ListGlobalPredictionAliases(ctx, resolvedID, definition.ID)
+			if err != nil {
+				return domain.GlobalPredictionPrizePreview{}, err
+			}
+			prize.Winners = globalPredictionPrizeWinners(predictions, result, aliases, participantsByUserID, prize.EstimatedTotalCents)
 		}
 		preview.Prizes = append(preview.Prizes, prize)
 	}
@@ -1820,14 +1922,14 @@ func globalPredictionResultValueType(valueType domain.GlobalPredictionValueType)
 	return valueType
 }
 
-func scoreGlobalPredictions(definition domain.GlobalPredictionDefinition, predictions []domain.GlobalPrediction, result domain.GlobalPredictionResult, recordedAt time.Time) []domain.PointEvent {
+func scoreGlobalPredictions(definition domain.GlobalPredictionDefinition, predictions []domain.GlobalPrediction, result domain.GlobalPredictionResult, aliases []domain.GlobalPredictionAlias, recordedAt time.Time) []domain.PointEvent {
 	if !definition.Enabled || !definition.PointsEnabled || definition.Points <= 0 {
 		return nil
 	}
 
 	events := make([]domain.PointEvent, 0)
 	for _, prediction := range predictions {
-		if !globalPredictionMatches(prediction, result) {
+		if !globalPredictionMatches(prediction, result, aliases) {
 			continue
 		}
 		events = append(events, domain.PointEvent{
@@ -1844,14 +1946,26 @@ func scoreGlobalPredictions(definition domain.GlobalPredictionDefinition, predic
 	return events
 }
 
-func globalPredictionMatches(prediction domain.GlobalPrediction, result domain.GlobalPredictionResult) bool {
+func globalPredictionMatches(prediction domain.GlobalPrediction, result domain.GlobalPredictionResult, aliases []domain.GlobalPredictionAlias) bool {
 	if prediction.DefinitionID != result.DefinitionID || prediction.Code != result.Code {
 		return false
 	}
 
 	switch prediction.ValueType {
 	case domain.GlobalPredictionValueTypeTeam, domain.GlobalPredictionValueTypePlayer, domain.GlobalPredictionValueTypeText:
-		return comparableGlobalText(prediction.ValueText) == comparableGlobalText(result.ValueText)
+		predictionKey := comparableGlobalText(prediction.ValueText)
+		resultKey := comparableGlobalText(result.ValueText)
+		if predictionKey == resultKey {
+			return true
+		}
+		for _, alias := range aliases {
+			if alias.DefinitionID == prediction.DefinitionID &&
+				alias.TargetKey == resultKey &&
+				alias.AliasKey == predictionKey {
+				return true
+			}
+		}
+		return false
 	case domain.GlobalPredictionValueTypeNumber:
 		return prediction.ValueNumber != nil && result.ValueNumber != nil && *prediction.ValueNumber == *result.ValueNumber
 	case domain.GlobalPredictionValueTypeNumberRange:
@@ -1859,6 +1973,125 @@ func globalPredictionMatches(prediction domain.GlobalPrediction, result domain.G
 	default:
 		return false
 	}
+}
+
+func buildGlobalPredictionAnswerSummary(poolID string, definition domain.GlobalPredictionDefinition, predictions []domain.GlobalPrediction, result *domain.GlobalPredictionResult, aliases []domain.GlobalPredictionAlias) domain.GlobalPredictionAnswerSummary {
+	summary := domain.GlobalPredictionAnswerSummary{
+		PoolID:       poolID,
+		DefinitionID: definition.ID,
+		Code:         definition.Code,
+		Label:        definition.Label,
+		ValueType:    definition.ValueType,
+	}
+	if result != nil {
+		summary.ResultRecorded = true
+		summary.ResultValueText = result.ValueText
+		summary.ResultNormalizedValue = comparableGlobalText(result.ValueText)
+	}
+
+	aliasesByKey := make(map[string]domain.GlobalPredictionAlias, len(aliases))
+	for _, alias := range aliases {
+		if alias.DefinitionID != definition.ID || alias.TargetKey != summary.ResultNormalizedValue {
+			continue
+		}
+		aliasesByKey[alias.AliasKey] = alias
+	}
+
+	groupsByKey := make(map[string]domain.GlobalPredictionAnswerGroup)
+	for _, prediction := range predictions {
+		if !globalPredictionValueTypeAllowsAliases(prediction.ValueType) {
+			continue
+		}
+		valueText := strings.TrimSpace(prediction.ValueText)
+		valueKey := comparableGlobalText(valueText)
+		if valueText == "" || valueKey == "" {
+			continue
+		}
+		group := groupsByKey[valueKey]
+		if group.ValueText == "" {
+			group.ValueText = valueText
+			group.NormalizedValue = valueKey
+		}
+		group.PredictionCount += 1
+		groupsByKey[valueKey] = group
+	}
+
+	summary.Answers = make([]domain.GlobalPredictionAnswerGroup, 0, len(groupsByKey))
+	for key, group := range groupsByKey {
+		if summary.ResultRecorded && key == summary.ResultNormalizedValue {
+			group.Approved = true
+			group.TargetValueText = summary.ResultValueText
+			group.TargetNormalizedValue = summary.ResultNormalizedValue
+		}
+		if alias, exists := aliasesByKey[key]; exists {
+			group.Approved = true
+			group.AliasID = alias.ID
+			group.TargetValueText = alias.TargetText
+			group.TargetNormalizedValue = alias.TargetKey
+			group.UpdatedBy = alias.UpdatedBy
+			group.UpdatedAt = alias.UpdatedAt
+		}
+		summary.Answers = append(summary.Answers, group)
+	}
+	sort.Slice(summary.Answers, func(i int, j int) bool {
+		left := summary.Answers[i]
+		right := summary.Answers[j]
+		if left.Approved != right.Approved {
+			return left.Approved
+		}
+		if left.PredictionCount != right.PredictionCount {
+			return left.PredictionCount > right.PredictionCount
+		}
+		return left.ValueText < right.ValueText
+	})
+
+	return summary
+}
+
+func normalizeGlobalPredictionAliases(values []string, poolID string, userID string, definition domain.GlobalPredictionDefinition, result domain.GlobalPredictionResult, now time.Time) ([]domain.GlobalPredictionAlias, error) {
+	if len(values) > 200 {
+		return nil, domain.ErrInvalidInput
+	}
+	targetText := strings.TrimSpace(result.ValueText)
+	targetKey := comparableGlobalText(targetText)
+	if targetText == "" || targetKey == "" {
+		return nil, domain.ErrInvalidInput
+	}
+	aliases := make([]domain.GlobalPredictionAlias, 0, len(values))
+	seenKeys := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		aliasText := strings.TrimSpace(value)
+		aliasKey := comparableGlobalText(aliasText)
+		if aliasText == "" || aliasKey == "" {
+			return nil, domain.ErrInvalidInput
+		}
+		if aliasKey == targetKey {
+			continue
+		}
+		if _, exists := seenKeys[aliasKey]; exists {
+			continue
+		}
+		seenKeys[aliasKey] = struct{}{}
+		aliases = append(aliases, domain.GlobalPredictionAlias{
+			PoolID:       poolID,
+			DefinitionID: definition.ID,
+			Code:         definition.Code,
+			AliasText:    aliasText,
+			AliasKey:     aliasKey,
+			TargetText:   targetText,
+			TargetKey:    targetKey,
+			CreatedBy:    userID,
+			UpdatedBy:    userID,
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		})
+	}
+
+	return aliases, nil
+}
+
+func globalPredictionValueTypeAllowsAliases(valueType domain.GlobalPredictionValueType) bool {
+	return valueType == domain.GlobalPredictionValueTypePlayer || valueType == domain.GlobalPredictionValueTypeText
 }
 
 func confirmedPaymentTotalCents(payments []domain.Payment) int64 {
@@ -1877,6 +2110,17 @@ func globalPredictionResultsByCode(results []domain.GlobalPredictionResult) map[
 		resultsByCode[normalizeGlobalPredictionCode(result.Code)] = result
 	}
 	return resultsByCode
+}
+
+func globalPredictionResultByDefinitionID(results []domain.GlobalPredictionResult, definitionID string) *domain.GlobalPredictionResult {
+	normalizedDefinitionID := strings.TrimSpace(definitionID)
+	for _, result := range results {
+		if strings.TrimSpace(result.DefinitionID) == normalizedDefinitionID {
+			nextResult := result
+			return &nextResult
+		}
+	}
+	return nil
 }
 
 func poolParticipantsByUserID(participants []domain.PoolParticipant) map[string]domain.PoolParticipant {
@@ -1901,10 +2145,10 @@ func globalPredictionPrizeTotalCents(definition domain.GlobalPredictionDefinitio
 	return 0
 }
 
-func globalPredictionPrizeWinners(predictions []domain.GlobalPrediction, result domain.GlobalPredictionResult, participantsByUserID map[string]domain.PoolParticipant, totalCents int64) []domain.GlobalPredictionPrizeWinner {
+func globalPredictionPrizeWinners(predictions []domain.GlobalPrediction, result domain.GlobalPredictionResult, aliases []domain.GlobalPredictionAlias, participantsByUserID map[string]domain.PoolParticipant, totalCents int64) []domain.GlobalPredictionPrizeWinner {
 	winners := make([]domain.GlobalPredictionPrizeWinner, 0)
 	for _, prediction := range predictions {
-		if !globalPredictionMatches(prediction, result) {
+		if !globalPredictionMatches(prediction, result, aliases) {
 			continue
 		}
 		participant, exists := participantsByUserID[prediction.UserID]

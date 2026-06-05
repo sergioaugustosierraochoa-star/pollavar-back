@@ -184,6 +184,8 @@ type predictionUseCaseStub struct {
 	saveGlobalPrediction  func(context.Context, ports.SaveGlobalPredictionInput) (domain.GlobalPrediction, error)
 	listGlobalResults     func(context.Context, string, string) ([]domain.GlobalPredictionResult, error)
 	saveGlobalResult      func(context.Context, ports.SaveGlobalPredictionResultInput) (domain.GlobalPredictionResult, error)
+	answerSummary         func(context.Context, string, string, string) (domain.GlobalPredictionAnswerSummary, error)
+	updateGlobalAliases   func(context.Context, ports.UpdateGlobalPredictionAliasesInput) (domain.GlobalPredictionAnswerSummary, error)
 	globalPrizePreview    func(context.Context, string, string) (domain.GlobalPredictionPrizePreview, error)
 	snapshot              func(context.Context, string, string, string) (domain.PredictionSnapshot, error)
 	getSnapshot           func(context.Context, string, string, string) (domain.PredictionSnapshot, error)
@@ -300,6 +302,20 @@ func (s predictionUseCaseStub) SaveGlobalPredictionResult(ctx context.Context, i
 		return domain.GlobalPredictionResult{}, errors.New("unexpected save global prediction result")
 	}
 	return s.saveGlobalResult(ctx, input)
+}
+
+func (s predictionUseCaseStub) GetGlobalPredictionAnswerSummary(ctx context.Context, poolID string, userID string, definitionCode string) (domain.GlobalPredictionAnswerSummary, error) {
+	if s.answerSummary == nil {
+		return domain.GlobalPredictionAnswerSummary{}, errors.New("unexpected global prediction answer summary")
+	}
+	return s.answerSummary(ctx, poolID, userID, definitionCode)
+}
+
+func (s predictionUseCaseStub) UpdateGlobalPredictionAliases(ctx context.Context, input ports.UpdateGlobalPredictionAliasesInput) (domain.GlobalPredictionAnswerSummary, error) {
+	if s.updateGlobalAliases == nil {
+		return domain.GlobalPredictionAnswerSummary{}, errors.New("unexpected update global prediction aliases")
+	}
+	return s.updateGlobalAliases(ctx, input)
 }
 
 func (s predictionUseCaseStub) GetGlobalPredictionPrizePreview(ctx context.Context, poolID string, userID string) (domain.GlobalPredictionPrizePreview, error) {
@@ -433,6 +449,10 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var listGlobalResultsPoolID string
 	var listGlobalResultsUserID string
 	var saveGlobalResultInput ports.SaveGlobalPredictionResultInput
+	var answerSummaryPoolID string
+	var answerSummaryUserID string
+	var answerSummaryDefinitionCode string
+	var updateGlobalAliasesInput ports.UpdateGlobalPredictionAliasesInput
 	var globalPrizePreviewPoolID string
 	var globalPrizePreviewUserID string
 	var listPredictionsPoolID string
@@ -628,6 +648,44 @@ func TestAPISuccessRoutes(t *testing.T) {
 			saveGlobalResultInput = input
 			return testGlobalPredictionResult(now), nil
 		},
+		answerSummary: func(_ context.Context, poolID string, userID string, definitionCode string) (domain.GlobalPredictionAnswerSummary, error) {
+			answerSummaryPoolID = poolID
+			answerSummaryUserID = userID
+			answerSummaryDefinitionCode = definitionCode
+			return domain.GlobalPredictionAnswerSummary{
+				PoolID:                poolID,
+				DefinitionID:          "definition-id",
+				Code:                  definitionCode,
+				Label:                 "Goleador",
+				ValueType:             domain.GlobalPredictionValueTypePlayer,
+				ResultRecorded:        true,
+				ResultValueText:       "Kylian Mbappe",
+				ResultNormalizedValue: "kylianmbappe",
+				Answers: []domain.GlobalPredictionAnswerGroup{
+					{
+						ValueText:             "Mbappe",
+						NormalizedValue:       "mbappe",
+						PredictionCount:       2,
+						Approved:              true,
+						TargetValueText:       "Kylian Mbappe",
+						TargetNormalizedValue: "kylianmbappe",
+					},
+				},
+			}, nil
+		},
+		updateGlobalAliases: func(_ context.Context, input ports.UpdateGlobalPredictionAliasesInput) (domain.GlobalPredictionAnswerSummary, error) {
+			updateGlobalAliasesInput = input
+			return domain.GlobalPredictionAnswerSummary{
+				PoolID:                input.PoolID,
+				DefinitionID:          "definition-id",
+				Code:                  input.DefinitionCode,
+				Label:                 "Goleador",
+				ValueType:             domain.GlobalPredictionValueTypePlayer,
+				ResultRecorded:        true,
+				ResultValueText:       "Kylian Mbappe",
+				ResultNormalizedValue: "kylianmbappe",
+			}, nil
+		},
 		globalPrizePreview: func(_ context.Context, poolID string, userID string) (domain.GlobalPredictionPrizePreview, error) {
 			globalPrizePreviewPoolID = poolID
 			globalPrizePreviewUserID = userID
@@ -707,6 +765,8 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/global-predictions/global_champion", `{"value_text":"team-colombia"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/global-results", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/global-results/global_champion", `{"value_text":"team-colombia"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/global-results/global_top_scorer/answers", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/global-results/global_top_scorer/aliases", `{"alias_values":["Mbappe"]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/global-prizes/preview", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/match-results/match-id", `{"home_score":2,"away_score":1,"result_status":"final"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/match-results/match-id/audit-logs", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -902,6 +962,18 @@ func TestAPISuccessRoutes(t *testing.T) {
 		saveGlobalResultInput.DefinitionCode != "global_champion" ||
 		saveGlobalResultInput.ValueText != "team-colombia" {
 		t.Fatalf("save global result input not forwarded: %#v", saveGlobalResultInput)
+	}
+	if answerSummaryPoolID != "pool-id" ||
+		answerSummaryUserID != "user-id" ||
+		answerSummaryDefinitionCode != "global_top_scorer" {
+		t.Fatalf("answer summary input = %q/%q/%q, want pool-id/user-id/global_top_scorer", answerSummaryPoolID, answerSummaryUserID, answerSummaryDefinitionCode)
+	}
+	if updateGlobalAliasesInput.PoolID != "pool-id" ||
+		updateGlobalAliasesInput.UserID != "user-id" ||
+		updateGlobalAliasesInput.DefinitionCode != "global_top_scorer" ||
+		len(updateGlobalAliasesInput.AliasValues) != 1 ||
+		updateGlobalAliasesInput.AliasValues[0] != "Mbappe" {
+		t.Fatalf("update global aliases input not forwarded: %#v", updateGlobalAliasesInput)
 	}
 	if globalPrizePreviewPoolID != "pool-id" || globalPrizePreviewUserID != "user-id" {
 		t.Fatalf("global prize preview input = %q/%q, want pool-id/user-id", globalPrizePreviewPoolID, globalPrizePreviewUserID)

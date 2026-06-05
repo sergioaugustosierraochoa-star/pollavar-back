@@ -120,7 +120,9 @@ type predictionRepositoryStub struct {
 	listGlobalPredictions             func(context.Context, string, string) ([]domain.GlobalPrediction, error)
 	listGlobalPredictionsByDefinition func(context.Context, string, string) ([]domain.GlobalPrediction, error)
 	listGlobalResults                 func(context.Context, string) ([]domain.GlobalPredictionResult, error)
+	listGlobalAliases                 func(context.Context, string, string) ([]domain.GlobalPredictionAlias, error)
 	saveGlobalResult                  func(context.Context, string, domain.GlobalPredictionResult, string, []domain.PointEvent) (domain.GlobalPredictionResult, error)
+	replaceGlobalAliases              func(context.Context, string, string, string, []domain.GlobalPredictionAlias, string, []domain.PointEvent) ([]domain.GlobalPredictionAlias, error)
 	ensureSnapshot                    func(context.Context, string, string, time.Time, time.Time, string, []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error)
 	upsert                            func(context.Context, domain.Prediction) (domain.Prediction, error)
 	list                              func(context.Context, string, string) ([]domain.Prediction, error)
@@ -239,11 +241,25 @@ func (s predictionRepositoryStub) ListGlobalPredictionResults(ctx context.Contex
 	return s.listGlobalResults(ctx, poolID)
 }
 
+func (s predictionRepositoryStub) ListGlobalPredictionAliases(ctx context.Context, poolID string, definitionID string) ([]domain.GlobalPredictionAlias, error) {
+	if s.listGlobalAliases == nil {
+		return []domain.GlobalPredictionAlias{}, nil
+	}
+	return s.listGlobalAliases(ctx, poolID, definitionID)
+}
+
 func (s predictionRepositoryStub) SaveGlobalPredictionResultWithPointEvents(ctx context.Context, poolID string, result domain.GlobalPredictionResult, recordedBy string, events []domain.PointEvent) (domain.GlobalPredictionResult, error) {
 	if s.saveGlobalResult == nil {
 		return domain.GlobalPredictionResult{}, errors.New("unexpected save global prediction result")
 	}
 	return s.saveGlobalResult(ctx, poolID, result, recordedBy, events)
+}
+
+func (s predictionRepositoryStub) ReplaceGlobalPredictionAliasesWithPointEvents(ctx context.Context, poolID string, definitionID string, targetKey string, aliases []domain.GlobalPredictionAlias, recordedBy string, events []domain.PointEvent) ([]domain.GlobalPredictionAlias, error) {
+	if s.replaceGlobalAliases == nil {
+		return aliases, nil
+	}
+	return s.replaceGlobalAliases(ctx, poolID, definitionID, targetKey, aliases, recordedBy, events)
 }
 
 func (s predictionRepositoryStub) EnsurePredictionSnapshot(ctx context.Context, poolID string, matchID string, closesAt time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error) {
@@ -1312,6 +1328,175 @@ func TestPredictionServiceUpdateGlobalPredictionDefinitionsRejectsTypeChangeWith
 	}
 }
 
+func TestPredictionServiceGetGlobalPredictionAnswerSummaryGroupsTextAnswers(t *testing.T) {
+	now := time.Date(2026, time.July, 20, 23, 0, 0, 0, time.UTC)
+	definition := domain.GlobalPredictionDefinition{
+		ID:        "definition-id",
+		PoolID:    "pool-id",
+		Code:      domain.ScoringRuleGlobalTopScorer,
+		Label:     "Goleador",
+		ValueType: domain.GlobalPredictionValueTypePlayer,
+		Enabled:   true,
+	}
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "admin-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/admin-id", id, userID)
+			}
+			return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+		},
+	}, predictionRepositoryStub{
+		listGlobalDefs: func(_ context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListGlobalPredictionDefinitions pool = %q, want pool-id", poolID)
+			}
+			return []domain.GlobalPredictionDefinition{definition}, nil
+		},
+		listGlobalPredictionsByDefinition: func(_ context.Context, poolID string, definitionID string) ([]domain.GlobalPrediction, error) {
+			if poolID != "pool-id" || definitionID != "definition-id" {
+				t.Fatalf("ListGlobalPredictionsByPoolDefinition = %q/%q, want pool-id/definition-id", poolID, definitionID)
+			}
+			return []domain.GlobalPrediction{
+				{ID: "prediction-a", PoolID: "pool-id", UserID: "user-a", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalTopScorer, ValueType: domain.GlobalPredictionValueTypePlayer, ValueText: "Mbappé"},
+				{ID: "prediction-b", PoolID: "pool-id", UserID: "user-b", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalTopScorer, ValueType: domain.GlobalPredictionValueTypePlayer, ValueText: "Kylian Mbappe"},
+				{ID: "prediction-c", PoolID: "pool-id", UserID: "user-c", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalTopScorer, ValueType: domain.GlobalPredictionValueTypePlayer, ValueText: "Empappe"},
+			}, nil
+		},
+		listGlobalResults: func(_ context.Context, poolID string) ([]domain.GlobalPredictionResult, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListGlobalPredictionResults pool = %q, want pool-id", poolID)
+			}
+			return []domain.GlobalPredictionResult{
+				{ID: "result-id", PoolID: "pool-id", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalTopScorer, ValueType: domain.GlobalPredictionValueTypePlayer, ValueText: "Kylian Mbappé"},
+			}, nil
+		},
+		listGlobalAliases: func(_ context.Context, poolID string, definitionID string) ([]domain.GlobalPredictionAlias, error) {
+			if poolID != "pool-id" || definitionID != "definition-id" {
+				t.Fatalf("ListGlobalPredictionAliases = %q/%q, want pool-id/definition-id", poolID, definitionID)
+			}
+			return []domain.GlobalPredictionAlias{
+				{ID: "alias-id", PoolID: "pool-id", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalTopScorer, AliasText: "Mbappé", AliasKey: "mbappe", TargetText: "Kylian Mbappé", TargetKey: "kylianmbappe", UpdatedBy: "admin-id", UpdatedAt: now},
+			}, nil
+		},
+	})
+
+	summary, err := service.GetGlobalPredictionAnswerSummary(context.Background(), " pool-id ", " admin-id ", " GLOBAL_TOP_SCORER ")
+	if err != nil {
+		t.Fatalf("GetGlobalPredictionAnswerSummary returned error: %v", err)
+	}
+
+	if summary.Code != domain.ScoringRuleGlobalTopScorer || !summary.ResultRecorded || summary.ResultNormalizedValue != "kylianmbappe" {
+		t.Fatalf("unexpected summary header: %#v", summary)
+	}
+	if len(summary.Answers) != 3 {
+		t.Fatalf("answers = %#v, want three groups", summary.Answers)
+	}
+	approvedByKey := map[string]bool{}
+	for _, answer := range summary.Answers {
+		approvedByKey[answer.NormalizedValue] = answer.Approved
+	}
+	if !approvedByKey["mbappe"] || !approvedByKey["kylianmbappe"] || approvedByKey["empappe"] {
+		t.Fatalf("unexpected approved answer groups: %#v", summary.Answers)
+	}
+}
+
+func TestPredictionServiceUpdateGlobalPredictionAliasesRecalculatesGlobalPoints(t *testing.T) {
+	now := time.Date(2026, time.July, 20, 23, 0, 0, 0, time.UTC)
+	definition := domain.GlobalPredictionDefinition{
+		ID:            "definition-id",
+		PoolID:        "pool-id",
+		Code:          domain.ScoringRuleGlobalTopScorer,
+		Label:         "Goleador",
+		ValueType:     domain.GlobalPredictionValueTypePlayer,
+		Enabled:       true,
+		PointsEnabled: true,
+		Points:        4,
+	}
+	var savedAliases []domain.GlobalPredictionAlias
+	var savedEvents []domain.PointEvent
+	var savedTargetKey string
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "admin-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/admin-id", id, userID)
+			}
+			return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+		},
+	}, predictionRepositoryStub{
+		listGlobalDefs: func(_ context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListGlobalPredictionDefinitions pool = %q, want pool-id", poolID)
+			}
+			return []domain.GlobalPredictionDefinition{definition}, nil
+		},
+		listGlobalResults: func(_ context.Context, poolID string) ([]domain.GlobalPredictionResult, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListGlobalPredictionResults pool = %q, want pool-id", poolID)
+			}
+			return []domain.GlobalPredictionResult{
+				{ID: "result-id", PoolID: "pool-id", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalTopScorer, ValueType: domain.GlobalPredictionValueTypePlayer, ValueText: "Kylian Mbappé"},
+			}, nil
+		},
+		listGlobalPredictionsByDefinition: func(_ context.Context, poolID string, definitionID string) ([]domain.GlobalPrediction, error) {
+			if poolID != "pool-id" || definitionID != "definition-id" {
+				t.Fatalf("ListGlobalPredictionsByPoolDefinition = %q/%q, want pool-id/definition-id", poolID, definitionID)
+			}
+			return []domain.GlobalPrediction{
+				{ID: "prediction-a", PoolID: "pool-id", UserID: "user-a", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalTopScorer, ValueType: domain.GlobalPredictionValueTypePlayer, ValueText: "Mbappe"},
+				{ID: "prediction-b", PoolID: "pool-id", UserID: "user-b", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalTopScorer, ValueType: domain.GlobalPredictionValueTypePlayer, ValueText: "Empappe"},
+				{ID: "prediction-c", PoolID: "pool-id", UserID: "user-c", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalTopScorer, ValueType: domain.GlobalPredictionValueTypePlayer, ValueText: "Kylian Mbappe"},
+				{ID: "prediction-d", PoolID: "pool-id", UserID: "user-d", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalTopScorer, ValueType: domain.GlobalPredictionValueTypePlayer, ValueText: "Messi"},
+			}, nil
+		},
+		replaceGlobalAliases: func(_ context.Context, poolID string, definitionID string, targetKey string, aliases []domain.GlobalPredictionAlias, recordedBy string, events []domain.PointEvent) ([]domain.GlobalPredictionAlias, error) {
+			if poolID != "pool-id" || definitionID != "definition-id" || recordedBy != "admin-id" {
+				t.Fatalf("ReplaceGlobalPredictionAliasesWithPointEvents input = %q/%q/%q", poolID, definitionID, recordedBy)
+			}
+			savedTargetKey = targetKey
+			savedAliases = aliases
+			savedEvents = events
+			for index := range aliases {
+				aliases[index].ID = aliases[index].AliasKey + "-alias"
+			}
+			return aliases, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	summary, err := service.UpdateGlobalPredictionAliases(context.Background(), ports.UpdateGlobalPredictionAliasesInput{
+		PoolID:         " pool-id ",
+		UserID:         " admin-id ",
+		DefinitionCode: " global_top_scorer ",
+		AliasValues:    []string{"Mbappe", "Empappe", "Kylian Mbappe"},
+	})
+	if err != nil {
+		t.Fatalf("UpdateGlobalPredictionAliases returned error: %v", err)
+	}
+
+	if savedTargetKey != "kylianmbappe" {
+		t.Fatalf("target key = %q, want kylianmbappe", savedTargetKey)
+	}
+	if len(savedAliases) != 2 || savedAliases[0].AliasKey != "mbappe" || savedAliases[1].AliasKey != "empappe" {
+		t.Fatalf("aliases not normalized/deduplicated: %#v", savedAliases)
+	}
+	if len(savedEvents) != 3 {
+		t.Fatalf("events = %#v, want three scoring events", savedEvents)
+	}
+	scoredUsers := map[string]bool{}
+	for _, event := range savedEvents {
+		if event.Points != 4 || event.RuleCode != domain.ScoringRuleGlobalTopScorer {
+			t.Fatalf("unexpected event: %#v", event)
+		}
+		scoredUsers[event.UserID] = true
+	}
+	if !scoredUsers["user-a"] || !scoredUsers["user-b"] || !scoredUsers["user-c"] || scoredUsers["user-d"] {
+		t.Fatalf("unexpected scored users: %#v", scoredUsers)
+	}
+	if len(summary.Answers) != 4 {
+		t.Fatalf("summary answers = %#v, want four groups", summary.Answers)
+	}
+}
+
 func TestPredictionServiceGetGlobalPredictionPrizePreviewSplitsEligibleWinners(t *testing.T) {
 	now := time.Date(2026, time.July, 20, 23, 0, 0, 0, time.UTC)
 	var listedDefinitionID string
@@ -1604,6 +1789,7 @@ func TestGlobalPredictionMatchesNormalizesText(t *testing.T) {
 			ValueType:    domain.GlobalPredictionValueTypeTeam,
 			ValueText:    "México",
 		},
+		nil,
 	) {
 		t.Fatalf("globalPredictionMatches should normalize accents, spaces and case")
 	}

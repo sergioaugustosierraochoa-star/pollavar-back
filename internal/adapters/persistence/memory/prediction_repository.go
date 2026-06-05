@@ -19,6 +19,7 @@ type PredictionRepository struct {
 	globalDefinitions map[string]domain.GlobalPredictionDefinition
 	globalPredictions map[string]domain.GlobalPrediction
 	globalResults     map[string]domain.GlobalPredictionResult
+	globalAliases     map[string]domain.GlobalPredictionAlias
 	matches           map[string]domain.Match
 	results           map[string]domain.MatchResult
 	snapshots         map[string]domain.PredictionSnapshot
@@ -35,6 +36,7 @@ func NewPredictionRepository() *PredictionRepository {
 		globalDefinitions: make(map[string]domain.GlobalPredictionDefinition),
 		globalPredictions: make(map[string]domain.GlobalPrediction),
 		globalResults:     make(map[string]domain.GlobalPredictionResult),
+		globalAliases:     make(map[string]domain.GlobalPredictionAlias),
 		matches:           make(map[string]domain.Match),
 		results:           make(map[string]domain.MatchResult),
 		snapshots:         make(map[string]domain.PredictionSnapshot),
@@ -468,6 +470,27 @@ func (r *PredictionRepository) ListGlobalPredictionResults(ctx context.Context, 
 	return results, nil
 }
 
+func (r *PredictionRepository) ListGlobalPredictionAliases(ctx context.Context, poolID string, definitionID string) ([]domain.GlobalPredictionAlias, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedDefinitionID := strings.TrimSpace(definitionID)
+	aliases := make([]domain.GlobalPredictionAlias, 0)
+	for _, alias := range r.globalAliases {
+		if alias.PoolID == normalizedPoolID && alias.DefinitionID == normalizedDefinitionID {
+			aliases = append(aliases, cloneGlobalPredictionAlias(alias))
+		}
+	}
+	sortGlobalPredictionAliases(aliases)
+
+	return aliases, nil
+}
+
 func (r *PredictionRepository) SaveGlobalPredictionResultWithPointEvents(ctx context.Context, poolID string, result domain.GlobalPredictionResult, _ string, events []domain.PointEvent) (domain.GlobalPredictionResult, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.GlobalPredictionResult{}, err
@@ -513,6 +536,70 @@ func (r *PredictionRepository) SaveGlobalPredictionResultWithPointEvents(ctx con
 	r.pointEvents = append(filteredEvents, slices.Clone(events)...)
 
 	return cloneGlobalPredictionResult(result), nil
+}
+
+func (r *PredictionRepository) ReplaceGlobalPredictionAliasesWithPointEvents(ctx context.Context, poolID string, definitionID string, targetKey string, aliases []domain.GlobalPredictionAlias, _ string, events []domain.PointEvent) ([]domain.GlobalPredictionAlias, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedDefinitionID := strings.TrimSpace(definitionID)
+	normalizedTargetKey := strings.TrimSpace(targetKey)
+	if normalizedPoolID == "" || normalizedDefinitionID == "" || normalizedTargetKey == "" {
+		return nil, domain.ErrInvalidInput
+	}
+	for key, alias := range r.globalAliases {
+		if alias.PoolID == normalizedPoolID &&
+			alias.DefinitionID == normalizedDefinitionID &&
+			alias.TargetKey == normalizedTargetKey {
+			delete(r.globalAliases, key)
+		}
+	}
+	savedAliases := make([]domain.GlobalPredictionAlias, 0, len(aliases))
+	for _, alias := range aliases {
+		alias.PoolID = normalizedPoolID
+		alias.DefinitionID = normalizedDefinitionID
+		alias.TargetKey = normalizedTargetKey
+		key := globalPredictionAliasKey(alias.PoolID, alias.DefinitionID, alias.TargetKey, alias.AliasKey)
+		if existing, exists := r.globalAliases[key]; exists {
+			alias.ID = existing.ID
+			alias.CreatedAt = existing.CreatedAt
+			if alias.CreatedBy == "" {
+				alias.CreatedBy = existing.CreatedBy
+			}
+		} else {
+			id, err := newID()
+			if err != nil {
+				return nil, err
+			}
+			alias.ID = id
+		}
+		r.globalAliases[key] = cloneGlobalPredictionAlias(alias)
+		savedAliases = append(savedAliases, cloneGlobalPredictionAlias(alias))
+	}
+
+	globalPredictionIDs := make(map[string]struct{})
+	for _, prediction := range r.globalPredictions {
+		if prediction.PoolID == normalizedPoolID && prediction.DefinitionID == normalizedDefinitionID {
+			globalPredictionIDs[prediction.ID] = struct{}{}
+		}
+	}
+	filteredEvents := r.pointEvents[:0]
+	for _, event := range r.pointEvents {
+		_, shouldReplaceGlobalEvent := globalPredictionIDs[event.GlobalPredictionID]
+		if event.PoolID == normalizedPoolID && shouldReplaceGlobalEvent {
+			continue
+		}
+		filteredEvents = append(filteredEvents, event)
+	}
+	r.pointEvents = append(filteredEvents, slices.Clone(events)...)
+	sortGlobalPredictionAliases(savedAliases)
+
+	return savedAliases, nil
 }
 
 func (r *PredictionRepository) EnsurePredictionSnapshot(ctx context.Context, poolID string, matchID string, _ time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error) {
@@ -980,6 +1067,10 @@ func globalDefinitionResultKey(poolID string, definitionID string) string {
 	return matchResultKeyPrefix(poolID) + strings.TrimSpace(definitionID)
 }
 
+func globalPredictionAliasKey(poolID string, definitionID string, targetKey string, aliasKey string) string {
+	return matchResultKeyPrefix(poolID) + strings.TrimSpace(definitionID) + ":" + strings.TrimSpace(targetKey) + ":" + strings.TrimSpace(aliasKey)
+}
+
 func (r *PredictionRepository) listGlobalPredictionDefinitionsLocked(poolID string) []domain.GlobalPredictionDefinition {
 	definitions := make([]domain.GlobalPredictionDefinition, 0)
 	for key, definition := range r.globalDefinitions {
@@ -1118,6 +1209,22 @@ func cloneGlobalPredictionResult(result domain.GlobalPredictionResult) domain.Gl
 		result.RangeMax = &value
 	}
 	return result
+}
+
+func cloneGlobalPredictionAlias(alias domain.GlobalPredictionAlias) domain.GlobalPredictionAlias {
+	return alias
+}
+
+func sortGlobalPredictionAliases(aliases []domain.GlobalPredictionAlias) {
+	sort.Slice(aliases, func(i int, j int) bool {
+		if aliases[i].TargetKey != aliases[j].TargetKey {
+			return aliases[i].TargetKey < aliases[j].TargetKey
+		}
+		if aliases[i].AliasKey != aliases[j].AliasKey {
+			return aliases[i].AliasKey < aliases[j].AliasKey
+		}
+		return aliases[i].ID < aliases[j].ID
+	})
 }
 
 func matchResultSnapshot(result domain.MatchResult) domain.MatchResultSnapshot {

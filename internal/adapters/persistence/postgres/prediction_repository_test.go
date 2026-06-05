@@ -625,6 +625,80 @@ func TestPredictionRepositorySaveGlobalPredictionResultWithPointEventsMapsResult
 	}
 }
 
+func TestPredictionRepositoryReplaceGlobalPredictionAliasesWithPointEventsAuditsChanges(t *testing.T) {
+	updatedAt := time.Date(2026, time.July, 20, 23, 0, 0, 0, time.UTC)
+	tx := &fakePredictionTx{
+		queryRowsQueue: []Rows{
+			&fakePredictionRows{values: [][]any{
+				predictionValues("alias-old", "pool-id", "definition-id", domain.ScoringRuleGlobalTopScorer, "Empappe", "empappe", "Kylian Mbappe", "kylian mbappe", "admin-id", "admin-id", updatedAt.Add(-time.Hour), updatedAt.Add(-time.Hour)),
+			}},
+			&fakePredictionRows{values: [][]any{
+				predictionValues("alias-new", "pool-id", "definition-id", domain.ScoringRuleGlobalTopScorer, "Mbappe", "mbappe", "Kylian Mbappe", "kylian mbappe", "admin-id", "admin-id", updatedAt, updatedAt),
+			}},
+		},
+	}
+	db := &fakePredictionQueryer{tx: tx}
+
+	aliases, err := NewPredictionRepository(db).ReplaceGlobalPredictionAliasesWithPointEvents(
+		context.Background(),
+		"pool-id",
+		"definition-id",
+		"kylian mbappe",
+		[]domain.GlobalPredictionAlias{
+			{
+				PoolID:       "pool-id",
+				DefinitionID: "definition-id",
+				Code:         domain.ScoringRuleGlobalTopScorer,
+				AliasText:    "Mbappe",
+				AliasKey:     "mbappe",
+				TargetText:   "Kylian Mbappe",
+				TargetKey:    "kylian mbappe",
+				CreatedBy:    "admin-id",
+				UpdatedBy:    "admin-id",
+				CreatedAt:    updatedAt,
+				UpdatedAt:    updatedAt,
+			},
+		},
+		"admin-id",
+		[]domain.PointEvent{
+			{UserID: "user-id", GlobalPredictionID: "global-prediction-id", RuleCode: domain.ScoringRuleGlobalTopScorer, Points: 4, Explanation: "Prediccion global acertada: Goleador", CreatedAt: updatedAt},
+		},
+	)
+	if err != nil {
+		t.Fatalf("ReplaceGlobalPredictionAliasesWithPointEvents returned error: %v", err)
+	}
+	if len(aliases) != 1 || aliases[0].AliasText != "Mbappe" {
+		t.Fatalf("ReplaceGlobalPredictionAliasesWithPointEvents returned aliases = %#v", aliases)
+	}
+	if !db.begun || !tx.committed || tx.rolledBack {
+		t.Fatalf("transaction state begin/commit/rollback = %v/%v/%v", db.begun, tx.committed, tx.rolledBack)
+	}
+	if len(tx.queries) != 2 ||
+		!strings.Contains(tx.queries[0], "FROM global_prediction_aliases") ||
+		!strings.Contains(tx.queries[1], "FROM global_prediction_aliases") {
+		t.Fatalf("alias queries = %#v", tx.queries)
+	}
+	if len(tx.execQueries) != 7 ||
+		!strings.Contains(tx.execQueries[0], "pg_advisory_xact_lock") ||
+		!strings.Contains(tx.execQueries[1], "FROM global_predictions") ||
+		!strings.Contains(tx.execQueries[2], "INSERT INTO audit_logs") ||
+		!strings.Contains(tx.execQueries[3], "DELETE FROM global_prediction_aliases") ||
+		!strings.Contains(tx.execQueries[4], "INSERT INTO global_prediction_aliases") ||
+		!strings.Contains(tx.execQueries[5], "DELETE FROM point_events") ||
+		!strings.Contains(tx.execQueries[6], "INSERT INTO point_events") {
+		t.Fatalf("exec queries = %#v", tx.execQueries)
+	}
+	auditArgs := tx.execArgsHistory[2]
+	previousAliases, ok := auditArgs[4].([]string)
+	if !ok || len(previousAliases) != 1 || previousAliases[0] != "Empappe" {
+		t.Fatalf("audit previous aliases = %#v", auditArgs[4])
+	}
+	currentAliases, ok := auditArgs[5].([]string)
+	if !ok || len(currentAliases) != 1 || currentAliases[0] != "Mbappe" {
+		t.Fatalf("audit current aliases = %#v", auditArgs[5])
+	}
+}
+
 func TestPredictionRepositoryEnsurePredictionSnapshotCreatesEntries(t *testing.T) {
 	generatedAt := time.Date(2026, time.June, 11, 18, 0, 0, 0, time.UTC)
 	predictedAt := generatedAt.Add(-time.Hour)

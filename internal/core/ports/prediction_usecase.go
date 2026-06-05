@@ -119,6 +119,13 @@ type SaveGlobalPredictionResultInput struct {
 	RangeMax       *int
 }
 
+type UpdateGlobalPredictionAliasesInput struct {
+	PoolID         string
+	UserID         string
+	DefinitionCode string
+	AliasValues    []string
+}
+
 type PredictionUseCase interface {
 	SaveMatchPrediction(ctx context.Context, input SaveMatchPredictionInput) (domain.Prediction, error)
 	SaveMatchResult(ctx context.Context, input SaveMatchResultInput) (domain.MatchResult, error)
@@ -135,6 +142,8 @@ type PredictionUseCase interface {
 	SaveGlobalPrediction(ctx context.Context, input SaveGlobalPredictionInput) (domain.GlobalPrediction, error)
 	ListGlobalPredictionResults(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionResult, error)
 	SaveGlobalPredictionResult(ctx context.Context, input SaveGlobalPredictionResultInput) (domain.GlobalPredictionResult, error)
+	GetGlobalPredictionAnswerSummary(ctx context.Context, poolID string, userID string, definitionCode string) (domain.GlobalPredictionAnswerSummary, error)
+	UpdateGlobalPredictionAliases(ctx context.Context, input UpdateGlobalPredictionAliasesInput) (domain.GlobalPredictionAnswerSummary, error)
 	GetGlobalPredictionPrizePreview(ctx context.Context, poolID string, userID string) (domain.GlobalPredictionPrizePreview, error)
 	GeneratePredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error)
 	GetPredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error)

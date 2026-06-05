@@ -281,6 +281,45 @@ type GlobalPredictionResult struct {
 	UpdatedAt    time.Time
 }
 
+type GlobalPredictionAlias struct {
+	ID           string
+	PoolID       string
+	DefinitionID string
+	Code         string
+	AliasText    string
+	AliasKey     string
+	TargetText   string
+	TargetKey    string
+	CreatedBy    string
+	UpdatedBy    string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+type GlobalPredictionAnswerSummary struct {
+	PoolID                string
+	DefinitionID          string
+	Code                  string
+	Label                 string
+	ValueType             GlobalPredictionValueType
+	ResultRecorded        bool
+	ResultValueText       string
+	ResultNormalizedValue string
+	Answers               []GlobalPredictionAnswerGroup
+}
+
+type GlobalPredictionAnswerGroup struct {
+	ValueText             string
+	NormalizedValue       string
+	PredictionCount       int
+	Approved              bool
+	AliasID               string
+	TargetValueText       string
+	TargetNormalizedValue string
+	UpdatedBy             string
+	UpdatedAt             time.Time
+}
+
 func DefaultGlobalPredictionDefinitions(poolID string, now time.Time) []GlobalPredictionDefinition {
 	return DefaultGlobalPredictionDefinitionsForSport(poolID, GlobalPredictionSportFootball, now)
 }
