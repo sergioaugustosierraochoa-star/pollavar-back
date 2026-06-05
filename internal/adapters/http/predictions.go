@@ -563,6 +563,8 @@ func writePredictionError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "match_not_found")
 	case errors.Is(err, domain.ErrUserNotFound):
 		writeError(w, http.StatusNotFound, "user_not_found")
+	case errors.Is(err, domain.ErrPredictionSettingsLocked):
+		writeError(w, http.StatusConflict, "prediction_settings_locked")
 	case errors.Is(err, domain.ErrPredictionClosed):
 		writeError(w, http.StatusConflict, "prediction_closed")
 	case errors.Is(err, domain.ErrPredictionStillOpen):

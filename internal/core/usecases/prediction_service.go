@@ -270,9 +270,17 @@ func (s PredictionService) UpdateGlobalPredictionDefinitions(ctx context.Context
 		return nil, domain.ErrForbidden
 	}
 
+	currentDefinitions, err := s.globalPredictionDefinitions(ctx, pool, false)
+	if err != nil {
+		return nil, err
+	}
+
 	now := s.now().UTC()
 	definitions, err := normalizeGlobalPredictionDefinitionInputs(pool.ID, input.Definitions, now)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.ensureGlobalDefinitionValueTypeChangesAllowed(ctx, pool.ID, currentDefinitions, definitions); err != nil {
 		return nil, err
 	}
 
@@ -371,6 +379,10 @@ func (s PredictionService) SaveGlobalPredictionResult(ctx context.Context, input
 	}
 
 	recordedAt := s.now().UTC()
+	if definition.ClosesAt == nil || recordedAt.Before(definition.ClosesAt.UTC()) {
+		return domain.GlobalPredictionResult{}, domain.ErrPredictionStillOpen
+	}
+
 	result, err := buildGlobalPredictionResult(pool.ID, userID, definition, input, recordedAt)
 	if err != nil {
 		return domain.GlobalPredictionResult{}, err
@@ -981,6 +993,45 @@ func normalizeGlobalPredictionDefinitionInputs(poolID string, inputs []ports.Glo
 	return definitions, nil
 }
 
+func (s PredictionService) ensureGlobalDefinitionValueTypeChangesAllowed(ctx context.Context, poolID string, currentDefinitions []domain.GlobalPredictionDefinition, nextDefinitions []domain.GlobalPredictionDefinition) error {
+	currentByCode := make(map[string]domain.GlobalPredictionDefinition, len(currentDefinitions))
+	for _, definition := range currentDefinitions {
+		currentByCode[normalizeGlobalPredictionCode(definition.Code)] = definition
+	}
+
+	var resultsByDefinitionID map[string]struct{}
+	for _, nextDefinition := range nextDefinitions {
+		currentDefinition, exists := currentByCode[normalizeGlobalPredictionCode(nextDefinition.Code)]
+		if !exists || currentDefinition.ID == "" || currentDefinition.ValueType == nextDefinition.ValueType {
+			continue
+		}
+
+		predictions, err := s.predictions.ListGlobalPredictionsByPoolDefinition(ctx, poolID, currentDefinition.ID)
+		if err != nil {
+			return err
+		}
+		if len(predictions) > 0 {
+			return domain.ErrPredictionSettingsLocked
+		}
+
+		if resultsByDefinitionID == nil {
+			results, err := s.predictions.ListGlobalPredictionResults(ctx, poolID)
+			if err != nil {
+				return err
+			}
+			resultsByDefinitionID = make(map[string]struct{}, len(results))
+			for _, result := range results {
+				resultsByDefinitionID[result.DefinitionID] = struct{}{}
+			}
+		}
+		if _, hasResult := resultsByDefinitionID[currentDefinition.ID]; hasResult {
+			return domain.ErrPredictionSettingsLocked
+		}
+	}
+
+	return nil
+}
+
 func buildGlobalPrediction(poolID string, userID string, definition domain.GlobalPredictionDefinition, input ports.SaveGlobalPredictionInput, now time.Time) (domain.GlobalPrediction, error) {
 	value, err := normalizedGlobalPredictionValue(definition.ValueType, input.ValueText, input.ValueNumber, input.RangeMin, input.RangeMax)
 	if err != nil {
@@ -1096,7 +1147,7 @@ func globalPredictionMatches(prediction domain.GlobalPrediction, result domain.G
 
 	switch prediction.ValueType {
 	case domain.GlobalPredictionValueTypeTeam, domain.GlobalPredictionValueTypePlayer, domain.GlobalPredictionValueTypeText:
-		return strings.EqualFold(strings.TrimSpace(prediction.ValueText), strings.TrimSpace(result.ValueText))
+		return comparableGlobalText(prediction.ValueText) == comparableGlobalText(result.ValueText)
 	case domain.GlobalPredictionValueTypeNumber:
 		return prediction.ValueNumber != nil && result.ValueNumber != nil && *prediction.ValueNumber == *result.ValueNumber
 	case domain.GlobalPredictionValueTypeNumberRange:
@@ -1104,6 +1155,33 @@ func globalPredictionMatches(prediction domain.GlobalPrediction, result domain.G
 	default:
 		return false
 	}
+}
+
+func comparableGlobalText(value string) string {
+	var builder strings.Builder
+	for _, currentRune := range strings.ToLower(strings.TrimSpace(value)) {
+		switch currentRune {
+		case 'á', 'à', 'ä', 'â', 'ã':
+			builder.WriteRune('a')
+		case 'é', 'è', 'ë', 'ê':
+			builder.WriteRune('e')
+		case 'í', 'ì', 'ï', 'î':
+			builder.WriteRune('i')
+		case 'ó', 'ò', 'ö', 'ô', 'õ':
+			builder.WriteRune('o')
+		case 'ú', 'ù', 'ü', 'û':
+			builder.WriteRune('u')
+		case 'ñ':
+			builder.WriteRune('n')
+		case 'ç':
+			builder.WriteRune('c')
+		default:
+			if (currentRune >= 'a' && currentRune <= 'z') || (currentRune >= '0' && currentRune <= '9') {
+				builder.WriteRune(currentRune)
+			}
+		}
+	}
+	return builder.String()
 }
 
 func normalizeGlobalPredictionCode(code string) string {

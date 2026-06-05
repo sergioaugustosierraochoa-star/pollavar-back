@@ -1314,6 +1314,7 @@ func TestWritePredictionError(t *testing.T) {
 		{err: domain.ErrPoolNotFound, status: http.StatusNotFound, code: "pool_not_found"},
 		{err: domain.ErrMatchNotFound, status: http.StatusNotFound, code: "match_not_found"},
 		{err: domain.ErrUserNotFound, status: http.StatusNotFound, code: "user_not_found"},
+		{err: domain.ErrPredictionSettingsLocked, status: http.StatusConflict, code: "prediction_settings_locked"},
 		{err: domain.ErrPredictionClosed, status: http.StatusConflict, code: "prediction_closed"},
 		{err: domain.ErrPredictionStillOpen, status: http.StatusConflict, code: "prediction_open"},
 		{err: errors.New("other"), status: http.StatusInternalServerError, code: "internal_error"},

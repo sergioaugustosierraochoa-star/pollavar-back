@@ -758,8 +758,99 @@ func TestPredictionServiceSaveGlobalPredictionCreatesDefaultDefinitions(t *testi
 	}
 }
 
+func TestPredictionServiceUpdateGlobalPredictionDefinitionsRejectsTypeChangeWithActivity(t *testing.T) {
+	now := time.Date(2026, time.June, 10, 12, 0, 0, 0, time.UTC)
+	definition := domain.GlobalPredictionDefinition{
+		ID:        "definition-id",
+		PoolID:    "pool-id",
+		Code:      domain.ScoringRuleGlobalChampion,
+		Label:     "Campeon",
+		ValueType: domain.GlobalPredictionValueTypeTeam,
+		Enabled:   true,
+		Points:    10,
+	}
+
+	tests := []struct {
+		name           string
+		predictions    []domain.GlobalPrediction
+		results        []domain.GlobalPredictionResult
+		wantResultLoad bool
+	}{
+		{
+			name: "prediction exists",
+			predictions: []domain.GlobalPrediction{
+				{ID: "prediction-id", PoolID: "pool-id", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalChampion, ValueType: domain.GlobalPredictionValueTypeTeam, ValueText: "team-mexico"},
+			},
+		},
+		{
+			name:        "result exists",
+			predictions: []domain.GlobalPrediction{},
+			results: []domain.GlobalPredictionResult{
+				{ID: "result-id", PoolID: "pool-id", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalChampion, ValueType: domain.GlobalPredictionValueTypeTeam, ValueText: "team-mexico"},
+			},
+			wantResultLoad: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			service := NewPredictionService(predictionPoolRepositoryStub{
+				get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+					if id != "pool-id" || userID != "admin-id" {
+						t.Fatalf("GetByIDForUser = %q/%q, want pool-id/admin-id", id, userID)
+					}
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+				},
+			}, predictionRepositoryStub{
+				listGlobalDefs: func(_ context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
+					if poolID != "pool-id" {
+						t.Fatalf("ListGlobalPredictionDefinitions pool = %q, want pool-id", poolID)
+					}
+					return []domain.GlobalPredictionDefinition{definition}, nil
+				},
+				listGlobalPredictionsByDefinition: func(_ context.Context, poolID string, definitionID string) ([]domain.GlobalPrediction, error) {
+					if poolID != "pool-id" || definitionID != "definition-id" {
+						t.Fatalf("ListGlobalPredictionsByPoolDefinition = %q/%q, want pool-id/definition-id", poolID, definitionID)
+					}
+					return tt.predictions, nil
+				},
+				listGlobalResults: func(_ context.Context, poolID string) ([]domain.GlobalPredictionResult, error) {
+					if !tt.wantResultLoad {
+						t.Fatalf("ListGlobalPredictionResults should not be called")
+					}
+					if poolID != "pool-id" {
+						t.Fatalf("ListGlobalPredictionResults pool = %q, want pool-id", poolID)
+					}
+					return tt.results, nil
+				},
+			})
+			service.now = func() time.Time { return now }
+
+			_, err := service.UpdateGlobalPredictionDefinitions(context.Background(), ports.UpdateGlobalPredictionDefinitionsInput{
+				PoolID: "pool-id",
+				UserID: "admin-id",
+				Definitions: []ports.GlobalPredictionDefinitionInput{
+					{
+						Code:          domain.ScoringRuleGlobalChampion,
+						Label:         "Campeon",
+						ValueType:     string(domain.GlobalPredictionValueTypeNumber),
+						Enabled:       true,
+						PointsEnabled: true,
+						Points:        10,
+						SortOrder:     10,
+					},
+				},
+			})
+			if !errors.Is(err, domain.ErrPredictionSettingsLocked) {
+				t.Fatalf("err = %v, want ErrPredictionSettingsLocked", err)
+			}
+		})
+	}
+}
+
 func TestPredictionServiceSaveGlobalPredictionResultScoresRange(t *testing.T) {
 	now := time.Date(2026, time.July, 20, 23, 0, 0, 0, time.UTC)
+	closeAt := now.Add(-time.Hour)
 	rangeMin := 120
 	rangeMax := 140
 	wrongRangeMin := 141
@@ -774,6 +865,7 @@ func TestPredictionServiceSaveGlobalPredictionResultScoresRange(t *testing.T) {
 		Enabled:       true,
 		PointsEnabled: true,
 		Points:        5,
+		ClosesAt:      &closeAt,
 	}
 	var savedResult domain.GlobalPredictionResult
 	var savedEvents []domain.PointEvent
@@ -871,6 +963,81 @@ func TestPredictionServiceSaveGlobalPredictionResultRejectsDisabledDefinition(t 
 	})
 	if !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("err = %v, want ErrInvalidInput", err)
+	}
+}
+
+func TestPredictionServiceSaveGlobalPredictionResultRejectsOpenDefinition(t *testing.T) {
+	now := time.Date(2026, time.July, 20, 23, 0, 0, 0, time.UTC)
+	futureCloseAt := now.Add(time.Hour)
+	resultNumber := 128
+
+	tests := []struct {
+		name     string
+		closesAt *time.Time
+	}{
+		{name: "without close", closesAt: nil},
+		{name: "before close", closesAt: &futureCloseAt},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			definition := domain.GlobalPredictionDefinition{
+				ID:            "definition-id",
+				PoolID:        "pool-id",
+				Code:          domain.ScoringRuleGlobalYellowRange,
+				Label:         "Total amarillas por rango",
+				ValueType:     domain.GlobalPredictionValueTypeNumberRange,
+				Enabled:       true,
+				PointsEnabled: true,
+				Points:        5,
+				ClosesAt:      tt.closesAt,
+			}
+			service := NewPredictionService(predictionPoolRepositoryStub{
+				get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+					if id != "pool-id" || userID != "admin-id" {
+						t.Fatalf("GetByIDForUser = %q/%q, want pool-id/admin-id", id, userID)
+					}
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+				},
+			}, predictionRepositoryStub{
+				listGlobalDefs: func(_ context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
+					if poolID != "pool-id" {
+						t.Fatalf("ListGlobalPredictionDefinitions pool = %q, want pool-id", poolID)
+					}
+					return []domain.GlobalPredictionDefinition{definition}, nil
+				},
+			})
+			service.now = func() time.Time { return now }
+
+			_, err := service.SaveGlobalPredictionResult(context.Background(), ports.SaveGlobalPredictionResultInput{
+				PoolID:         "pool-id",
+				UserID:         "admin-id",
+				DefinitionCode: domain.ScoringRuleGlobalYellowRange,
+				ValueNumber:    &resultNumber,
+			})
+			if !errors.Is(err, domain.ErrPredictionStillOpen) {
+				t.Fatalf("err = %v, want ErrPredictionStillOpen", err)
+			}
+		})
+	}
+}
+
+func TestGlobalPredictionMatchesNormalizesText(t *testing.T) {
+	if !globalPredictionMatches(
+		domain.GlobalPrediction{
+			DefinitionID: "definition-id",
+			Code:         domain.ScoringRuleGlobalChampion,
+			ValueType:    domain.GlobalPredictionValueTypeTeam,
+			ValueText:    " Mexico ",
+		},
+		domain.GlobalPredictionResult{
+			DefinitionID: "definition-id",
+			Code:         domain.ScoringRuleGlobalChampion,
+			ValueType:    domain.GlobalPredictionValueTypeTeam,
+			ValueText:    "México",
+		},
+	) {
+		t.Fatalf("globalPredictionMatches should normalize accents, spaces and case")
 	}
 }
 
