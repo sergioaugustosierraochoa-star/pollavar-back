@@ -54,6 +54,7 @@ func (a *API) routes() {
 	a.mux.HandleFunc("GET /api/v1/pools/{id}/prizes/preview", a.getPrizePreview)
 	a.mux.HandleFunc("GET /api/v1/pools/{id}/scoring-rules", a.listScoringRules)
 	a.mux.HandleFunc("PUT /api/v1/pools/{id}/scoring-rules", a.updateScoringRules)
+	a.mux.HandleFunc("PUT /api/v1/pools/{id}/prediction-settings", a.updatePredictionSettings)
 	a.mux.HandleFunc("GET /api/v1/pools/{id}/matches/{match_id}/prediction-snapshot", a.getPredictionSnapshot)
 	a.mux.HandleFunc("GET /api/v1/pools/{id}/matches/{match_id}/prediction-snapshot.csv", a.downloadPredictionSnapshotCSV)
 	a.mux.HandleFunc("POST /api/v1/pools/{id}/matches/{match_id}/prediction-snapshot", a.generatePredictionSnapshot)

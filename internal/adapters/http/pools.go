@@ -33,6 +33,11 @@ type updateScoringRulesRequest struct {
 	Rules []scoringRuleRequest `json:"rules"`
 }
 
+type updatePredictionSettingsRequest struct {
+	PredictionMode         string `json:"prediction_mode"`
+	MatchResultScoringMode string `json:"match_result_scoring_mode"`
+}
+
 type prizeRuleRequest struct {
 	Position    *int     `json:"position"`
 	Percentage  *float64 `json:"percentage"`
@@ -265,6 +270,34 @@ func (a *API) updateScoringRules(w http.ResponseWriter, req *http.Request) {
 	})
 }
 
+func (a *API) updatePredictionSettings(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload updatePredictionSettingsRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	pool, err := a.pools.UpdatePoolPredictionSettings(req.Context(), ports.UpdatePredictionSettingsInput{
+		PoolID:                 req.PathValue("id"),
+		UserID:                 user.ID,
+		PredictionMode:         payload.PredictionMode,
+		MatchResultScoringMode: payload.MatchResultScoringMode,
+	})
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapPool(pool),
+	})
+}
+
 func (a *API) listPrizeRules(w http.ResponseWriter, req *http.Request) {
 	user, ok := a.authenticatedUser(w, req)
 	if !ok {
@@ -401,6 +434,8 @@ func writePoolError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "pool_not_found")
 	case errors.Is(err, domain.ErrUserNotFound):
 		writeError(w, http.StatusNotFound, "user_not_found")
+	case errors.Is(err, domain.ErrPredictionSettingsLocked):
+		writeError(w, http.StatusConflict, "prediction_settings_locked")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error")
 	}

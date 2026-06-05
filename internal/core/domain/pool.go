@@ -116,6 +116,10 @@ func (p Pool) CanManageScoringRules() bool {
 	return p.IsPoolAdmin()
 }
 
+func (p Pool) CanManagePredictionSettings() bool {
+	return p.IsPoolAdmin()
+}
+
 type ScoringRule struct {
 	Code    string
 	Points  int

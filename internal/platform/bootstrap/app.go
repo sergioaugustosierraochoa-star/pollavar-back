@@ -33,7 +33,7 @@ func NewApp(ctx context.Context, cfg config.Config) (App, error) {
 
 	authService := usecases.NewAuthService(userRepository, sessionRepository, passwordHasher)
 	tournamentService := usecases.NewTournamentService(tournamentRepository)
-	poolService := usecases.NewPoolService(poolRepository, tournamentRepository)
+	poolService := usecases.NewPoolServiceWithPredictionActivity(poolRepository, tournamentRepository, predictionRepository)
 	predictionService := usecases.NewPredictionService(poolRepository, predictionRepository)
 
 	return App{

@@ -191,6 +191,40 @@ func TestPredictionRepositoryListMatchResultsErrors(t *testing.T) {
 	}
 }
 
+func TestPredictionRepositoryHasPoolPredictionActivityMapsExists(t *testing.T) {
+	db := &fakePredictionQueryer{row: fakePredictionRow{values: []any{true}}}
+
+	hasActivity, err := NewPredictionRepository(db).HasPoolPredictionActivity(context.Background(), " pool-id ")
+	if err != nil {
+		t.Fatalf("HasPoolPredictionActivity returned error: %v", err)
+	}
+
+	if !hasActivity {
+		t.Fatal("HasPoolPredictionActivity = false, want true")
+	}
+	if !strings.Contains(db.rowQuery, "SELECT EXISTS") ||
+		!strings.Contains(db.rowQuery, "FROM predictions") ||
+		!strings.Contains(db.rowQuery, "FROM standing_predictions") ||
+		!strings.Contains(db.rowQuery, "FROM match_results") ||
+		!strings.Contains(db.rowQuery, "FROM prediction_snapshots") ||
+		!strings.Contains(db.rowQuery, "FROM point_events") {
+		t.Fatalf("HasPoolPredictionActivity query = %q", db.rowQuery)
+	}
+	if len(db.rowArgs) != 1 || db.rowArgs[0] != "pool-id" {
+		t.Fatalf("HasPoolPredictionActivity args = %#v, want pool-id", db.rowArgs)
+	}
+}
+
+func TestPredictionRepositoryHasPoolPredictionActivityErrors(t *testing.T) {
+	queryErr := errors.New("query failed")
+	db := &fakePredictionQueryer{row: fakePredictionRow{err: queryErr}}
+
+	_, err := NewPredictionRepository(db).HasPoolPredictionActivity(context.Background(), "pool-id")
+	if !errors.Is(err, queryErr) {
+		t.Fatalf("err = %v, want %v", err, queryErr)
+	}
+}
+
 func TestPredictionRepositoryListMatchResultAuditLogsMapsRows(t *testing.T) {
 	createdAt := time.Date(2026, time.June, 11, 22, 30, 0, 0, time.UTC)
 	rows := &fakePredictionRows{values: [][]any{

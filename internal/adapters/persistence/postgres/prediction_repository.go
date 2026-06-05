@@ -85,6 +85,16 @@ func (r PredictionRepository) ListMatchResults(ctx context.Context, poolID strin
 	return results, nil
 }
 
+func (r PredictionRepository) HasPoolPredictionActivity(ctx context.Context, poolID string) (bool, error) {
+	var hasActivity bool
+	err := r.db.QueryRow(ctx, poolPredictionActivityQuery, strings.TrimSpace(poolID)).Scan(&hasActivity)
+	if err != nil {
+		return false, err
+	}
+
+	return hasActivity, nil
+}
+
 func (r PredictionRepository) ListMatchResultAuditLogs(ctx context.Context, poolID string, matchID string) ([]domain.MatchResultAuditLog, error) {
 	rows, err := r.db.Query(ctx, matchResultAuditLogsByMatchQuery, poolID, matchID)
 	if err != nil {
@@ -1100,6 +1110,20 @@ FROM match_results mr
 JOIN matches m ON m.id = mr.match_id
 WHERE mr.pool_id = $1
 ORDER BY m.match_number NULLS LAST, m.starts_at NULLS LAST, m.id
+`
+
+const poolPredictionActivityQuery = `
+SELECT EXISTS (
+    SELECT 1 FROM predictions WHERE pool_id = $1
+    UNION ALL
+    SELECT 1 FROM standing_predictions WHERE pool_id = $1
+    UNION ALL
+    SELECT 1 FROM match_results WHERE pool_id = $1
+    UNION ALL
+    SELECT 1 FROM prediction_snapshots WHERE pool_id = $1
+    UNION ALL
+    SELECT 1 FROM point_events WHERE pool_id = $1
+)
 `
 
 const matchResultAuditLogsByMatchQuery = `

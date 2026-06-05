@@ -62,17 +62,18 @@ func (s tournamentUseCaseStub) GetTournament(ctx context.Context, slug string) (
 }
 
 type poolUseCaseStub struct {
-	create        func(context.Context, ports.CreatePoolInput) (domain.Pool, error)
-	list          func(context.Context, string) ([]domain.Pool, error)
-	get           func(context.Context, string, string) (domain.Pool, error)
-	join          func(context.Context, ports.JoinPoolInput) (domain.Pool, error)
-	listScoring   func(context.Context, string, string) ([]domain.ScoringRule, error)
-	updateScoring func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error)
-	listPrizes    func(context.Context, string, string) ([]domain.PrizeRule, error)
-	updatePrizes  func(context.Context, ports.UpdatePrizeRulesInput) ([]domain.PrizeRule, error)
-	prizePreview  func(context.Context, string, string) (domain.PrizePreview, error)
-	listPayments  func(context.Context, string, string) (domain.PaymentCollection, error)
-	upsertPayment func(context.Context, ports.UpsertPoolPaymentInput) (domain.Payment, error)
+	create         func(context.Context, ports.CreatePoolInput) (domain.Pool, error)
+	list           func(context.Context, string) ([]domain.Pool, error)
+	get            func(context.Context, string, string) (domain.Pool, error)
+	join           func(context.Context, ports.JoinPoolInput) (domain.Pool, error)
+	listScoring    func(context.Context, string, string) ([]domain.ScoringRule, error)
+	updateScoring  func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error)
+	updateSettings func(context.Context, ports.UpdatePredictionSettingsInput) (domain.Pool, error)
+	listPrizes     func(context.Context, string, string) ([]domain.PrizeRule, error)
+	updatePrizes   func(context.Context, ports.UpdatePrizeRulesInput) ([]domain.PrizeRule, error)
+	prizePreview   func(context.Context, string, string) (domain.PrizePreview, error)
+	listPayments   func(context.Context, string, string) (domain.PaymentCollection, error)
+	upsertPayment  func(context.Context, ports.UpsertPoolPaymentInput) (domain.Payment, error)
 }
 
 func (s poolUseCaseStub) CreatePool(ctx context.Context, input ports.CreatePoolInput) (domain.Pool, error) {
@@ -115,6 +116,13 @@ func (s poolUseCaseStub) UpdatePoolScoringRules(ctx context.Context, input ports
 		return nil, errors.New("unexpected update scoring rules")
 	}
 	return s.updateScoring(ctx, input)
+}
+
+func (s poolUseCaseStub) UpdatePoolPredictionSettings(ctx context.Context, input ports.UpdatePredictionSettingsInput) (domain.Pool, error) {
+	if s.updateSettings == nil {
+		return domain.Pool{}, errors.New("unexpected update prediction settings")
+	}
+	return s.updateSettings(ctx, input)
 }
 
 func (s poolUseCaseStub) ListPoolPrizeRules(ctx context.Context, poolID string, userID string) ([]domain.PrizeRule, error) {
@@ -264,6 +272,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var listScoringPoolID string
 	var listScoringUserID string
 	var updateScoringInput ports.UpdateScoringRulesInput
+	var updatePredictionSettingsInput ports.UpdatePredictionSettingsInput
 	var listPrizesPoolID string
 	var listPrizesUserID string
 	var updatePrizesInput ports.UpdatePrizeRulesInput
@@ -347,6 +356,13 @@ func TestAPISuccessRoutes(t *testing.T) {
 		updateScoring: func(_ context.Context, input ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error) {
 			updateScoringInput = input
 			return testScoringRules(), nil
+		},
+		updateSettings: func(_ context.Context, input ports.UpdatePredictionSettingsInput) (domain.Pool, error) {
+			updatePredictionSettingsInput = input
+			pool := testPool(now)
+			pool.PredictionMode = domain.PredictionModeOutcome
+			pool.MatchResultScoringMode = domain.MatchResultScoringModeCumulative
+			return pool, nil
 		},
 		listPrizes: func(_ context.Context, poolID string, userID string) ([]domain.PrizeRule, error) {
 			listPrizesPoolID = poolID
@@ -453,6 +469,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/prizes/preview", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/scoring-rules", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score","points":7,"enabled":true},{"code":"match_result","points":2,"enabled":false}]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/prediction-settings", `{"prediction_mode":"outcome","match_result_scoring_mode":"cumulative"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertCSVStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot.csv", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -502,6 +519,12 @@ func TestAPISuccessRoutes(t *testing.T) {
 	}
 	if updateScoringInput.Rules[1].Code != "match_result" || updateScoringInput.Rules[1].Points != 2 || updateScoringInput.Rules[1].Enabled {
 		t.Fatalf("update scoring second rule not forwarded: %#v", updateScoringInput.Rules)
+	}
+	if updatePredictionSettingsInput.PoolID != "pool-id" ||
+		updatePredictionSettingsInput.UserID != "user-id" ||
+		updatePredictionSettingsInput.PredictionMode != "outcome" ||
+		updatePredictionSettingsInput.MatchResultScoringMode != "cumulative" {
+		t.Fatalf("update prediction settings input not forwarded: %#v", updatePredictionSettingsInput)
 	}
 	if listPrizesPoolID != "pool-id" || listPrizesUserID != "user-id" {
 		t.Fatalf("list prize rules input = %q/%q, want pool-id/user-id", listPrizesPoolID, listPrizesUserID)
@@ -807,6 +830,9 @@ func TestAPIErrorRoutes(t *testing.T) {
 		updateScoring: func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error) {
 			return nil, domain.ErrPoolNotFound
 		},
+		updateSettings: func(context.Context, ports.UpdatePredictionSettingsInput) (domain.Pool, error) {
+			return domain.Pool{}, domain.ErrPoolNotFound
+		},
 		listPrizes: func(context.Context, string, string) ([]domain.PrizeRule, error) {
 			return nil, domain.ErrPoolNotFound
 		},
@@ -871,6 +897,7 @@ func TestAPIErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/prizes/preview", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/scoring-rules", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score","points":7}]}`, nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/prediction-settings", `{"prediction_mode":"outcome","match_result_scoring_mode":"cumulative"}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot.csv", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", nil, http.StatusUnauthorized)
@@ -923,6 +950,9 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 		},
 		updateScoring: func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error) {
 			return nil, domain.ErrPoolNotFound
+		},
+		updateSettings: func(context.Context, ports.UpdatePredictionSettingsInput) (domain.Pool, error) {
+			return domain.Pool{}, domain.ErrPoolNotFound
 		},
 		listPrizes: func(context.Context, string, string) ([]domain.PrizeRule, error) {
 			return nil, domain.ErrPoolNotFound
@@ -1001,6 +1031,8 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", "{", headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score"}]}`, headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score","points":7}]}`, headers, http.StatusNotFound)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/prediction-settings", "{", headers, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/prediction-settings", `{"prediction_mode":"outcome","match_result_scoring_mode":"cumulative"}`, headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot.csv", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", headers, http.StatusNotFound)
@@ -1055,6 +1087,7 @@ func TestWritePoolError(t *testing.T) {
 		{err: domain.ErrTournamentNotFound, status: http.StatusNotFound, code: "tournament_not_found"},
 		{err: domain.ErrPoolNotFound, status: http.StatusNotFound, code: "pool_not_found"},
 		{err: domain.ErrUserNotFound, status: http.StatusNotFound, code: "user_not_found"},
+		{err: domain.ErrPredictionSettingsLocked, status: http.StatusConflict, code: "prediction_settings_locked"},
 		{err: errors.New("other"), status: http.StatusInternalServerError, code: "internal_error"},
 	}
 

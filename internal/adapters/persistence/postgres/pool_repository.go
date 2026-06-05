@@ -162,6 +162,24 @@ func (r PoolRepository) ReplaceScoringRules(ctx context.Context, poolID string, 
 	return updatedRules, nil
 }
 
+func (r PoolRepository) UpdatePredictionSettings(ctx context.Context, poolID string, predictionMode domain.PredictionMode, matchResultScoringMode domain.MatchResultScoringMode, updatedAt time.Time) error {
+	var updatedID string
+	err := r.db.QueryRow(ctx, updatePredictionSettingsQuery,
+		strings.TrimSpace(poolID),
+		string(predictionMode),
+		string(matchResultScoringMode),
+		updatedAt,
+	).Scan(&updatedID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrPoolNotFound
+		}
+		return err
+	}
+
+	return nil
+}
+
 func (r PoolRepository) ListPrizeRules(ctx context.Context, poolID string) ([]domain.PrizeRule, error) {
 	rows, err := r.db.Query(ctx, listPrizeRulesQuery, strings.TrimSpace(poolID))
 	if err != nil {
@@ -663,6 +681,16 @@ ORDER BY CASE code
     WHEN 'group_position_exact' THEN 3
     ELSE 99
 END, code
+`
+
+const updatePredictionSettingsQuery = `
+UPDATE pools
+SET
+    prediction_mode = $2,
+    match_result_scoring_mode = $3,
+    updated_at = $4
+WHERE id = $1
+RETURNING id::text
 `
 
 const listPrizeRulesQuery = `

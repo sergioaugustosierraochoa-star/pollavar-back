@@ -18,6 +18,7 @@ type poolRepositoryStub struct {
 	join           func(context.Context, string, string, time.Time) (domain.Pool, error)
 	listScoring    func(context.Context, string) ([]domain.ScoringRule, error)
 	replaceScoring func(context.Context, string, []domain.ScoringRule) ([]domain.ScoringRule, error)
+	updateSettings func(context.Context, string, domain.PredictionMode, domain.MatchResultScoringMode, time.Time) error
 	listPrizes     func(context.Context, string) ([]domain.PrizeRule, error)
 	replacePrizes  func(context.Context, string, []domain.PrizeRule) ([]domain.PrizeRule, error)
 	listPayments   func(context.Context, string) ([]domain.Payment, error)
@@ -28,6 +29,14 @@ type failingInviteReader struct{}
 
 func (failingInviteReader) Read(_ []byte) (int, error) {
 	return 0, errors.New("random failed")
+}
+
+type predictionActivityReaderStub struct {
+	hasActivity func(context.Context, string) (bool, error)
+}
+
+func (s predictionActivityReaderStub) HasPoolPredictionActivity(ctx context.Context, poolID string) (bool, error) {
+	return s.hasActivity(ctx, poolID)
 }
 
 func (s poolRepositoryStub) Create(ctx context.Context, pool domain.Pool, owner domain.PoolParticipant) (domain.Pool, error) {
@@ -52,6 +61,10 @@ func (s poolRepositoryStub) ListScoringRules(ctx context.Context, poolID string)
 
 func (s poolRepositoryStub) ReplaceScoringRules(ctx context.Context, poolID string, rules []domain.ScoringRule) ([]domain.ScoringRule, error) {
 	return s.replaceScoring(ctx, poolID, rules)
+}
+
+func (s poolRepositoryStub) UpdatePredictionSettings(ctx context.Context, poolID string, predictionMode domain.PredictionMode, matchResultScoringMode domain.MatchResultScoringMode, updatedAt time.Time) error {
+	return s.updateSettings(ctx, poolID, predictionMode, matchResultScoringMode, updatedAt)
 }
 
 func (s poolRepositoryStub) ListPrizeRules(ctx context.Context, poolID string) ([]domain.PrizeRule, error) {
@@ -657,6 +670,238 @@ func TestPoolServiceUpdatePoolScoringRulesErrors(t *testing.T) {
 			_, err := tt.service.UpdatePoolScoringRules(context.Background(), tt.input)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("UpdatePoolScoringRules error = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPoolServiceUpdatePoolPredictionSettings(t *testing.T) {
+	now := time.Date(2026, time.June, 4, 12, 0, 0, 0, time.UTC)
+	var updatedPoolID string
+	var updatedPredictionMode domain.PredictionMode
+	var updatedScoringMode domain.MatchResultScoringMode
+	var updatedAt time.Time
+	getCalls := 0
+	activityChecks := 0
+	service := NewPoolServiceWithPredictionActivity(poolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "admin-id" {
+				t.Fatalf("UpdatePoolPredictionSettings did not trim inputs: %q %q", id, userID)
+			}
+			getCalls++
+			return domain.Pool{
+				ID:                     id,
+				CurrentUserRole:        domain.PoolParticipantRoleAdmin,
+				PredictionMode:         updatedPredictionMode,
+				MatchResultScoringMode: updatedScoringMode,
+			}, nil
+		},
+		updateSettings: func(_ context.Context, poolID string, predictionMode domain.PredictionMode, matchResultScoringMode domain.MatchResultScoringMode, value time.Time) error {
+			updatedPoolID = poolID
+			updatedPredictionMode = predictionMode
+			updatedScoringMode = matchResultScoringMode
+			updatedAt = value
+			return nil
+		},
+	}, tournamentRepositoryStub{}, predictionActivityReaderStub{
+		hasActivity: func(_ context.Context, poolID string) (bool, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("HasPoolPredictionActivity poolID = %q, want pool-id", poolID)
+			}
+			activityChecks++
+			return false, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	pool, err := service.UpdatePoolPredictionSettings(context.Background(), ports.UpdatePredictionSettingsInput{
+		PoolID:                 " pool-id ",
+		UserID:                 " admin-id ",
+		PredictionMode:         " outcome ",
+		MatchResultScoringMode: " cumulative ",
+	})
+	if err != nil {
+		t.Fatalf("UpdatePoolPredictionSettings returned error: %v", err)
+	}
+	if updatedPoolID != "pool-id" || updatedPredictionMode != domain.PredictionModeOutcome || updatedScoringMode != domain.MatchResultScoringModeCumulative {
+		t.Fatalf("UpdatePredictionSettings input = %q/%q/%q", updatedPoolID, updatedPredictionMode, updatedScoringMode)
+	}
+	if !updatedAt.Equal(now) {
+		t.Fatalf("UpdatePredictionSettings updatedAt = %v, want %v", updatedAt, now)
+	}
+	if getCalls != 2 {
+		t.Fatalf("GetByIDForUser calls = %d, want 2", getCalls)
+	}
+	if activityChecks != 1 {
+		t.Fatalf("HasPoolPredictionActivity calls = %d, want 1", activityChecks)
+	}
+	if pool.PredictionMode != domain.PredictionModeOutcome || pool.MatchResultScoringMode != domain.MatchResultScoringModeCumulative {
+		t.Fatalf("UpdatePoolPredictionSettings returned pool = %#v", pool)
+	}
+}
+
+func TestPoolServiceUpdatePoolPredictionSettingsAllowsNoopWhenActivityExists(t *testing.T) {
+	var checkedActivity bool
+	var updated bool
+	service := NewPoolServiceWithPredictionActivity(poolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{
+				ID:                     "pool-id",
+				CurrentUserRole:        domain.PoolParticipantRoleAdmin,
+				PredictionMode:         domain.PredictionModeOutcome,
+				MatchResultScoringMode: domain.MatchResultScoringModeCumulative,
+			}, nil
+		},
+		updateSettings: func(context.Context, string, domain.PredictionMode, domain.MatchResultScoringMode, time.Time) error {
+			updated = true
+			return nil
+		},
+	}, tournamentRepositoryStub{}, predictionActivityReaderStub{
+		hasActivity: func(context.Context, string) (bool, error) {
+			checkedActivity = true
+			return true, nil
+		},
+	})
+
+	pool, err := service.UpdatePoolPredictionSettings(context.Background(), ports.UpdatePredictionSettingsInput{
+		PoolID:                 "pool-id",
+		UserID:                 "admin-id",
+		PredictionMode:         string(domain.PredictionModeOutcome),
+		MatchResultScoringMode: string(domain.MatchResultScoringModeCumulative),
+	})
+	if err != nil {
+		t.Fatalf("UpdatePoolPredictionSettings returned error: %v", err)
+	}
+	if pool.PredictionMode != domain.PredictionModeOutcome || pool.MatchResultScoringMode != domain.MatchResultScoringModeCumulative {
+		t.Fatalf("UpdatePoolPredictionSettings returned pool = %#v", pool)
+	}
+	if checkedActivity {
+		t.Fatalf("UpdatePoolPredictionSettings should not check activity for noop")
+	}
+	if updated {
+		t.Fatalf("UpdatePoolPredictionSettings should not persist noop")
+	}
+}
+
+func TestPoolServiceUpdatePoolPredictionSettingsErrors(t *testing.T) {
+	repositoryErr := errors.New("repository failed")
+	activityErr := errors.New("activity failed")
+	validInput := ports.UpdatePredictionSettingsInput{
+		PoolID:                 "pool-id",
+		UserID:                 "admin-id",
+		PredictionMode:         string(domain.PredictionModeOutcome),
+		MatchResultScoringMode: string(domain.MatchResultScoringModeCumulative),
+	}
+	tests := []struct {
+		name    string
+		service PoolService
+		input   ports.UpdatePredictionSettingsInput
+		wantErr error
+	}{
+		{
+			name:    "blank input",
+			service: NewPoolService(poolRepositoryStub{}, tournamentRepositoryStub{}),
+			input:   ports.UpdatePredictionSettingsInput{},
+			wantErr: domain.ErrUnauthorized,
+		},
+		{
+			name: "not admin",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleParticipant}, nil
+				},
+			}, tournamentRepositoryStub{}),
+			input:   validInput,
+			wantErr: domain.ErrForbidden,
+		},
+		{
+			name: "invalid prediction mode",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+				},
+			}, tournamentRepositoryStub{}),
+			input: ports.UpdatePredictionSettingsInput{
+				PoolID:                 "pool-id",
+				UserID:                 "admin-id",
+				PredictionMode:         "goals",
+				MatchResultScoringMode: string(domain.MatchResultScoringModeCumulative),
+			},
+			wantErr: domain.ErrInvalidInput,
+		},
+		{
+			name: "invalid scoring mode",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+				},
+			}, tournamentRepositoryStub{}),
+			input: ports.UpdatePredictionSettingsInput{
+				PoolID:                 "pool-id",
+				UserID:                 "admin-id",
+				PredictionMode:         string(domain.PredictionModeOutcome),
+				MatchResultScoringMode: "both",
+			},
+			wantErr: domain.ErrInvalidInput,
+		},
+		{
+			name: "repository get",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{}, repositoryErr
+				},
+			}, tournamentRepositoryStub{}),
+			input:   validInput,
+			wantErr: repositoryErr,
+		},
+		{
+			name: "repository update",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+				},
+				updateSettings: func(context.Context, string, domain.PredictionMode, domain.MatchResultScoringMode, time.Time) error {
+					return repositoryErr
+				},
+			}, tournamentRepositoryStub{}),
+			input:   validInput,
+			wantErr: repositoryErr,
+		},
+		{
+			name: "activity locked",
+			service: NewPoolServiceWithPredictionActivity(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+				},
+			}, tournamentRepositoryStub{}, predictionActivityReaderStub{
+				hasActivity: func(context.Context, string) (bool, error) {
+					return true, nil
+				},
+			}),
+			input:   validInput,
+			wantErr: domain.ErrPredictionSettingsLocked,
+		},
+		{
+			name: "activity error",
+			service: NewPoolServiceWithPredictionActivity(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+				},
+			}, tournamentRepositoryStub{}, predictionActivityReaderStub{
+				hasActivity: func(context.Context, string) (bool, error) {
+					return false, activityErr
+				},
+			}),
+			input:   validInput,
+			wantErr: activityErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.service.UpdatePoolPredictionSettings(context.Background(), tt.input)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("UpdatePoolPredictionSettings error = %v, want %v", err, tt.wantErr)
 			}
 		})
 	}

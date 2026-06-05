@@ -690,6 +690,77 @@ paths:
                 code: pool_not_found
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/prediction-settings:
+    put:
+      tags:
+        - Pools
+      summary: Actualiza el modo de pronostico y la estrategia de puntaje por resultado de una polla.
+      operationId: updatePoolPredictionSettings
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePredictionSettingsRequest"
+      responses:
+        "200":
+          description: Polla con configuracion de pronosticos actualizada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PoolEnvelope"
+        "400":
+          description: Solicitud invalida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: invalid_input
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "403":
+          description: Usuario autenticado sin permisos de administracion sobre la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: forbidden
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "409":
+          description: La polla ya tiene pronosticos, resultados o snapshots y la configuracion no puede cambiarse sin recalcular.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: prediction_settings_locked
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/matches/{match_id}/prediction-snapshot:
     get:
       tags:
@@ -1893,6 +1964,26 @@ components:
           minItems: 1
           items:
             $ref: "#/components/schemas/ScoringRuleInput"
+    UpdatePredictionSettingsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - prediction_mode
+        - match_result_scoring_mode
+      properties:
+        prediction_mode:
+          type: string
+          enum:
+            - score
+            - outcome
+            - score_with_outcome
+          example: outcome
+        match_result_scoring_mode:
+          type: string
+          enum:
+            - exclusive
+            - cumulative
+          example: cumulative
     ScoringRuleInput:
       type: object
       additionalProperties: false

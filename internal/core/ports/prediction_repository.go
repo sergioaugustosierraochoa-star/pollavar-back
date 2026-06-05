@@ -8,6 +8,7 @@ import (
 )
 
 type PredictionRepository interface {
+	PredictionActivityReader
 	GetMatch(ctx context.Context, tournamentID string, matchID string) (domain.Match, error)
 	ListMatches(ctx context.Context, tournamentID string) ([]domain.Match, error)
 	ListMatchResults(ctx context.Context, poolID string) ([]domain.MatchResult, error)

@@ -26,10 +26,11 @@ const (
 var inviteRandomReader io.Reader = rand.Reader
 
 type PoolService struct {
-	pools       ports.PoolRepository
-	tournaments ports.TournamentRepository
-	now         func() time.Time
-	inviteCode  func() (string, error)
+	pools              ports.PoolRepository
+	tournaments        ports.TournamentRepository
+	predictionActivity ports.PredictionActivityReader
+	now                func() time.Time
+	inviteCode         func() (string, error)
 }
 
 func NewPoolService(pools ports.PoolRepository, tournaments ports.TournamentRepository) PoolService {
@@ -39,6 +40,12 @@ func NewPoolService(pools ports.PoolRepository, tournaments ports.TournamentRepo
 		now:         time.Now,
 		inviteCode:  newInviteCode,
 	}
+}
+
+func NewPoolServiceWithPredictionActivity(pools ports.PoolRepository, tournaments ports.TournamentRepository, predictionActivity ports.PredictionActivityReader) PoolService {
+	service := NewPoolService(pools, tournaments)
+	service.predictionActivity = predictionActivity
+	return service
 }
 
 func (s PoolService) CreatePool(ctx context.Context, input ports.CreatePoolInput) (domain.Pool, error) {
@@ -180,6 +187,51 @@ func (s PoolService) UpdatePoolScoringRules(ctx context.Context, input ports.Upd
 	}
 
 	return s.pools.ReplaceScoringRules(ctx, pool.ID, rules)
+}
+
+func (s PoolService) UpdatePoolPredictionSettings(ctx context.Context, input ports.UpdatePredictionSettingsInput) (domain.Pool, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	if poolID == "" || userID == "" {
+		return domain.Pool{}, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return domain.Pool{}, err
+	}
+	if !pool.CanManagePredictionSettings() {
+		return domain.Pool{}, domain.ErrForbidden
+	}
+
+	predictionMode, err := normalizePredictionModeInput(input.PredictionMode)
+	if err != nil {
+		return domain.Pool{}, err
+	}
+	scoringMode, err := normalizeMatchResultScoringModeInput(input.MatchResultScoringMode)
+	if err != nil {
+		return domain.Pool{}, err
+	}
+
+	if pool.PredictionMode == predictionMode && pool.MatchResultScoringMode == scoringMode {
+		return pool, nil
+	}
+
+	if s.predictionActivity != nil {
+		hasActivity, err := s.predictionActivity.HasPoolPredictionActivity(ctx, pool.ID)
+		if err != nil {
+			return domain.Pool{}, err
+		}
+		if hasActivity {
+			return domain.Pool{}, domain.ErrPredictionSettingsLocked
+		}
+	}
+
+	if err := s.pools.UpdatePredictionSettings(ctx, pool.ID, predictionMode, scoringMode, s.now().UTC()); err != nil {
+		return domain.Pool{}, err
+	}
+
+	return s.pools.GetByIDForUser(ctx, pool.ID, userID)
 }
 
 func (s PoolService) ListPoolPrizeRules(ctx context.Context, poolID string, userID string) ([]domain.PrizeRule, error) {
@@ -549,6 +601,30 @@ func scoringRulesInDefaultOrder(rulesByCode map[string]domain.ScoringRule) []dom
 	}
 
 	return rules
+}
+
+func normalizePredictionModeInput(value string) (domain.PredictionMode, error) {
+	switch domain.PredictionMode(strings.TrimSpace(value)) {
+	case domain.PredictionModeScore:
+		return domain.PredictionModeScore, nil
+	case domain.PredictionModeOutcome:
+		return domain.PredictionModeOutcome, nil
+	case domain.PredictionModeScoreWithOutcome:
+		return domain.PredictionModeScoreWithOutcome, nil
+	default:
+		return "", domain.ErrInvalidInput
+	}
+}
+
+func normalizeMatchResultScoringModeInput(value string) (domain.MatchResultScoringMode, error) {
+	switch domain.MatchResultScoringMode(strings.TrimSpace(value)) {
+	case domain.MatchResultScoringModeExclusive:
+		return domain.MatchResultScoringModeExclusive, nil
+	case domain.MatchResultScoringModeCumulative:
+		return domain.MatchResultScoringModeCumulative, nil
+	default:
+		return "", domain.ErrInvalidInput
+	}
 }
 
 func isKnownScoringRule(code string) bool {

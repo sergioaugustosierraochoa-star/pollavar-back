@@ -248,6 +248,62 @@ func TestPoolRepositoryScoringRulesErrors(t *testing.T) {
 	}
 }
 
+func TestPoolRepositoryUpdatePredictionSettings(t *testing.T) {
+	now := time.Date(2026, time.June, 4, 12, 0, 0, 0, time.UTC)
+	db := &fakePoolQueryer{row: fakePoolRow{values: []any{"pool-id"}}}
+
+	err := NewPoolRepository(db).UpdatePredictionSettings(
+		context.Background(),
+		" pool-id ",
+		domain.PredictionModeOutcome,
+		domain.MatchResultScoringModeCumulative,
+		now,
+	)
+	if err != nil {
+		t.Fatalf("UpdatePredictionSettings returned error: %v", err)
+	}
+
+	if !strings.Contains(db.queryRow, "UPDATE pools") || !strings.Contains(db.queryRow, "prediction_mode") {
+		t.Fatalf("UpdatePredictionSettings query = %q, want pools update", db.queryRow)
+	}
+	if len(db.queryRowArgs) != 4 ||
+		db.queryRowArgs[0] != "pool-id" ||
+		db.queryRowArgs[1] != string(domain.PredictionModeOutcome) ||
+		db.queryRowArgs[2] != string(domain.MatchResultScoringModeCumulative) ||
+		db.queryRowArgs[3] != now {
+		t.Fatalf("UpdatePredictionSettings args = %#v", db.queryRowArgs)
+	}
+}
+
+func TestPoolRepositoryUpdatePredictionSettingsErrors(t *testing.T) {
+	queryErr := errors.New("query failed")
+	tests := []struct {
+		name    string
+		rowErr  error
+		wantErr error
+	}{
+		{name: "not found", rowErr: pgx.ErrNoRows, wantErr: domain.ErrPoolNotFound},
+		{name: "query", rowErr: queryErr, wantErr: queryErr},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := &fakePoolQueryer{row: fakePoolRow{err: tt.rowErr}}
+
+			err := NewPoolRepository(db).UpdatePredictionSettings(
+				context.Background(),
+				"pool-id",
+				domain.PredictionModeOutcome,
+				domain.MatchResultScoringModeCumulative,
+				time.Now(),
+			)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("UpdatePredictionSettings error = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestPoolRepositoryListPrizeRulesMapsRules(t *testing.T) {
 	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
 	db := &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{

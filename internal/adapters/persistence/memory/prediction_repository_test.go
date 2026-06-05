@@ -138,6 +138,97 @@ func TestPredictionRepositoryUpsertAndListByPoolUser(t *testing.T) {
 	}
 }
 
+func TestPredictionRepositoryHasPoolPredictionActivity(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name  string
+		setup func(*PredictionRepository) error
+		want  bool
+	}{
+		{name: "none", want: false},
+		{
+			name: "match prediction",
+			setup: func(repository *PredictionRepository) error {
+				_, err := repository.Upsert(context.Background(), domain.Prediction{
+					PoolID:    " pool-id ",
+					UserID:    "user-id",
+					MatchID:   "fifa-world-cup-2026-match-001",
+					HomeScore: 1,
+					AwayScore: 0,
+					CreatedAt: now,
+					UpdatedAt: now,
+				})
+				return err
+			},
+			want: true,
+		},
+		{
+			name: "standing prediction",
+			setup: func(repository *PredictionRepository) error {
+				_, err := repository.UpsertStanding(context.Background(), domain.StandingPrediction{
+					PoolID:    " pool-id ",
+					UserID:    "user-id",
+					GroupID:   "group-a",
+					TeamIDs:   []string{"team-mexico", "team-canada"},
+					CreatedAt: now,
+					UpdatedAt: now,
+				})
+				return err
+			},
+			want: true,
+		},
+		{
+			name: "match result",
+			setup: func(repository *PredictionRepository) error {
+				_, err := repository.SaveMatchResultWithPointEvents(context.Background(), " pool-id ", domain.MatchResult{
+					MatchID:      "fifa-world-cup-2026-match-001",
+					HomeScore:    1,
+					AwayScore:    0,
+					ResultStatus: "final",
+					RecordedAt:   now,
+				}, "admin-id", nil, "")
+				return err
+			},
+			want: true,
+		},
+		{
+			name: "prediction snapshot",
+			setup: func(repository *PredictionRepository) error {
+				_, err := repository.EnsurePredictionSnapshot(context.Background(), " pool-id ", " fifa-world-cup-2026-match-001 ", now, now, "checksum", nil)
+				return err
+			},
+			want: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repository := NewPredictionRepository()
+			if tt.setup != nil {
+				if err := tt.setup(repository); err != nil {
+					t.Fatalf("setup returned error: %v", err)
+				}
+			}
+
+			hasActivity, err := repository.HasPoolPredictionActivity(context.Background(), " pool-id ")
+			if err != nil {
+				t.Fatalf("HasPoolPredictionActivity returned error: %v", err)
+			}
+			if hasActivity != tt.want {
+				t.Fatalf("HasPoolPredictionActivity = %v, want %v", hasActivity, tt.want)
+			}
+
+			otherPoolActivity, err := repository.HasPoolPredictionActivity(context.Background(), "other-pool")
+			if err != nil {
+				t.Fatalf("HasPoolPredictionActivity other pool returned error: %v", err)
+			}
+			if otherPoolActivity {
+				t.Fatalf("HasPoolPredictionActivity should ignore activity from other pools")
+			}
+		})
+	}
+}
+
 func TestPredictionRepositoryUpsertAndListErrors(t *testing.T) {
 	repository := NewPredictionRepository()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -157,6 +248,9 @@ func TestPredictionRepositoryUpsertAndListErrors(t *testing.T) {
 	}
 	if _, err := repository.ListPointEventDetailsByPoolUser(ctx, "pool-id", "user-id"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ListPointEventDetailsByPoolUser context error = %v", err)
+	}
+	if _, err := repository.HasPoolPredictionActivity(ctx, "pool-id"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("HasPoolPredictionActivity context error = %v", err)
 	}
 	if _, err := repository.ListMatchResultAuditLogs(ctx, "pool-id", "match-id"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ListMatchResultAuditLogs context error = %v", err)

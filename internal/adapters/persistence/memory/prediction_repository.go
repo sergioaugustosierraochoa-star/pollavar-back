@@ -103,6 +103,44 @@ func (r *PredictionRepository) ListMatchResults(ctx context.Context, poolID stri
 	return slices.Clone(results), nil
 }
 
+func (r *PredictionRepository) HasPoolPredictionActivity(ctx context.Context, poolID string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	for _, prediction := range r.predictions {
+		if prediction.PoolID == normalizedPoolID {
+			return true, nil
+		}
+	}
+	for _, prediction := range r.standings {
+		if prediction.PoolID == normalizedPoolID {
+			return true, nil
+		}
+	}
+	for key := range r.results {
+		if strings.HasPrefix(key, matchResultKeyPrefix(normalizedPoolID)) {
+			return true, nil
+		}
+	}
+	for snapshotKey := range r.snapshots {
+		if strings.HasPrefix(snapshotKey, matchResultKeyPrefix(normalizedPoolID)) {
+			return true, nil
+		}
+	}
+	for _, event := range r.pointEvents {
+		if event.PoolID == normalizedPoolID {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
 func (r *PredictionRepository) ListMatchResultAuditLogs(ctx context.Context, poolID string, matchID string) ([]domain.MatchResultAuditLog, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

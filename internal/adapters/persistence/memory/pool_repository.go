@@ -188,6 +188,27 @@ func (r *PoolRepository) ReplaceScoringRules(ctx context.Context, poolID string,
 	return slices.Clone(pool.ScoringRules), nil
 }
 
+func (r *PoolRepository) UpdatePredictionSettings(ctx context.Context, poolID string, predictionMode domain.PredictionMode, matchResultScoringMode domain.MatchResultScoringMode, updatedAt time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	pool, exists := r.pools[strings.TrimSpace(poolID)]
+	if !exists {
+		return domain.ErrPoolNotFound
+	}
+
+	pool.PredictionMode = predictionMode
+	pool.MatchResultScoringMode = matchResultScoringMode
+	pool.UpdatedAt = updatedAt
+	r.pools[pool.ID] = clonePool(pool)
+
+	return nil
+}
+
 func (r *PoolRepository) ListPrizeRules(ctx context.Context, poolID string) ([]domain.PrizeRule, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

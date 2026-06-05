@@ -14,6 +14,7 @@ type PoolRepository interface {
 	JoinByInviteCode(ctx context.Context, inviteCode string, userID string, joinedAt time.Time) (domain.Pool, error)
 	ListScoringRules(ctx context.Context, poolID string) ([]domain.ScoringRule, error)
 	ReplaceScoringRules(ctx context.Context, poolID string, rules []domain.ScoringRule) ([]domain.ScoringRule, error)
+	UpdatePredictionSettings(ctx context.Context, poolID string, predictionMode domain.PredictionMode, matchResultScoringMode domain.MatchResultScoringMode, updatedAt time.Time) error
 	ListPrizeRules(ctx context.Context, poolID string) ([]domain.PrizeRule, error)
 	ReplacePrizeRules(ctx context.Context, poolID string, rules []domain.PrizeRule) ([]domain.PrizeRule, error)
 	ListPayments(ctx context.Context, poolID string) ([]domain.Payment, error)

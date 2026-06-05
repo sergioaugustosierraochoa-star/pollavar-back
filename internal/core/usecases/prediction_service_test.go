@@ -45,6 +45,10 @@ func (s predictionPoolRepositoryStub) ReplaceScoringRules(context.Context, strin
 	return nil, errors.New("unexpected replace scoring rules")
 }
 
+func (s predictionPoolRepositoryStub) UpdatePredictionSettings(context.Context, string, domain.PredictionMode, domain.MatchResultScoringMode, time.Time) error {
+	return errors.New("unexpected update prediction settings")
+}
+
 func (s predictionPoolRepositoryStub) ListPrizeRules(context.Context, string) ([]domain.PrizeRule, error) {
 	return nil, errors.New("unexpected list prize rules")
 }
@@ -77,6 +81,10 @@ type predictionRepositoryStub struct {
 	upsertStanding func(context.Context, domain.StandingPrediction) (domain.StandingPrediction, error)
 	listStandings  func(context.Context, string, string) ([]domain.StandingPrediction, error)
 	groupStandings func(context.Context, string, string) ([]domain.StandingPrediction, error)
+}
+
+func (s predictionRepositoryStub) HasPoolPredictionActivity(context.Context, string) (bool, error) {
+	return false, errors.New("unexpected prediction activity")
 }
 
 func (s predictionRepositoryStub) GetMatch(ctx context.Context, tournamentID string, matchID string) (domain.Match, error) {
