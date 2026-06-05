@@ -891,6 +891,125 @@ paths:
                 code: prediction_closed
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/global-prediction-templates:
+    get:
+      tags:
+        - Predictions
+      summary: Lista plantillas de predicciones globales sugeridas para una polla.
+      operationId: listGlobalPredictionTemplates
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Plantillas generales y especificas del deporte del torneo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GlobalPredictionTemplateListEnvelope"
+        "401":
+          description: Usuario no autenticado o fuera de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "403":
+          description: Usuario sin permiso para configurar predicciones globales.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: forbidden
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/global-prediction-templates/{template_code}:
+    put:
+      tags:
+        - Predictions
+      summary: Crea o actualiza una plantilla reutilizable del catalogo global.
+      operationId: saveGlobalPredictionTemplate
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla usada para validar permisos de administracion.
+          schema:
+            type: string
+          example: pool-id
+        - name: template_code
+          in: path
+          required: true
+          description: Codigo unico de la plantilla.
+          schema:
+            type: string
+          example: global_best_defense
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveGlobalPredictionTemplateRequest"
+      responses:
+        "200":
+          description: Plantilla creada o actualizada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GlobalPredictionTemplateEnvelope"
+        "400":
+          description: Payload invalido.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: invalid_input
+        "401":
+          description: Usuario no autenticado o fuera de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "403":
+          description: Usuario sin permiso para administrar el catalogo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: forbidden
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/global-prediction-definitions:
     get:
       tags:
@@ -2675,6 +2794,67 @@ components:
           minItems: 1
           items:
             $ref: "#/components/schemas/GlobalPredictionDefinitionInput"
+    SaveGlobalPredictionTemplateRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - label
+        - value_type
+        - sport
+        - category
+        - resolution_mode
+        - enabled
+        - points_enabled
+        - prize_enabled
+        - points
+        - sort_order
+        - default_enabled
+      properties:
+        label:
+          type: string
+          example: Valla menos vencida
+        value_type:
+          type: string
+          enum:
+            - team
+            - player
+            - text
+            - number
+            - number_range
+          example: team
+        sport:
+          type: string
+          example: football
+        category:
+          type: string
+          example: teams
+        resolution_mode:
+          type: string
+          enum:
+            - manual
+          example: manual
+        enabled:
+          type: boolean
+          example: true
+        points_enabled:
+          type: boolean
+          example: true
+        prize_enabled:
+          type: boolean
+          example: false
+        points:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 1000
+          example: 4
+        sort_order:
+          type: integer
+          format: int32
+          example: 65
+        default_enabled:
+          type: boolean
+          example: false
     GlobalPredictionDefinitionInput:
       type: object
       additionalProperties: false
@@ -2877,6 +3057,24 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/MatchUnderdogBonus"
+    GlobalPredictionTemplateListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/GlobalPredictionTemplate"
+    GlobalPredictionTemplateEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/GlobalPredictionTemplate"
     GlobalPredictionDefinitionListEnvelope:
       type: object
       additionalProperties: false
@@ -3371,10 +3569,12 @@ components:
         created_at:
           type: string
           format: date-time
+          nullable: true
           example: 2026-06-11T12:00:00Z
         updated_at:
           type: string
           format: date-time
+          nullable: true
           example: 2026-06-11T12:30:00Z
     PrizeRule:
       type: object
@@ -3816,6 +4016,85 @@ components:
           format: date-time
           nullable: true
           example: 2026-06-11T18:00:00Z
+        created_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T12:00:00Z
+        updated_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T12:30:00Z
+    GlobalPredictionTemplate:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - code
+        - label
+        - value_type
+        - sport
+        - category
+        - resolution_mode
+        - enabled
+        - points_enabled
+        - prize_enabled
+        - points
+        - sort_order
+        - default_enabled
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          example: template-id
+        code:
+          type: string
+          example: global_best_defense
+        label:
+          type: string
+          example: Valla menos vencida
+        value_type:
+          type: string
+          enum:
+            - team
+            - player
+            - text
+            - number
+            - number_range
+          example: team
+        sport:
+          type: string
+          example: football
+        category:
+          type: string
+          example: teams
+        resolution_mode:
+          type: string
+          enum:
+            - manual
+          example: manual
+        enabled:
+          type: boolean
+          example: true
+        points_enabled:
+          type: boolean
+          example: true
+        prize_enabled:
+          type: boolean
+          example: false
+        points:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 1000
+          example: 4
+        sort_order:
+          type: integer
+          format: int32
+          example: 65
+        default_enabled:
+          type: boolean
+          example: false
         created_at:
           type: string
           format: date-time

@@ -1,6 +1,10 @@
 package domain
 
-import "time"
+import (
+	"sort"
+	"strings"
+	"time"
+)
 
 type PredictionClosureStatus string
 type PredictionMatchStatusCode string
@@ -216,6 +220,32 @@ type GlobalPredictionDefinition struct {
 	UpdatedAt     time.Time
 }
 
+type GlobalPredictionTemplate struct {
+	ID             string
+	PoolID         string
+	Code           string
+	Label          string
+	ValueType      GlobalPredictionValueType
+	Sport          string
+	Category       string
+	ResolutionMode string
+	Enabled        bool
+	PointsEnabled  bool
+	PrizeEnabled   bool
+	Points         int
+	SortOrder      int
+	DefaultEnabled bool
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+const (
+	GlobalPredictionSportGeneral  = "general"
+	GlobalPredictionSportFootball = "football"
+
+	GlobalPredictionResolutionManual = "manual"
+)
+
 type GlobalPrediction struct {
 	ID           string
 	PoolID       string
@@ -248,18 +278,101 @@ type GlobalPredictionResult struct {
 }
 
 func DefaultGlobalPredictionDefinitions(poolID string, now time.Time) []GlobalPredictionDefinition {
-	return []GlobalPredictionDefinition{
-		{PoolID: poolID, Code: ScoringRuleGlobalChampion, Label: "Campeon", ValueType: GlobalPredictionValueTypeTeam, Enabled: true, PointsEnabled: true, Points: 10, SortOrder: 10, CreatedAt: now, UpdatedAt: now},
-		{PoolID: poolID, Code: ScoringRuleGlobalRunnerUp, Label: "Subcampeon", ValueType: GlobalPredictionValueTypeTeam, Enabled: true, PointsEnabled: true, Points: 8, SortOrder: 20, CreatedAt: now, UpdatedAt: now},
-		{PoolID: poolID, Code: ScoringRuleGlobalThirdPlace, Label: "Tercer puesto", ValueType: GlobalPredictionValueTypeTeam, Enabled: true, PointsEnabled: true, Points: 6, SortOrder: 30, CreatedAt: now, UpdatedAt: now},
-		{PoolID: poolID, Code: ScoringRuleGlobalFourthPlace, Label: "Cuarto puesto", ValueType: GlobalPredictionValueTypeTeam, Enabled: true, PointsEnabled: true, Points: 5, SortOrder: 40, CreatedAt: now, UpdatedAt: now},
-		{PoolID: poolID, Code: ScoringRuleGlobalTopScorer, Label: "Goleador", ValueType: GlobalPredictionValueTypePlayer, Enabled: true, PointsEnabled: true, Points: 4, SortOrder: 50, CreatedAt: now, UpdatedAt: now},
-		{PoolID: poolID, Code: ScoringRuleGlobalTopAssistant, Label: "Asistente", ValueType: GlobalPredictionValueTypePlayer, Enabled: true, PointsEnabled: true, Points: 3, SortOrder: 60, CreatedAt: now, UpdatedAt: now},
-		{PoolID: poolID, Code: ScoringRuleGlobalYellowExact, Label: "Total amarillas exacto", ValueType: GlobalPredictionValueTypeNumber, Enabled: true, PointsEnabled: true, Points: 10, SortOrder: 70, CreatedAt: now, UpdatedAt: now},
-		{PoolID: poolID, Code: ScoringRuleGlobalYellowRange, Label: "Total amarillas por rango", ValueType: GlobalPredictionValueTypeNumberRange, Enabled: true, PointsEnabled: true, Points: 5, SortOrder: 80, CreatedAt: now, UpdatedAt: now},
-		{PoolID: poolID, Code: ScoringRuleGlobalRedExact, Label: "Total rojas exacto", ValueType: GlobalPredictionValueTypeNumber, Enabled: true, PointsEnabled: true, Points: 8, SortOrder: 90, CreatedAt: now, UpdatedAt: now},
-		{PoolID: poolID, Code: ScoringRuleGlobalRedRange, Label: "Total rojas por rango", ValueType: GlobalPredictionValueTypeNumberRange, Enabled: true, PointsEnabled: true, Points: 4, SortOrder: 100, CreatedAt: now, UpdatedAt: now},
-		{PoolID: poolID, Code: ScoringRuleGlobalPenaltyExact, Label: "Penales cobrados exacto", ValueType: GlobalPredictionValueTypeNumber, Enabled: true, PointsEnabled: true, Points: 8, SortOrder: 110, CreatedAt: now, UpdatedAt: now},
-		{PoolID: poolID, Code: ScoringRuleGlobalPenaltyRange, Label: "Penales cobrados por rango", ValueType: GlobalPredictionValueTypeNumberRange, Enabled: true, PointsEnabled: true, Points: 4, SortOrder: 120, CreatedAt: now, UpdatedAt: now},
+	return DefaultGlobalPredictionDefinitionsForSport(poolID, GlobalPredictionSportFootball, now)
+}
+
+func DefaultGlobalPredictionDefinitionsForSport(poolID string, sport string, now time.Time) []GlobalPredictionDefinition {
+	templates := GlobalPredictionTemplatesForSport(sport)
+	definitions := make([]GlobalPredictionDefinition, 0, len(templates))
+	for _, template := range templates {
+		if !template.Enabled || !template.DefaultEnabled {
+			continue
+		}
+		definitions = append(definitions, GlobalPredictionDefinitionFromTemplate(poolID, template, now))
+	}
+
+	return definitions
+}
+
+func GlobalPredictionDefinitionFromTemplate(poolID string, template GlobalPredictionTemplate, now time.Time) GlobalPredictionDefinition {
+	return GlobalPredictionDefinition{
+		PoolID:        poolID,
+		Code:          template.Code,
+		Label:         template.Label,
+		ValueType:     template.ValueType,
+		Enabled:       true,
+		PointsEnabled: template.PointsEnabled,
+		PrizeEnabled:  template.PrizeEnabled,
+		Points:        template.Points,
+		SortOrder:     template.SortOrder,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+}
+
+func GlobalPredictionTemplatesForSport(sport string) []GlobalPredictionTemplate {
+	normalizedSport := normalizeGlobalPredictionSport(sport)
+	allTemplates := DefaultGlobalPredictionTemplates()
+	templates := make([]GlobalPredictionTemplate, 0, len(allTemplates))
+	for _, template := range allTemplates {
+		if template.Sport == GlobalPredictionSportGeneral || template.Sport == normalizedSport {
+			templates = append(templates, template)
+		}
+	}
+	sortGlobalPredictionTemplates(templates)
+
+	return templates
+}
+
+func DefaultGlobalPredictionTemplates() []GlobalPredictionTemplate {
+	templates := append(globalPredictionGeneralTemplates(), globalPredictionFootballTemplates()...)
+	for index := range templates {
+		if templates[index].ID == "" {
+			templates[index].ID = "builtin-" + templates[index].Code
+		}
+	}
+	sortGlobalPredictionTemplates(templates)
+
+	return templates
+}
+
+func sortGlobalPredictionTemplates(templates []GlobalPredictionTemplate) {
+	sort.Slice(templates, func(i int, j int) bool {
+		if templates[i].SortOrder != templates[j].SortOrder {
+			return templates[i].SortOrder < templates[j].SortOrder
+		}
+		return templates[i].Code < templates[j].Code
+	})
+}
+
+func globalPredictionGeneralTemplates() []GlobalPredictionTemplate {
+	return []GlobalPredictionTemplate{
+		{Code: ScoringRuleGlobalChampion, Label: "Campeon", ValueType: GlobalPredictionValueTypeTeam, Sport: GlobalPredictionSportGeneral, Category: "positions", ResolutionMode: GlobalPredictionResolutionManual, Enabled: true, PointsEnabled: true, Points: 10, SortOrder: 10, DefaultEnabled: true},
+		{Code: ScoringRuleGlobalRunnerUp, Label: "Subcampeon", ValueType: GlobalPredictionValueTypeTeam, Sport: GlobalPredictionSportGeneral, Category: "positions", ResolutionMode: GlobalPredictionResolutionManual, Enabled: true, PointsEnabled: true, Points: 8, SortOrder: 20, DefaultEnabled: true},
+		{Code: ScoringRuleGlobalThirdPlace, Label: "Tercer puesto", ValueType: GlobalPredictionValueTypeTeam, Sport: GlobalPredictionSportGeneral, Category: "positions", ResolutionMode: GlobalPredictionResolutionManual, Enabled: true, PointsEnabled: true, Points: 6, SortOrder: 30, DefaultEnabled: true},
+		{Code: ScoringRuleGlobalFourthPlace, Label: "Cuarto puesto", ValueType: GlobalPredictionValueTypeTeam, Sport: GlobalPredictionSportGeneral, Category: "positions", ResolutionMode: GlobalPredictionResolutionManual, Enabled: true, PointsEnabled: true, Points: 5, SortOrder: 40, DefaultEnabled: true},
+	}
+}
+
+func globalPredictionFootballTemplates() []GlobalPredictionTemplate {
+	return []GlobalPredictionTemplate{
+		{Code: ScoringRuleGlobalTopScorer, Label: "Goleador", ValueType: GlobalPredictionValueTypePlayer, Sport: GlobalPredictionSportFootball, Category: "players", ResolutionMode: GlobalPredictionResolutionManual, Enabled: true, PointsEnabled: true, Points: 4, SortOrder: 50, DefaultEnabled: true},
+		{Code: ScoringRuleGlobalTopAssistant, Label: "Asistente", ValueType: GlobalPredictionValueTypePlayer, Sport: GlobalPredictionSportFootball, Category: "players", ResolutionMode: GlobalPredictionResolutionManual, Enabled: true, PointsEnabled: true, Points: 3, SortOrder: 60, DefaultEnabled: true},
+		{Code: ScoringRuleGlobalBestDefense, Label: "Valla menos vencida", ValueType: GlobalPredictionValueTypeTeam, Sport: GlobalPredictionSportFootball, Category: "teams", ResolutionMode: GlobalPredictionResolutionManual, Enabled: true, PointsEnabled: true, Points: 4, SortOrder: 65, DefaultEnabled: false},
+		{Code: ScoringRuleGlobalYellowExact, Label: "Total amarillas exacto", ValueType: GlobalPredictionValueTypeNumber, Sport: GlobalPredictionSportFootball, Category: "discipline", ResolutionMode: GlobalPredictionResolutionManual, Enabled: true, PointsEnabled: true, Points: 10, SortOrder: 70, DefaultEnabled: true},
+		{Code: ScoringRuleGlobalYellowRange, Label: "Total amarillas por rango", ValueType: GlobalPredictionValueTypeNumberRange, Sport: GlobalPredictionSportFootball, Category: "discipline", ResolutionMode: GlobalPredictionResolutionManual, Enabled: true, PointsEnabled: true, Points: 5, SortOrder: 80, DefaultEnabled: true},
+		{Code: ScoringRuleGlobalRedExact, Label: "Total rojas exacto", ValueType: GlobalPredictionValueTypeNumber, Sport: GlobalPredictionSportFootball, Category: "discipline", ResolutionMode: GlobalPredictionResolutionManual, Enabled: true, PointsEnabled: true, Points: 8, SortOrder: 90, DefaultEnabled: true},
+		{Code: ScoringRuleGlobalRedRange, Label: "Total rojas por rango", ValueType: GlobalPredictionValueTypeNumberRange, Sport: GlobalPredictionSportFootball, Category: "discipline", ResolutionMode: GlobalPredictionResolutionManual, Enabled: true, PointsEnabled: true, Points: 4, SortOrder: 100, DefaultEnabled: true},
+		{Code: ScoringRuleGlobalPenaltyExact, Label: "Penales cobrados exacto", ValueType: GlobalPredictionValueTypeNumber, Sport: GlobalPredictionSportFootball, Category: "events", ResolutionMode: GlobalPredictionResolutionManual, Enabled: true, PointsEnabled: true, Points: 8, SortOrder: 110, DefaultEnabled: true},
+		{Code: ScoringRuleGlobalPenaltyRange, Label: "Penales cobrados por rango", ValueType: GlobalPredictionValueTypeNumberRange, Sport: GlobalPredictionSportFootball, Category: "events", ResolutionMode: GlobalPredictionResolutionManual, Enabled: true, PointsEnabled: true, Points: 4, SortOrder: 120, DefaultEnabled: true},
+	}
+}
+
+func normalizeGlobalPredictionSport(sport string) string {
+	switch strings.ToLower(strings.TrimSpace(sport)) {
+	case "football", "futbol", "soccer":
+		return GlobalPredictionSportFootball
+	default:
+		return GlobalPredictionSportGeneral
 	}
 }

@@ -15,6 +15,7 @@ type PredictionRepository struct {
 	mu                sync.RWMutex
 	predictions       map[string]domain.Prediction
 	standings         map[string]domain.StandingPrediction
+	globalTemplates   map[string]domain.GlobalPredictionTemplate
 	globalDefinitions map[string]domain.GlobalPredictionDefinition
 	globalPredictions map[string]domain.GlobalPrediction
 	globalResults     map[string]domain.GlobalPredictionResult
@@ -30,6 +31,7 @@ func NewPredictionRepository() *PredictionRepository {
 	repository := &PredictionRepository{
 		predictions:       make(map[string]domain.Prediction),
 		standings:         make(map[string]domain.StandingPrediction),
+		globalTemplates:   make(map[string]domain.GlobalPredictionTemplate),
 		globalDefinitions: make(map[string]domain.GlobalPredictionDefinition),
 		globalPredictions: make(map[string]domain.GlobalPrediction),
 		globalResults:     make(map[string]domain.GlobalPredictionResult),
@@ -240,6 +242,62 @@ func (r *PredictionRepository) UpsertMatchUnderdogBonus(ctx context.Context, bon
 	r.bonuses[key] = cloneMatchUnderdogBonus(bonus)
 
 	return cloneMatchUnderdogBonus(bonus), nil
+}
+
+func (r *PredictionRepository) ListGlobalPredictionTemplates(ctx context.Context, poolID string) ([]domain.GlobalPredictionTemplate, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	normalizedPoolID := strings.TrimSpace(poolID)
+	if normalizedPoolID == "" {
+		return nil, domain.ErrInvalidInput
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	templates := make([]domain.GlobalPredictionTemplate, 0, len(r.globalTemplates))
+	for _, template := range r.globalTemplates {
+		if template.PoolID == normalizedPoolID {
+			templates = append(templates, template)
+		}
+	}
+	sortGlobalPredictionTemplates(templates)
+
+	return templates, nil
+}
+
+func (r *PredictionRepository) UpsertGlobalPredictionTemplate(ctx context.Context, template domain.GlobalPredictionTemplate) (domain.GlobalPredictionTemplate, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.GlobalPredictionTemplate{}, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	template.PoolID = strings.TrimSpace(template.PoolID)
+	template.Code = strings.TrimSpace(template.Code)
+	template.Label = strings.TrimSpace(template.Label)
+	template.Sport = strings.TrimSpace(template.Sport)
+	template.Category = strings.TrimSpace(template.Category)
+	template.ResolutionMode = strings.TrimSpace(template.ResolutionMode)
+	if template.PoolID == "" || template.Code == "" || template.Label == "" || template.ValueType == "" || template.Sport == "" || template.Category == "" || template.ResolutionMode == "" {
+		return domain.GlobalPredictionTemplate{}, domain.ErrInvalidInput
+	}
+	key := globalPredictionTemplateKey(template.PoolID, template.Code)
+	if existing, exists := r.globalTemplates[key]; exists {
+		template.ID = existing.ID
+		template.CreatedAt = existing.CreatedAt
+	} else {
+		id, err := newID()
+		if err != nil {
+			return domain.GlobalPredictionTemplate{}, err
+		}
+		template.ID = id
+	}
+	r.globalTemplates[key] = template
+
+	return template, nil
 }
 
 func (r *PredictionRepository) ListGlobalPredictionDefinitions(ctx context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
@@ -910,6 +968,10 @@ func globalDefinitionKey(poolID string, code string) string {
 	return matchResultKeyPrefix(poolID) + strings.TrimSpace(code)
 }
 
+func globalPredictionTemplateKey(poolID string, code string) string {
+	return strings.TrimSpace(poolID) + ":" + strings.TrimSpace(code)
+}
+
 func globalPredictionKey(poolID string, userID string, definitionID string) string {
 	return predictionKeyPrefix(poolID, userID) + strings.TrimSpace(definitionID)
 }
@@ -933,6 +995,15 @@ func (r *PredictionRepository) listGlobalPredictionDefinitionsLocked(poolID stri
 	})
 
 	return definitions
+}
+
+func sortGlobalPredictionTemplates(templates []domain.GlobalPredictionTemplate) {
+	sort.Slice(templates, func(i int, j int) bool {
+		if templates[i].SortOrder != templates[j].SortOrder {
+			return templates[i].SortOrder < templates[j].SortOrder
+		}
+		return templates[i].Code < templates[j].Code
+	})
 }
 
 func sortGlobalPredictions(predictions []domain.GlobalPrediction) {

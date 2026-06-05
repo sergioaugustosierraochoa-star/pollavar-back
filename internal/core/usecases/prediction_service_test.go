@@ -15,6 +15,21 @@ type predictionPoolRepositoryStub struct {
 	listScoring func(context.Context, string) ([]domain.ScoringRule, error)
 }
 
+type predictionTournamentRepositoryStub struct {
+	list func(context.Context) ([]domain.Tournament, error)
+}
+
+func (s predictionTournamentRepositoryStub) List(ctx context.Context) ([]domain.Tournament, error) {
+	if s.list == nil {
+		return nil, errors.New("unexpected list tournaments")
+	}
+	return s.list(ctx)
+}
+
+func (s predictionTournamentRepositoryStub) GetBySlug(context.Context, string) (domain.Tournament, error) {
+	return domain.Tournament{}, errors.New("unexpected get tournament")
+}
+
 func (s predictionPoolRepositoryStub) Create(context.Context, domain.Pool, domain.PoolParticipant) (domain.Pool, error) {
 	return domain.Pool{}, errors.New("unexpected create")
 }
@@ -76,6 +91,8 @@ type predictionRepositoryStub struct {
 	auditLogs                         func(context.Context, string, string) ([]domain.MatchResultAuditLog, error)
 	listBonuses                       func(context.Context, string) ([]domain.MatchUnderdogBonus, error)
 	upsertBonus                       func(context.Context, domain.MatchUnderdogBonus) (domain.MatchUnderdogBonus, error)
+	listGlobalTemplates               func(context.Context, string) ([]domain.GlobalPredictionTemplate, error)
+	upsertGlobalTemplate              func(context.Context, domain.GlobalPredictionTemplate) (domain.GlobalPredictionTemplate, error)
 	listGlobalDefs                    func(context.Context, string) ([]domain.GlobalPredictionDefinition, error)
 	replaceGlobalDefs                 func(context.Context, string, []domain.GlobalPredictionDefinition) ([]domain.GlobalPredictionDefinition, error)
 	upsertGlobalPrediction            func(context.Context, domain.GlobalPrediction) (domain.GlobalPrediction, error)
@@ -140,6 +157,20 @@ func (s predictionRepositoryStub) UpsertMatchUnderdogBonus(ctx context.Context, 
 		return domain.MatchUnderdogBonus{}, errors.New("unexpected upsert match underdog bonus")
 	}
 	return s.upsertBonus(ctx, bonus)
+}
+
+func (s predictionRepositoryStub) ListGlobalPredictionTemplates(ctx context.Context, poolID string) ([]domain.GlobalPredictionTemplate, error) {
+	if s.listGlobalTemplates == nil {
+		return []domain.GlobalPredictionTemplate{}, nil
+	}
+	return s.listGlobalTemplates(ctx, poolID)
+}
+
+func (s predictionRepositoryStub) UpsertGlobalPredictionTemplate(ctx context.Context, template domain.GlobalPredictionTemplate) (domain.GlobalPredictionTemplate, error) {
+	if s.upsertGlobalTemplate == nil {
+		return domain.GlobalPredictionTemplate{}, errors.New("unexpected upsert global prediction template")
+	}
+	return s.upsertGlobalTemplate(ctx, template)
 }
 
 func (s predictionRepositoryStub) ListGlobalPredictionDefinitions(ctx context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
@@ -719,6 +750,12 @@ func TestPredictionServiceSaveGlobalPredictionCreatesDefaultDefinitions(t *testi
 			return domain.Pool{ID: "pool-id"}, nil
 		},
 	}, predictionRepositoryStub{
+		listGlobalTemplates: func(_ context.Context, poolID string) ([]domain.GlobalPredictionTemplate, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListGlobalPredictionTemplates pool = %q, want pool-id", poolID)
+			}
+			return nil, nil
+		},
 		replaceGlobalDefs: func(_ context.Context, poolID string, definitions []domain.GlobalPredictionDefinition) ([]domain.GlobalPredictionDefinition, error) {
 			if poolID != "pool-id" {
 				t.Fatalf("ReplaceGlobalPredictionDefinitions pool = %q, want pool-id", poolID)
@@ -755,6 +792,137 @@ func TestPredictionServiceSaveGlobalPredictionCreatesDefaultDefinitions(t *testi
 	}
 	if len(replacedDefaults) != 12 || replacedDefaults[0].Code != domain.ScoringRuleGlobalChampion || replacedDefaults[0].Points != 10 {
 		t.Fatalf("default definitions not created as expected: %#v", replacedDefaults)
+	}
+}
+
+func TestPredictionServiceListGlobalPredictionTemplatesUsesTournamentSport(t *testing.T) {
+	service := NewPredictionServiceWithTournaments(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "admin-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/admin-id", id, userID)
+			}
+			return domain.Pool{
+				ID:              "pool-id",
+				TournamentID:    "tournament-id",
+				CurrentUserRole: domain.PoolParticipantRoleAdmin,
+			}, nil
+		},
+	}, predictionRepositoryStub{}, predictionTournamentRepositoryStub{
+		list: func(context.Context) ([]domain.Tournament, error) {
+			return []domain.Tournament{
+				{ID: "tournament-id", Sport: "football"},
+			}, nil
+		},
+	})
+
+	templates, err := service.ListGlobalPredictionTemplates(context.Background(), " pool-id ", " admin-id ")
+	if err != nil {
+		t.Fatalf("ListGlobalPredictionTemplates returned error: %v", err)
+	}
+
+	if !globalPredictionTemplateExists(templates, domain.ScoringRuleGlobalChampion) {
+		t.Fatalf("expected general champion template: %#v", templates)
+	}
+	if !globalPredictionTemplateExists(templates, domain.ScoringRuleGlobalBestDefense) {
+		t.Fatalf("expected football best defense template: %#v", templates)
+	}
+}
+
+func TestPredictionServiceListGlobalPredictionTemplatesRequiresPoolAdmin(t *testing.T) {
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "user-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/user-id", id, userID)
+			}
+			return domain.Pool{
+				ID:              "pool-id",
+				CurrentUserRole: domain.PoolParticipantRoleParticipant,
+			}, nil
+		},
+	}, predictionRepositoryStub{})
+
+	_, err := service.ListGlobalPredictionTemplates(context.Background(), "pool-id", "user-id")
+	if !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("err = %v, want ErrForbidden", err)
+	}
+}
+
+func TestPredictionServiceSaveGlobalPredictionTemplatePersistsAdminTemplate(t *testing.T) {
+	now := time.Date(2026, time.June, 10, 12, 0, 0, 0, time.UTC)
+	var savedTemplate domain.GlobalPredictionTemplate
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "admin-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/admin-id", id, userID)
+			}
+			return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+		},
+	}, predictionRepositoryStub{
+		upsertGlobalTemplate: func(_ context.Context, template domain.GlobalPredictionTemplate) (domain.GlobalPredictionTemplate, error) {
+			savedTemplate = template
+			template.ID = "template-id"
+			return template, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	template, err := service.SaveGlobalPredictionTemplate(context.Background(), ports.GlobalPredictionTemplateInput{
+		PoolID:         " pool-id ",
+		UserID:         " admin-id ",
+		Code:           " Custom_Template ",
+		Label:          " Valla menos vencida ",
+		ValueType:      "team",
+		Sport:          " Football ",
+		Category:       " Teams ",
+		ResolutionMode: "manual",
+		Enabled:        true,
+		PointsEnabled:  true,
+		PrizeEnabled:   true,
+		Points:         4,
+		SortOrder:      65,
+		DefaultEnabled: false,
+	})
+	if err != nil {
+		t.Fatalf("SaveGlobalPredictionTemplate returned error: %v", err)
+	}
+
+	if template.ID != "template-id" ||
+		savedTemplate.Code != "custom_template" ||
+		savedTemplate.PoolID != "pool-id" ||
+		savedTemplate.Label != "Valla menos vencida" ||
+		savedTemplate.ValueType != domain.GlobalPredictionValueTypeTeam ||
+		savedTemplate.Sport != "football" ||
+		savedTemplate.Category != "teams" ||
+		savedTemplate.ResolutionMode != domain.GlobalPredictionResolutionManual ||
+		!savedTemplate.Enabled ||
+		!savedTemplate.PrizeEnabled ||
+		savedTemplate.Points != 4 ||
+		!savedTemplate.CreatedAt.Equal(now) ||
+		!savedTemplate.UpdatedAt.Equal(now) {
+		t.Fatalf("template not normalized or persisted: returned=%#v saved=%#v", template, savedTemplate)
+	}
+}
+
+func TestPredictionServiceSaveGlobalPredictionTemplateRequiresPoolAdmin(t *testing.T) {
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "user-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/user-id", id, userID)
+			}
+			return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleParticipant}, nil
+		},
+	}, predictionRepositoryStub{})
+
+	_, err := service.SaveGlobalPredictionTemplate(context.Background(), ports.GlobalPredictionTemplateInput{
+		PoolID:    "pool-id",
+		UserID:    "user-id",
+		Code:      "custom_template",
+		Label:     "Custom",
+		ValueType: "text",
+		Enabled:   true,
+	})
+	if !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("err = %v, want ErrForbidden", err)
 	}
 }
 
@@ -1039,6 +1207,16 @@ func TestGlobalPredictionMatchesNormalizesText(t *testing.T) {
 	) {
 		t.Fatalf("globalPredictionMatches should normalize accents, spaces and case")
 	}
+}
+
+func globalPredictionTemplateExists(templates []domain.GlobalPredictionTemplate, code string) bool {
+	for _, template := range templates {
+		if template.Code == code {
+			return true
+		}
+	}
+
+	return false
 }
 
 func TestPredictionServiceSaveMatchResultCalculatesPointEvents(t *testing.T) {

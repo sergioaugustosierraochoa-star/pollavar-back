@@ -56,6 +56,23 @@ type GlobalPredictionDefinitionInput struct {
 	ClosesAt      *time.Time
 }
 
+type GlobalPredictionTemplateInput struct {
+	PoolID         string
+	UserID         string
+	Code           string
+	Label          string
+	ValueType      string
+	Sport          string
+	Category       string
+	ResolutionMode string
+	Enabled        bool
+	PointsEnabled  bool
+	PrizeEnabled   bool
+	Points         int
+	SortOrder      int
+	DefaultEnabled bool
+}
+
 type UpdateGlobalPredictionDefinitionsInput struct {
 	PoolID      string
 	UserID      string
@@ -87,6 +104,8 @@ type PredictionUseCase interface {
 	SaveMatchResult(ctx context.Context, input SaveMatchResultInput) (domain.MatchResult, error)
 	ListMatchUnderdogBonuses(ctx context.Context, poolID string, userID string) ([]domain.MatchUnderdogBonus, error)
 	SaveMatchUnderdogBonus(ctx context.Context, input SaveMatchUnderdogBonusInput) (domain.MatchUnderdogBonus, error)
+	ListGlobalPredictionTemplates(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionTemplate, error)
+	SaveGlobalPredictionTemplate(ctx context.Context, input GlobalPredictionTemplateInput) (domain.GlobalPredictionTemplate, error)
 	ListGlobalPredictionDefinitions(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionDefinition, error)
 	UpdateGlobalPredictionDefinitions(ctx context.Context, input UpdateGlobalPredictionDefinitionsInput) ([]domain.GlobalPredictionDefinition, error)
 	ListUserGlobalPredictions(ctx context.Context, poolID string, userID string) ([]domain.GlobalPrediction, error)

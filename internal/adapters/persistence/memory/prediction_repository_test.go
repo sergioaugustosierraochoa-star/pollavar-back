@@ -526,6 +526,83 @@ func TestPredictionRepositoryEnsurePredictionSnapshot(t *testing.T) {
 	}
 }
 
+func TestPredictionRepositoryUpsertAndListGlobalPredictionTemplates(t *testing.T) {
+	repository := NewPredictionRepository()
+	createdAt := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	updatedAt := createdAt.Add(time.Hour)
+
+	created, err := repository.UpsertGlobalPredictionTemplate(context.Background(), domain.GlobalPredictionTemplate{
+		PoolID:         " pool-id ",
+		Code:           " global_best_defense ",
+		Label:          " Valla menos vencida ",
+		ValueType:      domain.GlobalPredictionValueTypeTeam,
+		Sport:          " football ",
+		Category:       " teams ",
+		ResolutionMode: " manual ",
+		Enabled:        true,
+		PointsEnabled:  true,
+		Points:         4,
+		SortOrder:      65,
+		CreatedAt:      createdAt,
+		UpdatedAt:      createdAt,
+	})
+	if err != nil {
+		t.Fatalf("UpsertGlobalPredictionTemplate create returned error: %v", err)
+	}
+	if created.ID == "" || created.PoolID != "pool-id" || created.Code != "global_best_defense" || !created.CreatedAt.Equal(createdAt) {
+		t.Fatalf("created template unexpected: %#v", created)
+	}
+
+	updated, err := repository.UpsertGlobalPredictionTemplate(context.Background(), domain.GlobalPredictionTemplate{
+		PoolID:         "pool-id",
+		Code:           "global_best_defense",
+		Label:          "Mejor defensa",
+		ValueType:      domain.GlobalPredictionValueTypeTeam,
+		Sport:          "football",
+		Category:       "teams",
+		ResolutionMode: "manual",
+		Enabled:        false,
+		PointsEnabled:  true,
+		Points:         6,
+		SortOrder:      70,
+		CreatedAt:      updatedAt,
+		UpdatedAt:      updatedAt,
+	})
+	if err != nil {
+		t.Fatalf("UpsertGlobalPredictionTemplate update returned error: %v", err)
+	}
+	if updated.ID != created.ID || !updated.CreatedAt.Equal(createdAt) || !updated.UpdatedAt.Equal(updatedAt) || updated.Enabled {
+		t.Fatalf("updated template should preserve identity and creation date, got %#v", updated)
+	}
+
+	_, err = repository.UpsertGlobalPredictionTemplate(context.Background(), domain.GlobalPredictionTemplate{
+		PoolID:         "other-pool",
+		Code:           "global_best_defense",
+		Label:          "Otra defensa",
+		ValueType:      domain.GlobalPredictionValueTypeTeam,
+		Sport:          "football",
+		Category:       "teams",
+		ResolutionMode: "manual",
+		Enabled:        true,
+		PointsEnabled:  true,
+		Points:         8,
+		SortOrder:      80,
+		CreatedAt:      updatedAt,
+		UpdatedAt:      updatedAt,
+	})
+	if err != nil {
+		t.Fatalf("UpsertGlobalPredictionTemplate other pool returned error: %v", err)
+	}
+
+	templates, err := repository.ListGlobalPredictionTemplates(context.Background(), "pool-id")
+	if err != nil {
+		t.Fatalf("ListGlobalPredictionTemplates returned error: %v", err)
+	}
+	if len(templates) != 1 || templates[0].Label != "Mejor defensa" || templates[0].Points != 6 {
+		t.Fatalf("ListGlobalPredictionTemplates returned unexpected templates: %#v", templates)
+	}
+}
+
 func TestPredictionRepositorySaveMatchResultWithPointEvents(t *testing.T) {
 	repository := NewPredictionRepository()
 	now := time.Date(2026, time.June, 11, 22, 0, 0, 0, time.UTC)

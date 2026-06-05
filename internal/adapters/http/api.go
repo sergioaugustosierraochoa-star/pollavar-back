@@ -61,6 +61,8 @@ func (a *API) routes() {
 	a.mux.HandleFunc("POST /api/v1/pools/{id}/matches/{match_id}/prediction-snapshot", a.generatePredictionSnapshot)
 	a.mux.HandleFunc("GET /api/v1/pools/{id}/underdog-bonuses", a.listMatchUnderdogBonuses)
 	a.mux.HandleFunc("PUT /api/v1/pools/{id}/underdog-bonuses/{match_id}", a.saveMatchUnderdogBonus)
+	a.mux.HandleFunc("GET /api/v1/pools/{id}/global-prediction-templates", a.listGlobalPredictionTemplates)
+	a.mux.HandleFunc("PUT /api/v1/pools/{id}/global-prediction-templates/{template_code}", a.saveGlobalPredictionTemplate)
 	a.mux.HandleFunc("GET /api/v1/pools/{id}/global-prediction-definitions", a.listGlobalPredictionDefinitions)
 	a.mux.HandleFunc("PUT /api/v1/pools/{id}/global-prediction-definitions", a.updateGlobalPredictionDefinitions)
 	a.mux.HandleFunc("GET /api/v1/pools/{id}/global-predictions", a.listGlobalPredictions)

@@ -441,6 +441,99 @@ func TestPredictionRepositoryUpsertMatchUnderdogBonusErrors(t *testing.T) {
 	}
 }
 
+func TestPredictionRepositoryListGlobalPredictionTemplatesMapsRows(t *testing.T) {
+	createdAt := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	updatedAt := createdAt.Add(time.Hour)
+	rows := &fakePredictionRows{values: [][]any{
+		{"template-id", "pool-id", "global_best_defense", "Valla menos vencida", string(domain.GlobalPredictionValueTypeTeam), "football", "teams", "manual", true, true, false, 4, 65, false, createdAt, updatedAt},
+	}}
+	db := &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: rows}}
+
+	templates, err := NewPredictionRepository(db).ListGlobalPredictionTemplates(context.Background(), " pool-id ")
+	if err != nil {
+		t.Fatalf("ListGlobalPredictionTemplates returned error: %v", err)
+	}
+
+	if !rows.closed {
+		t.Fatal("ListGlobalPredictionTemplates should close rows")
+	}
+	if !strings.Contains(db.query, "FROM global_prediction_templates") || !strings.Contains(db.query, "WHERE pool_id = $1") || len(db.args) != 1 || db.args[0] != "pool-id" {
+		t.Fatalf("ListGlobalPredictionTemplates query = %q", db.query)
+	}
+	if len(templates) != 1 ||
+		templates[0].ID != "template-id" ||
+		templates[0].PoolID != "pool-id" ||
+		templates[0].Code != "global_best_defense" ||
+		templates[0].ValueType != domain.GlobalPredictionValueTypeTeam ||
+		templates[0].Sport != "football" ||
+		templates[0].Category != "teams" ||
+		templates[0].ResolutionMode != "manual" ||
+		!templates[0].Enabled ||
+		!templates[0].PointsEnabled ||
+		templates[0].PrizeEnabled ||
+		templates[0].Points != 4 ||
+		templates[0].SortOrder != 65 ||
+		templates[0].DefaultEnabled ||
+		!templates[0].CreatedAt.Equal(createdAt) ||
+		!templates[0].UpdatedAt.Equal(updatedAt) {
+		t.Fatalf("ListGlobalPredictionTemplates returned unexpected templates: %#v", templates)
+	}
+}
+
+func TestPredictionRepositoryUpsertGlobalPredictionTemplateMapsRow(t *testing.T) {
+	createdAt := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	updatedAt := createdAt.Add(time.Hour)
+	db := &fakePredictionQueryer{
+		row: fakePredictionRow{values: []any{"template-id", "pool-id", "global_best_defense", "Valla menos vencida", string(domain.GlobalPredictionValueTypeTeam), "football", "teams", "manual", true, true, false, 4, 65, false, createdAt, updatedAt}},
+	}
+
+	template, err := NewPredictionRepository(db).UpsertGlobalPredictionTemplate(context.Background(), domain.GlobalPredictionTemplate{
+		PoolID:         " pool-id ",
+		Code:           " global_best_defense ",
+		Label:          " Valla menos vencida ",
+		ValueType:      domain.GlobalPredictionValueTypeTeam,
+		Sport:          " football ",
+		Category:       " teams ",
+		ResolutionMode: " manual ",
+		Enabled:        true,
+		PointsEnabled:  true,
+		PrizeEnabled:   false,
+		Points:         4,
+		SortOrder:      65,
+		DefaultEnabled: false,
+		CreatedAt:      createdAt,
+		UpdatedAt:      updatedAt,
+	})
+	if err != nil {
+		t.Fatalf("UpsertGlobalPredictionTemplate returned error: %v", err)
+	}
+
+	if !strings.Contains(db.rowQuery, "INSERT INTO global_prediction_templates") || !strings.Contains(db.rowQuery, "ON CONFLICT (pool_id, code)") {
+		t.Fatalf("UpsertGlobalPredictionTemplate query = %q", db.rowQuery)
+	}
+	if len(db.rowArgs) != 15 ||
+		db.rowArgs[0] != "pool-id" ||
+		db.rowArgs[1] != "global_best_defense" ||
+		db.rowArgs[2] != "Valla menos vencida" ||
+		db.rowArgs[3] != string(domain.GlobalPredictionValueTypeTeam) ||
+		db.rowArgs[4] != "football" ||
+		db.rowArgs[5] != "teams" ||
+		db.rowArgs[6] != "manual" ||
+		db.rowArgs[7] != true ||
+		db.rowArgs[8] != true ||
+		db.rowArgs[9] != false ||
+		db.rowArgs[10] != 4 ||
+		db.rowArgs[11] != 65 ||
+		db.rowArgs[12] != false ||
+		db.rowArgs[13] != createdAt ||
+		db.rowArgs[14] != updatedAt {
+		t.Fatalf("UpsertGlobalPredictionTemplate args = %#v", db.rowArgs)
+	}
+	if template.ID != "template-id" || template.PoolID != "pool-id" || template.Code != "global_best_defense" || template.Points != 4 {
+		t.Fatalf("UpsertGlobalPredictionTemplate returned unexpected template: %#v", template)
+	}
+}
+
 func TestPredictionRepositoryUpsertGlobalPredictionMapsRow(t *testing.T) {
 	createdAt := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
 	updatedAt := createdAt.Add(time.Hour)

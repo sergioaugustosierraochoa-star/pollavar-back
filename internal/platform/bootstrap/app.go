@@ -34,7 +34,7 @@ func NewApp(ctx context.Context, cfg config.Config) (App, error) {
 	authService := usecases.NewAuthService(userRepository, sessionRepository, passwordHasher)
 	tournamentService := usecases.NewTournamentService(tournamentRepository)
 	poolService := usecases.NewPoolServiceWithPredictionActivity(poolRepository, tournamentRepository, predictionRepository)
-	predictionService := usecases.NewPredictionService(poolRepository, predictionRepository)
+	predictionService := usecases.NewPredictionServiceWithTournaments(poolRepository, predictionRepository, tournamentRepository)
 
 	return App{
 		Handler: httpadapter.NewAPI(cfg, authService, tournamentService, poolService, predictionService),

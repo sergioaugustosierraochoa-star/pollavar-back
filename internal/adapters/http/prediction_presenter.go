@@ -119,6 +119,24 @@ type globalPredictionDefinitionResponse struct {
 	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
+type globalPredictionTemplateResponse struct {
+	ID             string     `json:"id"`
+	Code           string     `json:"code"`
+	Label          string     `json:"label"`
+	ValueType      string     `json:"value_type"`
+	Sport          string     `json:"sport"`
+	Category       string     `json:"category"`
+	ResolutionMode string     `json:"resolution_mode"`
+	Enabled        bool       `json:"enabled"`
+	PointsEnabled  bool       `json:"points_enabled"`
+	PrizeEnabled   bool       `json:"prize_enabled"`
+	Points         int        `json:"points"`
+	SortOrder      int        `json:"sort_order"`
+	DefaultEnabled bool       `json:"default_enabled"`
+	CreatedAt      *time.Time `json:"created_at"`
+	UpdatedAt      *time.Time `json:"updated_at"`
+}
+
 type globalPredictionResponse struct {
 	ID           string    `json:"id"`
 	PoolID       string    `json:"pool_id"`
@@ -228,6 +246,15 @@ func mapGlobalPredictionDefinitions(definitions []domain.GlobalPredictionDefinit
 	responses := make([]globalPredictionDefinitionResponse, 0, len(definitions))
 	for _, definition := range definitions {
 		responses = append(responses, mapGlobalPredictionDefinition(definition))
+	}
+
+	return responses
+}
+
+func mapGlobalPredictionTemplates(templates []domain.GlobalPredictionTemplate) []globalPredictionTemplateResponse {
+	responses := make([]globalPredictionTemplateResponse, 0, len(templates))
+	for _, template := range templates {
+		responses = append(responses, mapGlobalPredictionTemplate(template))
 	}
 
 	return responses
@@ -372,6 +399,33 @@ func mapPointEventDetail(detail domain.PointEventDetail) pointEventDetailRespons
 		Explanation:          detail.Explanation,
 		CreatedAt:            detail.CreatedAt,
 	}
+}
+
+func mapGlobalPredictionTemplate(template domain.GlobalPredictionTemplate) globalPredictionTemplateResponse {
+	return globalPredictionTemplateResponse{
+		ID:             template.ID,
+		Code:           template.Code,
+		Label:          template.Label,
+		ValueType:      string(template.ValueType),
+		Sport:          template.Sport,
+		Category:       template.Category,
+		ResolutionMode: template.ResolutionMode,
+		Enabled:        template.Enabled,
+		PointsEnabled:  template.PointsEnabled,
+		PrizeEnabled:   template.PrizeEnabled,
+		Points:         template.Points,
+		SortOrder:      template.SortOrder,
+		DefaultEnabled: template.DefaultEnabled,
+		CreatedAt:      nullableTime(template.CreatedAt),
+		UpdatedAt:      nullableTime(template.UpdatedAt),
+	}
+}
+
+func nullableTime(value time.Time) *time.Time {
+	if value.IsZero() {
+		return nil
+	}
+	return &value
 }
 
 func mapGlobalPredictionDefinition(definition domain.GlobalPredictionDefinition) globalPredictionDefinitionResponse {

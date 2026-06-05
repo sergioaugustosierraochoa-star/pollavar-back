@@ -25,6 +25,7 @@ const (
 	ScoringRuleGlobalRedRange     = "global_red_cards_range"
 	ScoringRuleGlobalPenaltyExact = "global_penalties_exact"
 	ScoringRuleGlobalPenaltyRange = "global_penalties_range"
+	ScoringRuleGlobalBestDefense  = "global_best_defense"
 )
 
 const PrizeRuleRanking = "ranking"

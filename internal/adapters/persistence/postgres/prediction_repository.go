@@ -152,6 +152,49 @@ func (r PredictionRepository) UpsertMatchUnderdogBonus(ctx context.Context, bonu
 	return savedBonus, nil
 }
 
+func (r PredictionRepository) ListGlobalPredictionTemplates(ctx context.Context, poolID string) ([]domain.GlobalPredictionTemplate, error) {
+	rows, err := r.db.Query(ctx, globalPredictionTemplatesQuery, strings.TrimSpace(poolID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	templates, err := scanGlobalPredictionTemplates(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return templates, nil
+}
+
+func (r PredictionRepository) UpsertGlobalPredictionTemplate(ctx context.Context, template domain.GlobalPredictionTemplate) (domain.GlobalPredictionTemplate, error) {
+	savedTemplate, err := scanGlobalPredictionTemplate(r.db.QueryRow(ctx, upsertGlobalPredictionTemplateQuery,
+		strings.TrimSpace(template.PoolID),
+		strings.TrimSpace(template.Code),
+		strings.TrimSpace(template.Label),
+		string(template.ValueType),
+		strings.TrimSpace(template.Sport),
+		strings.TrimSpace(template.Category),
+		strings.TrimSpace(template.ResolutionMode),
+		template.Enabled,
+		template.PointsEnabled,
+		template.PrizeEnabled,
+		template.Points,
+		template.SortOrder,
+		template.DefaultEnabled,
+		template.CreatedAt,
+		template.UpdatedAt,
+	))
+	if err != nil {
+		return domain.GlobalPredictionTemplate{}, mapPredictionWriteError(err)
+	}
+
+	return savedTemplate, nil
+}
+
 func (r PredictionRepository) ListGlobalPredictionDefinitions(ctx context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
 	rows, err := r.db.Query(ctx, globalPredictionDefinitionsByPoolQuery, strings.TrimSpace(poolID))
 	if err != nil {
@@ -726,6 +769,19 @@ func scanGlobalPredictionDefinitions(rows Rows) ([]domain.GlobalPredictionDefini
 	return definitions, nil
 }
 
+func scanGlobalPredictionTemplates(rows Rows) ([]domain.GlobalPredictionTemplate, error) {
+	templates := make([]domain.GlobalPredictionTemplate, 0)
+	for rows.Next() {
+		template, err := scanGlobalPredictionTemplate(rows)
+		if err != nil {
+			return nil, err
+		}
+		templates = append(templates, template)
+	}
+
+	return templates, nil
+}
+
 func scanGlobalPredictions(rows Rows) ([]domain.GlobalPrediction, error) {
 	predictions := make([]domain.GlobalPrediction, 0)
 	for rows.Next() {
@@ -953,6 +1009,35 @@ func scanMatchUnderdogBonus(row Row) (domain.MatchUnderdogBonus, error) {
 	bonus.LockedAt = timePointerValue(lockedAt)
 
 	return bonus, nil
+}
+
+func scanGlobalPredictionTemplate(row Row) (domain.GlobalPredictionTemplate, error) {
+	var template domain.GlobalPredictionTemplate
+	var valueType string
+	err := row.Scan(
+		&template.ID,
+		&template.PoolID,
+		&template.Code,
+		&template.Label,
+		&valueType,
+		&template.Sport,
+		&template.Category,
+		&template.ResolutionMode,
+		&template.Enabled,
+		&template.PointsEnabled,
+		&template.PrizeEnabled,
+		&template.Points,
+		&template.SortOrder,
+		&template.DefaultEnabled,
+		&template.CreatedAt,
+		&template.UpdatedAt,
+	)
+	if err != nil {
+		return domain.GlobalPredictionTemplate{}, err
+	}
+	template.ValueType = domain.GlobalPredictionValueType(valueType)
+
+	return template, nil
 }
 
 func scanGlobalPredictionDefinition(row Row) (domain.GlobalPredictionDefinition, error) {
@@ -1556,6 +1641,25 @@ const globalPredictionDefinitionRowFields = `
     updated_at
 `
 
+const globalPredictionTemplateRowFields = `
+    id::text,
+    pool_id::text,
+    code,
+    label,
+    value_type,
+    sport,
+    category,
+    resolution_mode,
+    enabled,
+    points_enabled,
+    prize_enabled,
+    points,
+    sort_order,
+    default_enabled,
+    created_at,
+    updated_at
+`
+
 const globalPredictionRowFields = `
     id::text,
     pool_id::text,
@@ -1734,6 +1838,48 @@ SET
     locked_at = COALESCE(locked_at, $3),
     updated_at = $4
 WHERE pool_id = $1 AND match_id = $2
+`
+
+const globalPredictionTemplatesQuery = `
+SELECT` + globalPredictionTemplateRowFields + `
+FROM global_prediction_templates
+WHERE pool_id = $1
+ORDER BY sort_order ASC, code ASC
+`
+
+const upsertGlobalPredictionTemplateQuery = `
+INSERT INTO global_prediction_templates (
+    pool_id,
+    code,
+    label,
+    value_type,
+    sport,
+    category,
+    resolution_mode,
+    enabled,
+    points_enabled,
+    prize_enabled,
+    points,
+    sort_order,
+    default_enabled,
+    created_at,
+    updated_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+ON CONFLICT (pool_id, code) DO UPDATE SET
+    label = EXCLUDED.label,
+    value_type = EXCLUDED.value_type,
+    sport = EXCLUDED.sport,
+    category = EXCLUDED.category,
+    resolution_mode = EXCLUDED.resolution_mode,
+    enabled = EXCLUDED.enabled,
+    points_enabled = EXCLUDED.points_enabled,
+    prize_enabled = EXCLUDED.prize_enabled,
+    points = EXCLUDED.points,
+    sort_order = EXCLUDED.sort_order,
+    default_enabled = EXCLUDED.default_enabled,
+    updated_at = EXCLUDED.updated_at
+RETURNING` + globalPredictionTemplateRowFields + `
 `
 
 const globalPredictionDefinitionsByPoolQuery = `

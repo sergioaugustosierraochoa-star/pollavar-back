@@ -173,6 +173,8 @@ type predictionUseCaseStub struct {
 	saveResult            func(context.Context, ports.SaveMatchResultInput) (domain.MatchResult, error)
 	listBonuses           func(context.Context, string, string) ([]domain.MatchUnderdogBonus, error)
 	saveBonus             func(context.Context, ports.SaveMatchUnderdogBonusInput) (domain.MatchUnderdogBonus, error)
+	listGlobalTemplates   func(context.Context, string, string) ([]domain.GlobalPredictionTemplate, error)
+	saveGlobalTemplate    func(context.Context, ports.GlobalPredictionTemplateInput) (domain.GlobalPredictionTemplate, error)
 	listGlobalDefs        func(context.Context, string, string) ([]domain.GlobalPredictionDefinition, error)
 	updateGlobalDefs      func(context.Context, ports.UpdateGlobalPredictionDefinitionsInput) ([]domain.GlobalPredictionDefinition, error)
 	listGlobalPredictions func(context.Context, string, string) ([]domain.GlobalPrediction, error)
@@ -217,6 +219,20 @@ func (s predictionUseCaseStub) SaveMatchUnderdogBonus(ctx context.Context, input
 		return domain.MatchUnderdogBonus{}, errors.New("unexpected save match underdog bonus")
 	}
 	return s.saveBonus(ctx, input)
+}
+
+func (s predictionUseCaseStub) ListGlobalPredictionTemplates(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionTemplate, error) {
+	if s.listGlobalTemplates == nil {
+		return nil, errors.New("unexpected list global prediction templates")
+	}
+	return s.listGlobalTemplates(ctx, poolID, userID)
+}
+
+func (s predictionUseCaseStub) SaveGlobalPredictionTemplate(ctx context.Context, input ports.GlobalPredictionTemplateInput) (domain.GlobalPredictionTemplate, error) {
+	if s.saveGlobalTemplate == nil {
+		return domain.GlobalPredictionTemplate{}, errors.New("unexpected save global prediction template")
+	}
+	return s.saveGlobalTemplate(ctx, input)
 }
 
 func (s predictionUseCaseStub) ListGlobalPredictionDefinitions(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionDefinition, error) {
@@ -368,6 +384,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var listBonusesPoolID string
 	var listBonusesUserID string
 	var saveBonusInput ports.SaveMatchUnderdogBonusInput
+	var listGlobalTemplatesPoolID string
+	var listGlobalTemplatesUserID string
+	var saveGlobalTemplateInput ports.GlobalPredictionTemplateInput
 	var listGlobalDefinitionsPoolID string
 	var listGlobalDefinitionsUserID string
 	var updateGlobalDefinitionsInput ports.UpdateGlobalPredictionDefinitionsInput
@@ -520,6 +539,15 @@ func TestAPISuccessRoutes(t *testing.T) {
 			saveBonusInput = input
 			return testMatchUnderdogBonus(now), nil
 		},
+		listGlobalTemplates: func(_ context.Context, poolID string, userID string) ([]domain.GlobalPredictionTemplate, error) {
+			listGlobalTemplatesPoolID = poolID
+			listGlobalTemplatesUserID = userID
+			return []domain.GlobalPredictionTemplate{testGlobalPredictionTemplate()}, nil
+		},
+		saveGlobalTemplate: func(_ context.Context, input ports.GlobalPredictionTemplateInput) (domain.GlobalPredictionTemplate, error) {
+			saveGlobalTemplateInput = input
+			return testGlobalPredictionTemplate(), nil
+		},
 		listGlobalDefs: func(_ context.Context, poolID string, userID string) ([]domain.GlobalPredictionDefinition, error) {
 			listGlobalDefinitionsPoolID = poolID
 			listGlobalDefinitionsUserID = userID
@@ -609,6 +637,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/underdog-bonuses", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/underdog-bonuses/match-id", `{"enabled":true,"outcome":"away","home_probability":70.5,"draw_probability":20,"away_probability":9.5}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/global-prediction-templates", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/global-prediction-templates/global_best_defense", `{"label":"Valla menos vencida","value_type":"team","sport":"football","category":"teams","resolution_mode":"manual","enabled":true,"points_enabled":true,"prize_enabled":false,"points":4,"sort_order":65,"default_enabled":false}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/global-prediction-templates/global_best_defense", `{"label":"Valla menos vencida","value_type":"team","sport":"football","category":"teams","resolution_mode":"manual","points":4,"sort_order":65,"default_enabled":false}`, map[string]string{"Authorization": "Bearer token"}, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/global-prediction-definitions", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/global-prediction-definitions", `{"definitions":[{"code":"global_champion","label":"Campeon","value_type":"team","enabled":true,"points_enabled":true,"prize_enabled":false,"points":10,"sort_order":1}]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/global-predictions", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -736,6 +767,25 @@ func TestAPISuccessRoutes(t *testing.T) {
 		saveBonusInput.AwayProbability == nil ||
 		*saveBonusInput.AwayProbability != 9.5 {
 		t.Fatalf("save bonus input not forwarded: %#v", saveBonusInput)
+	}
+	if listGlobalTemplatesPoolID != "pool-id" || listGlobalTemplatesUserID != "user-id" {
+		t.Fatalf("list global templates input = %q/%q, want pool-id/user-id", listGlobalTemplatesPoolID, listGlobalTemplatesUserID)
+	}
+	if saveGlobalTemplateInput.PoolID != "pool-id" ||
+		saveGlobalTemplateInput.UserID != "user-id" ||
+		saveGlobalTemplateInput.Code != "global_best_defense" ||
+		saveGlobalTemplateInput.Label != "Valla menos vencida" ||
+		saveGlobalTemplateInput.ValueType != "team" ||
+		saveGlobalTemplateInput.Sport != "football" ||
+		saveGlobalTemplateInput.Category != "teams" ||
+		saveGlobalTemplateInput.ResolutionMode != "manual" ||
+		!saveGlobalTemplateInput.Enabled ||
+		!saveGlobalTemplateInput.PointsEnabled ||
+		saveGlobalTemplateInput.PrizeEnabled ||
+		saveGlobalTemplateInput.Points != 4 ||
+		saveGlobalTemplateInput.SortOrder != 65 ||
+		saveGlobalTemplateInput.DefaultEnabled {
+		t.Fatalf("save global template input not forwarded: %#v", saveGlobalTemplateInput)
 	}
 	if listGlobalDefinitionsPoolID != "pool-id" || listGlobalDefinitionsUserID != "user-id" {
 		t.Fatalf("list global definitions input = %q/%q, want pool-id/user-id", listGlobalDefinitionsPoolID, listGlobalDefinitionsUserID)
@@ -1771,6 +1821,26 @@ func testGlobalPredictionDefinition(now time.Time) domain.GlobalPredictionDefini
 		SortOrder:     1,
 		CreatedAt:     now,
 		UpdatedAt:     now,
+	}
+}
+
+func testGlobalPredictionTemplate() domain.GlobalPredictionTemplate {
+	now := time.Date(2026, time.June, 10, 12, 0, 0, 0, time.UTC)
+	return domain.GlobalPredictionTemplate{
+		ID:             "template-id",
+		PoolID:         "pool-id",
+		Code:           domain.ScoringRuleGlobalBestDefense,
+		Label:          "Valla menos vencida",
+		ValueType:      domain.GlobalPredictionValueTypeTeam,
+		Sport:          domain.GlobalPredictionSportFootball,
+		Category:       "teams",
+		ResolutionMode: domain.GlobalPredictionResolutionManual,
+		Enabled:        true,
+		PointsEnabled:  true,
+		Points:         4,
+		SortOrder:      65,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}
 }
 

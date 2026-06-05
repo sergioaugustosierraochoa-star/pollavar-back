@@ -46,6 +46,20 @@ type globalPredictionDefinitionRequest struct {
 	ClosesAt      *time.Time `json:"closes_at"`
 }
 
+type globalPredictionTemplateRequest struct {
+	Label          string `json:"label"`
+	ValueType      string `json:"value_type"`
+	Sport          string `json:"sport"`
+	Category       string `json:"category"`
+	ResolutionMode string `json:"resolution_mode"`
+	Enabled        *bool  `json:"enabled"`
+	PointsEnabled  *bool  `json:"points_enabled"`
+	PrizeEnabled   *bool  `json:"prize_enabled"`
+	Points         *int   `json:"points"`
+	SortOrder      *int   `json:"sort_order"`
+	DefaultEnabled *bool  `json:"default_enabled"`
+}
+
 type updateGlobalPredictionDefinitionsRequest struct {
 	Definitions []globalPredictionDefinitionRequest `json:"definitions"`
 }
@@ -274,6 +288,70 @@ func (a *API) listGlobalPredictionDefinitions(w http.ResponseWriter, req *http.R
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"data": mapGlobalPredictionDefinitions(definitions),
+	})
+}
+
+func (a *API) listGlobalPredictionTemplates(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	templates, err := a.predictions.ListGlobalPredictionTemplates(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapGlobalPredictionTemplates(templates),
+	})
+}
+
+func (a *API) saveGlobalPredictionTemplate(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload globalPredictionTemplateRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if payload.Enabled == nil ||
+		payload.PointsEnabled == nil ||
+		payload.PrizeEnabled == nil ||
+		payload.Points == nil ||
+		payload.SortOrder == nil ||
+		payload.DefaultEnabled == nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	template, err := a.predictions.SaveGlobalPredictionTemplate(req.Context(), ports.GlobalPredictionTemplateInput{
+		PoolID:         req.PathValue("id"),
+		UserID:         user.ID,
+		Code:           req.PathValue("template_code"),
+		Label:          payload.Label,
+		ValueType:      payload.ValueType,
+		Sport:          payload.Sport,
+		Category:       payload.Category,
+		ResolutionMode: payload.ResolutionMode,
+		Enabled:        *payload.Enabled,
+		PointsEnabled:  *payload.PointsEnabled,
+		PrizeEnabled:   *payload.PrizeEnabled,
+		Points:         *payload.Points,
+		SortOrder:      *payload.SortOrder,
+		DefaultEnabled: *payload.DefaultEnabled,
+	})
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapGlobalPredictionTemplate(template),
 	})
 }
 

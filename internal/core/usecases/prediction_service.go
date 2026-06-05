@@ -15,6 +15,7 @@ import (
 
 type PredictionService struct {
 	pools       ports.PoolRepository
+	tournaments ports.TournamentRepository
 	predictions ports.PredictionRepository
 	now         func() time.Time
 }
@@ -25,6 +26,12 @@ func NewPredictionService(pools ports.PoolRepository, predictions ports.Predicti
 		predictions: predictions,
 		now:         time.Now,
 	}
+}
+
+func NewPredictionServiceWithTournaments(pools ports.PoolRepository, predictions ports.PredictionRepository, tournaments ports.TournamentRepository) PredictionService {
+	service := NewPredictionService(pools, predictions)
+	service.tournaments = tournaments
+	return service
 }
 
 func (s PredictionService) SaveMatchPrediction(ctx context.Context, input ports.SaveMatchPredictionInput) (domain.Prediction, error) {
@@ -238,6 +245,53 @@ func (s PredictionService) SaveMatchUnderdogBonus(ctx context.Context, input por
 	}
 
 	return s.predictions.UpsertMatchUnderdogBonus(ctx, bonus)
+}
+
+func (s PredictionService) ListGlobalPredictionTemplates(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionTemplate, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+	if !pool.IsPoolAdmin() {
+		return nil, domain.ErrForbidden
+	}
+
+	sport, err := s.globalPredictionSport(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.globalPredictionTemplates(ctx, resolvedPoolID(pool, normalizedPoolID), sport, false)
+}
+
+func (s PredictionService) SaveGlobalPredictionTemplate(ctx context.Context, input ports.GlobalPredictionTemplateInput) (domain.GlobalPredictionTemplate, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	if poolID == "" || userID == "" {
+		return domain.GlobalPredictionTemplate{}, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return domain.GlobalPredictionTemplate{}, err
+	}
+	if !pool.IsPoolAdmin() {
+		return domain.GlobalPredictionTemplate{}, domain.ErrForbidden
+	}
+
+	now := s.now().UTC()
+	template, err := normalizeGlobalPredictionTemplateInput(input, resolvedPoolID(pool, poolID), now)
+	if err != nil {
+		return domain.GlobalPredictionTemplate{}, err
+	}
+
+	return s.predictions.UpsertGlobalPredictionTemplate(ctx, template)
 }
 
 func (s PredictionService) ListGlobalPredictionDefinitions(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionDefinition, error) {
@@ -929,12 +983,71 @@ func (s PredictionService) globalPredictionDefinitions(ctx context.Context, pool
 		return definitions, nil
 	}
 
-	defaults := domain.DefaultGlobalPredictionDefinitions(pool.ID, s.now().UTC())
+	sport, err := s.globalPredictionSport(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	templates, err := s.globalPredictionTemplates(ctx, resolvedPoolID(pool, pool.ID), sport, true)
+	if err != nil {
+		return nil, err
+	}
+	defaults := globalPredictionDefinitionsFromTemplates(pool.ID, templates, s.now().UTC())
 	if !persistDefaults {
 		return defaults, nil
 	}
 
 	return s.predictions.ReplaceGlobalPredictionDefinitions(ctx, pool.ID, defaults)
+}
+
+func (s PredictionService) globalPredictionTemplates(ctx context.Context, poolID string, sport string, onlySport bool) ([]domain.GlobalPredictionTemplate, error) {
+	persistedTemplates, err := s.predictions.ListGlobalPredictionTemplates(ctx, strings.TrimSpace(poolID))
+	if err != nil {
+		return nil, err
+	}
+
+	defaultTemplates := domain.DefaultGlobalPredictionTemplates()
+	if onlySport {
+		defaultTemplates = domain.GlobalPredictionTemplatesForSport(sport)
+	}
+	templates := mergeGlobalPredictionTemplates(defaultTemplates, persistedTemplates)
+	if !onlySport {
+		return templates, nil
+	}
+
+	normalizedSport := normalizeGlobalPredictionTemplateSport(sport)
+	filtered := make([]domain.GlobalPredictionTemplate, 0, len(templates))
+	for _, template := range templates {
+		if template.Sport == domain.GlobalPredictionSportGeneral || template.Sport == normalizedSport {
+			filtered = append(filtered, template)
+		}
+	}
+
+	return filtered, nil
+}
+
+func resolvedPoolID(pool domain.Pool, fallback string) string {
+	if normalizedPoolID := strings.TrimSpace(pool.ID); normalizedPoolID != "" {
+		return normalizedPoolID
+	}
+	return strings.TrimSpace(fallback)
+}
+
+func (s PredictionService) globalPredictionSport(ctx context.Context, pool domain.Pool) (string, error) {
+	if s.tournaments == nil || strings.TrimSpace(pool.TournamentID) == "" {
+		return domain.GlobalPredictionSportFootball, nil
+	}
+
+	tournaments, err := s.tournaments.List(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, tournament := range tournaments {
+		if strings.TrimSpace(tournament.ID) == strings.TrimSpace(pool.TournamentID) {
+			return tournament.Sport, nil
+		}
+	}
+
+	return domain.GlobalPredictionSportGeneral, nil
 }
 
 func (s PredictionService) globalPredictionDefinitionByCode(ctx context.Context, pool domain.Pool, code string, persistDefaults bool) (domain.GlobalPredictionDefinition, error) {
@@ -991,6 +1104,72 @@ func normalizeGlobalPredictionDefinitionInputs(poolID string, inputs []ports.Glo
 	}
 
 	return definitions, nil
+}
+
+func normalizeGlobalPredictionTemplateInput(input ports.GlobalPredictionTemplateInput, poolID string, now time.Time) (domain.GlobalPredictionTemplate, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	code := normalizeGlobalPredictionCode(input.Code)
+	label := strings.TrimSpace(input.Label)
+	valueType := normalizeGlobalPredictionValueType(input.ValueType)
+	sport := normalizeGlobalPredictionTemplateSport(input.Sport)
+	category := normalizeGlobalPredictionTemplateCategory(input.Category)
+	resolutionMode := normalizeGlobalPredictionResolutionMode(input.ResolutionMode)
+	if normalizedPoolID == "" || code == "" || label == "" || valueType == "" || sport == "" || category == "" || resolutionMode == "" || input.Points < 0 || input.Points > domain.MaxScoringRulePoints {
+		return domain.GlobalPredictionTemplate{}, domain.ErrInvalidInput
+	}
+
+	return domain.GlobalPredictionTemplate{
+		PoolID:         normalizedPoolID,
+		Code:           code,
+		Label:          label,
+		ValueType:      valueType,
+		Sport:          sport,
+		Category:       category,
+		ResolutionMode: resolutionMode,
+		Enabled:        input.Enabled,
+		PointsEnabled:  input.PointsEnabled,
+		PrizeEnabled:   input.PrizeEnabled,
+		Points:         input.Points,
+		SortOrder:      input.SortOrder,
+		DefaultEnabled: input.DefaultEnabled,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}, nil
+}
+
+func globalPredictionDefinitionsFromTemplates(poolID string, templates []domain.GlobalPredictionTemplate, now time.Time) []domain.GlobalPredictionDefinition {
+	definitions := make([]domain.GlobalPredictionDefinition, 0, len(templates))
+	for _, template := range templates {
+		if !template.Enabled || !template.DefaultEnabled {
+			continue
+		}
+		definitions = append(definitions, domain.GlobalPredictionDefinitionFromTemplate(poolID, template, now))
+	}
+
+	return definitions
+}
+
+func mergeGlobalPredictionTemplates(defaultTemplates []domain.GlobalPredictionTemplate, persistedTemplates []domain.GlobalPredictionTemplate) []domain.GlobalPredictionTemplate {
+	templatesByCode := make(map[string]domain.GlobalPredictionTemplate, len(defaultTemplates)+len(persistedTemplates))
+	for _, template := range defaultTemplates {
+		templatesByCode[normalizeGlobalPredictionCode(template.Code)] = template
+	}
+	for _, template := range persistedTemplates {
+		templatesByCode[normalizeGlobalPredictionCode(template.Code)] = template
+	}
+
+	templates := make([]domain.GlobalPredictionTemplate, 0, len(templatesByCode))
+	for _, template := range templatesByCode {
+		templates = append(templates, template)
+	}
+	sort.Slice(templates, func(i int, j int) bool {
+		if templates[i].SortOrder != templates[j].SortOrder {
+			return templates[i].SortOrder < templates[j].SortOrder
+		}
+		return templates[i].Code < templates[j].Code
+	})
+
+	return templates
 }
 
 func (s PredictionService) ensureGlobalDefinitionValueTypeChangesAllowed(ctx context.Context, poolID string, currentDefinitions []domain.GlobalPredictionDefinition, nextDefinitions []domain.GlobalPredictionDefinition) error {
@@ -1203,6 +1382,33 @@ func normalizeGlobalPredictionValueType(valueType string) domain.GlobalPredictio
 	default:
 		return ""
 	}
+}
+
+func normalizeGlobalPredictionTemplateSport(sport string) string {
+	normalizedSport := strings.ToLower(strings.TrimSpace(sport))
+	if normalizedSport == "" {
+		return domain.GlobalPredictionSportGeneral
+	}
+	return normalizedSport
+}
+
+func normalizeGlobalPredictionTemplateCategory(category string) string {
+	normalizedCategory := strings.ToLower(strings.TrimSpace(category))
+	if normalizedCategory == "" {
+		return "general"
+	}
+	return normalizedCategory
+}
+
+func normalizeGlobalPredictionResolutionMode(mode string) string {
+	normalizedMode := strings.ToLower(strings.TrimSpace(mode))
+	if normalizedMode == "" {
+		return domain.GlobalPredictionResolutionManual
+	}
+	if normalizedMode != domain.GlobalPredictionResolutionManual {
+		return ""
+	}
+	return normalizedMode
 }
 
 func validManualProbability(value *float64) bool {
