@@ -671,7 +671,7 @@ func TestPredictionServiceSaveMatchResultErrors(t *testing.T) {
 			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
 				return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleParticipant}, nil
 			}},
-			wantErr: domain.ErrUnauthorized,
+			wantErr: domain.ErrForbidden,
 		},
 		{
 			name:  "pool error",
@@ -888,8 +888,8 @@ func TestPredictionServiceGeneratePredictionSnapshotErrors(t *testing.T) {
 		},
 	}, predictionRepositoryStub{})
 	_, err = service.GeneratePredictionSnapshot(context.Background(), "pool-id", "user-id", "match-id")
-	if !errors.Is(err, domain.ErrUnauthorized) {
-		t.Fatalf("participant error = %v, want ErrUnauthorized", err)
+	if !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("participant error = %v, want ErrForbidden", err)
 	}
 
 	service = NewPredictionService(predictionPoolRepositoryStub{
@@ -1043,8 +1043,8 @@ func TestPredictionServiceListMatchResultAuditLogsErrors(t *testing.T) {
 		},
 	}, predictionRepositoryStub{})
 	_, err = service.ListMatchResultAuditLogs(context.Background(), "pool-id", "user-id", "match-id")
-	if !errors.Is(err, domain.ErrUnauthorized) {
-		t.Fatalf("participant error = %v, want ErrUnauthorized", err)
+	if !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("participant error = %v, want ErrForbidden", err)
 	}
 }
 

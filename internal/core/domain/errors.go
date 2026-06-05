@@ -7,6 +7,7 @@ var ErrTournamentNotFound = errors.New("tournament not found")
 var ErrInvalidInput = errors.New("invalid input")
 var ErrInvalidCredentials = errors.New("invalid credentials")
 var ErrUnauthorized = errors.New("unauthorized")
+var ErrForbidden = errors.New("forbidden")
 var ErrUserAlreadyExists = errors.New("user already exists")
 var ErrUserNotFound = errors.New("user not found")
 

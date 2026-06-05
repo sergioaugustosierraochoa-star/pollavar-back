@@ -592,7 +592,7 @@ func TestPoolServiceUpdatePoolScoringRulesErrors(t *testing.T) {
 				},
 			}, tournamentRepositoryStub{}),
 			input:   ports.UpdateScoringRulesInput{PoolID: "pool-id", UserID: "user-id", Rules: []ports.ScoringRuleInput{{Code: domain.ScoringRuleExactScore, Points: 7, Enabled: true}}},
-			wantErr: domain.ErrUnauthorized,
+			wantErr: domain.ErrForbidden,
 		},
 		{
 			name: "invalid code",
@@ -776,7 +776,7 @@ func TestPoolServiceUpdatePoolPrizeRulesErrors(t *testing.T) {
 				},
 			}, tournamentRepositoryStub{}),
 			input:   validInput,
-			wantErr: domain.ErrUnauthorized,
+			wantErr: domain.ErrForbidden,
 		},
 		{
 			name: "duplicate position",
@@ -1026,7 +1026,7 @@ func TestPoolServiceListPoolPaymentsErrors(t *testing.T) {
 			}, tournamentRepositoryStub{}),
 			poolID:  "pool-id",
 			userID:  "user-id",
-			wantErr: domain.ErrUnauthorized,
+			wantErr: domain.ErrForbidden,
 		},
 		{
 			name: "list error",
@@ -1222,7 +1222,7 @@ func TestPoolServiceUpsertPoolPaymentErrors(t *testing.T) {
 				},
 			}, tournamentRepositoryStub{}),
 			input:   validInput,
-			wantErr: domain.ErrUnauthorized,
+			wantErr: domain.ErrForbidden,
 		},
 		{
 			name: "target user not in pool",

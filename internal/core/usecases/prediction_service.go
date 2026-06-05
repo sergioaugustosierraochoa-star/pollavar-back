@@ -80,8 +80,8 @@ func (s PredictionService) SaveMatchResult(ctx context.Context, input ports.Save
 	if err != nil {
 		return domain.MatchResult{}, err
 	}
-	if pool.CurrentUserRole != domain.PoolParticipantRoleAdmin {
-		return domain.MatchResult{}, domain.ErrUnauthorized
+	if !pool.CanManageResults() {
+		return domain.MatchResult{}, domain.ErrForbidden
 	}
 	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
 		return domain.MatchResult{}, domain.ErrInvalidInput
@@ -143,8 +143,8 @@ func (s PredictionService) GeneratePredictionSnapshot(ctx context.Context, poolI
 	if err != nil {
 		return domain.PredictionSnapshot{}, err
 	}
-	if pool.CurrentUserRole != domain.PoolParticipantRoleAdmin {
-		return domain.PredictionSnapshot{}, domain.ErrUnauthorized
+	if !pool.CanManageResults() {
+		return domain.PredictionSnapshot{}, domain.ErrForbidden
 	}
 	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
 		return domain.PredictionSnapshot{}, domain.ErrInvalidInput
@@ -220,8 +220,8 @@ func (s PredictionService) ListMatchResultAuditLogs(ctx context.Context, poolID 
 	if err != nil {
 		return nil, err
 	}
-	if pool.CurrentUserRole != domain.PoolParticipantRoleAdmin {
-		return nil, domain.ErrUnauthorized
+	if !pool.CanManageResults() {
+		return nil, domain.ErrForbidden
 	}
 
 	match, err := s.predictions.GetMatch(ctx, pool.TournamentID, normalizedMatchID)

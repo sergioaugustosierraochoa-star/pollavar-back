@@ -302,6 +302,8 @@ func writePredictionError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_input")
 	case errors.Is(err, domain.ErrUnauthorized):
 		writeError(w, http.StatusUnauthorized, "unauthorized")
+	case errors.Is(err, domain.ErrForbidden):
+		writeError(w, http.StatusForbidden, "forbidden")
 	case errors.Is(err, domain.ErrPoolNotFound):
 		writeError(w, http.StatusNotFound, "pool_not_found")
 	case errors.Is(err, domain.ErrMatchNotFound):

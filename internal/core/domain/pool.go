@@ -82,6 +82,26 @@ type PoolParticipant struct {
 	JoinedAt      time.Time
 }
 
+func (p Pool) IsPoolAdmin() bool {
+	return p.CurrentUserRole == PoolParticipantRoleAdmin
+}
+
+func (p Pool) CanManagePayments(userID string) bool {
+	return p.IsPoolAdmin() || p.CollectionResponsibleUserID == userID
+}
+
+func (p Pool) CanManagePrizeRules() bool {
+	return p.IsPoolAdmin()
+}
+
+func (p Pool) CanManageResults() bool {
+	return p.IsPoolAdmin()
+}
+
+func (p Pool) CanManageScoringRules() bool {
+	return p.IsPoolAdmin()
+}
+
 type ScoringRule struct {
 	Code    string
 	Points  int

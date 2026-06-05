@@ -1050,6 +1050,7 @@ func TestWritePoolError(t *testing.T) {
 	}{
 		{err: domain.ErrInvalidInput, status: http.StatusBadRequest, code: "invalid_input"},
 		{err: domain.ErrUnauthorized, status: http.StatusUnauthorized, code: "unauthorized"},
+		{err: domain.ErrForbidden, status: http.StatusForbidden, code: "forbidden"},
 		{err: domain.ErrTournamentNotFound, status: http.StatusNotFound, code: "tournament_not_found"},
 		{err: domain.ErrPoolNotFound, status: http.StatusNotFound, code: "pool_not_found"},
 		{err: domain.ErrUserNotFound, status: http.StatusNotFound, code: "user_not_found"},
@@ -1074,6 +1075,7 @@ func TestWritePredictionError(t *testing.T) {
 	}{
 		{err: domain.ErrInvalidInput, status: http.StatusBadRequest, code: "invalid_input"},
 		{err: domain.ErrUnauthorized, status: http.StatusUnauthorized, code: "unauthorized"},
+		{err: domain.ErrForbidden, status: http.StatusForbidden, code: "forbidden"},
 		{err: domain.ErrPoolNotFound, status: http.StatusNotFound, code: "pool_not_found"},
 		{err: domain.ErrMatchNotFound, status: http.StatusNotFound, code: "match_not_found"},
 		{err: domain.ErrUserNotFound, status: http.StatusNotFound, code: "user_not_found"},
