@@ -73,9 +73,10 @@ type predictionRepositoryStub struct {
 	pointTotals    func(context.Context, string, string) ([]domain.PredictionPointTotal, error)
 	poolTotals     func(context.Context, string) ([]domain.UserPointTotal, error)
 	pointDetails   func(context.Context, string, string) ([]domain.PointEventDetail, error)
-	saveResult     func(context.Context, string, domain.MatchResult, string, []domain.PointEvent) (domain.MatchResult, error)
+	saveResult     func(context.Context, string, domain.MatchResult, string, []domain.PointEvent, string) (domain.MatchResult, error)
 	upsertStanding func(context.Context, domain.StandingPrediction) (domain.StandingPrediction, error)
 	listStandings  func(context.Context, string, string) ([]domain.StandingPrediction, error)
+	groupStandings func(context.Context, string, string) ([]domain.StandingPrediction, error)
 }
 
 func (s predictionRepositoryStub) GetMatch(ctx context.Context, tournamentID string, matchID string) (domain.Match, error) {
@@ -155,11 +156,11 @@ func (s predictionRepositoryStub) ListPointEventDetailsByPoolUser(ctx context.Co
 	return s.pointDetails(ctx, poolID, userID)
 }
 
-func (s predictionRepositoryStub) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent) (domain.MatchResult, error) {
+func (s predictionRepositoryStub) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent, standingGroupID string) (domain.MatchResult, error) {
 	if s.saveResult == nil {
 		return domain.MatchResult{}, errors.New("unexpected save match result")
 	}
-	return s.saveResult(ctx, poolID, result, recordedBy, events)
+	return s.saveResult(ctx, poolID, result, recordedBy, events, standingGroupID)
 }
 
 func (s predictionRepositoryStub) UpsertStanding(ctx context.Context, prediction domain.StandingPrediction) (domain.StandingPrediction, error) {
@@ -174,6 +175,13 @@ func (s predictionRepositoryStub) ListStandingsByPoolUser(ctx context.Context, p
 		return nil, errors.New("unexpected list standings")
 	}
 	return s.listStandings(ctx, poolID, userID)
+}
+
+func (s predictionRepositoryStub) ListStandingsByPoolGroup(ctx context.Context, poolID string, groupID string) ([]domain.StandingPrediction, error) {
+	if s.groupStandings == nil {
+		return []domain.StandingPrediction{}, nil
+	}
+	return s.groupStandings(ctx, poolID, groupID)
 }
 
 func TestPredictionServiceSaveMatchPrediction(t *testing.T) {
@@ -407,9 +415,12 @@ func TestPredictionServiceSaveMatchResultCalculatesPointEvents(t *testing.T) {
 			snapshotEntries = entries
 			return domain.PredictionSnapshot{ID: "snapshot-id", PoolID: poolID, MatchID: matchID, GeneratedAt: generatedAt, RowCount: len(entries), Checksum: checksum, Entries: entries}, nil
 		},
-		saveResult: func(_ context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent) (domain.MatchResult, error) {
+		saveResult: func(_ context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent, standingGroupID string) (domain.MatchResult, error) {
 			if poolID != "pool-id" || recordedBy != "admin-id" {
 				t.Fatalf("SaveMatchResultWithPointEvents pool/recordedBy = %q/%q", poolID, recordedBy)
+			}
+			if standingGroupID != "prediction-group-stage-pending-general" {
+				t.Fatalf("SaveMatchResultWithPointEvents standing group = %q", standingGroupID)
 			}
 			savedResult = result
 			savedEvents = events
@@ -446,6 +457,188 @@ func TestPredictionServiceSaveMatchResultCalculatesPointEvents(t *testing.T) {
 	}
 	if savedEvents[1].PredictionID != "prediction-result" || savedEvents[1].RuleCode != domain.ScoringRuleMatchResult || savedEvents[1].Points != 3 || savedEvents[1].Explanation != "Resultado correcto" {
 		t.Fatalf("unexpected result event: %#v", savedEvents[1])
+	}
+}
+
+func TestPredictionServiceSaveMatchResultCalculatesStandingPointEvents(t *testing.T) {
+	now := time.Date(2026, time.June, 15, 22, 0, 0, 0, time.UTC)
+	matchStartsAt := time.Date(2026, time.June, 15, 19, 0, 0, 0, time.UTC)
+	groupID := "prediction-group-group-stage-group-a"
+	var savedEvents []domain.PointEvent
+	var savedStandingGroupID string
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			return domain.Pool{
+				ID:              id,
+				TournamentID:    "tournament-id",
+				CurrentUserRole: domain.PoolParticipantRoleAdmin,
+			}, nil
+		},
+		listScoring: func(context.Context, string) ([]domain.ScoringRule, error) {
+			return domain.DefaultScoringRules(), nil
+		},
+	}, predictionRepositoryStub{
+		getMatch: func(context.Context, string, string) (domain.Match, error) {
+			return domain.Match{
+				ID:           "match-3",
+				TournamentID: "tournament-id",
+				StageID:      "group-stage",
+				GroupID:      "group-a",
+				HomeTeam:     domain.Team{ID: "team-b"},
+				AwayTeam:     domain.Team{ID: "team-c"},
+				StartsAt:     matchStartsAt,
+			}, nil
+		},
+		listByMatch: func(context.Context, string, string) ([]domain.Prediction, error) {
+			return []domain.Prediction{}, nil
+		},
+		groupStandings: func(_ context.Context, poolID string, requestedGroupID string) ([]domain.StandingPrediction, error) {
+			if poolID != "pool-id" || requestedGroupID != groupID {
+				t.Fatalf("ListStandingsByPoolGroup = %q/%q, want pool-id/%s", poolID, requestedGroupID, groupID)
+			}
+			return []domain.StandingPrediction{
+				{ID: "standing-perfect", PoolID: "pool-id", UserID: "user-perfect", GroupID: groupID, TeamIDs: []string{"team-a", "team-b", "team-c"}},
+				{ID: "standing-partial", PoolID: "pool-id", UserID: "user-partial", GroupID: groupID, TeamIDs: []string{"team-b", "team-a", "team-c"}},
+				{ID: "standing-wrong", PoolID: "pool-id", UserID: "user-wrong", GroupID: groupID, TeamIDs: []string{"team-c", "team-a", "team-b"}},
+			}, nil
+		},
+		matches: func(context.Context, string) ([]domain.Match, error) {
+			return []domain.Match{
+				{
+					ID:       "match-1",
+					StageID:  "group-stage",
+					GroupID:  "group-a",
+					HomeTeam: domain.Team{ID: "team-a"},
+					AwayTeam: domain.Team{ID: "team-b"},
+					StartsAt: matchStartsAt.Add(-48 * time.Hour),
+				},
+				{
+					ID:       "match-2",
+					StageID:  "group-stage",
+					GroupID:  "group-a",
+					HomeTeam: domain.Team{ID: "team-a"},
+					AwayTeam: domain.Team{ID: "team-c"},
+					StartsAt: matchStartsAt.Add(-24 * time.Hour),
+				},
+				{
+					ID:       "match-3",
+					StageID:  "group-stage",
+					GroupID:  "group-a",
+					HomeTeam: domain.Team{ID: "team-b"},
+					AwayTeam: domain.Team{ID: "team-c"},
+					StartsAt: matchStartsAt,
+				},
+			}, nil
+		},
+		matchResults: func(context.Context, string) ([]domain.MatchResult, error) {
+			return []domain.MatchResult{
+				{PoolID: "pool-id", MatchID: "match-1", HomeScore: 2, AwayScore: 0, ResultStatus: "final", RecordedAt: now.Add(-48 * time.Hour)},
+				{PoolID: "pool-id", MatchID: "match-2", HomeScore: 1, AwayScore: 1, ResultStatus: "final", RecordedAt: now.Add(-24 * time.Hour)},
+			}, nil
+		},
+		saveResult: func(_ context.Context, _ string, result domain.MatchResult, _ string, events []domain.PointEvent, standingGroupID string) (domain.MatchResult, error) {
+			savedEvents = events
+			savedStandingGroupID = standingGroupID
+			return result, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	_, err := service.SaveMatchResult(context.Background(), ports.SaveMatchResultInput{
+		PoolID:    "pool-id",
+		UserID:    "admin-id",
+		MatchID:   "match-3",
+		HomeScore: 3,
+		AwayScore: 0,
+	})
+	if err != nil {
+		t.Fatalf("SaveMatchResult returned error: %v", err)
+	}
+
+	if savedStandingGroupID != groupID {
+		t.Fatalf("standing group = %q, want %q", savedStandingGroupID, groupID)
+	}
+	if len(savedEvents) != 2 {
+		t.Fatalf("saved standing events = %#v, want two events", savedEvents)
+	}
+	if savedEvents[0].StandingPredictionID != "standing-perfect" || savedEvents[0].PredictionID != "" || savedEvents[0].RuleCode != domain.ScoringRuleGroupPositionExact || savedEvents[0].Points != 6 || savedEvents[0].Explanation != "3 posiciones exactas de grupo" {
+		t.Fatalf("unexpected perfect standing event: %#v", savedEvents[0])
+	}
+	if savedEvents[1].StandingPredictionID != "standing-partial" || savedEvents[1].PredictionID != "" || savedEvents[1].RuleCode != domain.ScoringRuleGroupPositionExact || savedEvents[1].Points != 2 || savedEvents[1].Explanation != "1 posicion exacta de grupo" {
+		t.Fatalf("unexpected partial standing event: %#v", savedEvents[1])
+	}
+}
+
+func TestPredictionServiceSaveMatchResultSkipsStandingPointEventsWhenTieIsUnresolved(t *testing.T) {
+	now := time.Date(2026, time.June, 15, 22, 0, 0, 0, time.UTC)
+	matchStartsAt := time.Date(2026, time.June, 15, 19, 0, 0, 0, time.UTC)
+	groupID := "prediction-group-group-stage-group-a"
+	var savedEvents []domain.PointEvent
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			return domain.Pool{
+				ID:              id,
+				TournamentID:    "tournament-id",
+				CurrentUserRole: domain.PoolParticipantRoleAdmin,
+			}, nil
+		},
+		listScoring: func(context.Context, string) ([]domain.ScoringRule, error) {
+			return domain.DefaultScoringRules(), nil
+		},
+	}, predictionRepositoryStub{
+		getMatch: func(context.Context, string, string) (domain.Match, error) {
+			return domain.Match{
+				ID:           "match-1",
+				TournamentID: "tournament-id",
+				StageID:      "group-stage",
+				GroupID:      "group-a",
+				HomeTeam:     domain.Team{ID: "team-a"},
+				AwayTeam:     domain.Team{ID: "team-b"},
+				StartsAt:     matchStartsAt,
+			}, nil
+		},
+		listByMatch: func(context.Context, string, string) ([]domain.Prediction, error) {
+			return []domain.Prediction{}, nil
+		},
+		groupStandings: func(context.Context, string, string) ([]domain.StandingPrediction, error) {
+			return []domain.StandingPrediction{
+				{ID: "standing-id", PoolID: "pool-id", UserID: "user-id", GroupID: groupID, TeamIDs: []string{"team-a", "team-b"}},
+			}, nil
+		},
+		matches: func(context.Context, string) ([]domain.Match, error) {
+			return []domain.Match{
+				{
+					ID:       "match-1",
+					StageID:  "group-stage",
+					GroupID:  "group-a",
+					HomeTeam: domain.Team{ID: "team-a"},
+					AwayTeam: domain.Team{ID: "team-b"},
+					StartsAt: matchStartsAt,
+				},
+			}, nil
+		},
+		matchResults: func(context.Context, string) ([]domain.MatchResult, error) {
+			return []domain.MatchResult{}, nil
+		},
+		saveResult: func(_ context.Context, _ string, result domain.MatchResult, _ string, events []domain.PointEvent, _ string) (domain.MatchResult, error) {
+			savedEvents = events
+			return result, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	_, err := service.SaveMatchResult(context.Background(), ports.SaveMatchResultInput{
+		PoolID:    "pool-id",
+		UserID:    "admin-id",
+		MatchID:   "match-1",
+		HomeScore: 0,
+		AwayScore: 0,
+	})
+	if err != nil {
+		t.Fatalf("SaveMatchResult returned error: %v", err)
+	}
+	if len(savedEvents) != 0 {
+		t.Fatalf("SaveMatchResult should not score unresolved standing tie, got %#v", savedEvents)
 	}
 }
 
@@ -590,7 +783,7 @@ func TestPredictionServiceSaveMatchResultErrors(t *testing.T) {
 				listByMatch: func(context.Context, string, string) ([]domain.Prediction, error) {
 					return []domain.Prediction{}, nil
 				},
-				saveResult: func(context.Context, string, domain.MatchResult, string, []domain.PointEvent) (domain.MatchResult, error) {
+				saveResult: func(context.Context, string, domain.MatchResult, string, []domain.PointEvent, string) (domain.MatchResult, error) {
 					return domain.MatchResult{}, repositoryErr
 				},
 			},

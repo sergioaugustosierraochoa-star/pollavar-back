@@ -120,9 +120,15 @@ func (s PredictionService) SaveMatchResult(ctx context.Context, input ports.Save
 		ResultStatus: resultStatus,
 		RecordedAt:   recordedAt,
 	}
-	events := scoreMatchPredictions(pool.ID, predictions, result, scoringRulesWithDefaults(rules), recordedAt)
+	scoringRules := scoringRulesWithDefaults(rules)
+	events := scoreMatchPredictions(pool.ID, predictions, result, scoringRules, recordedAt)
+	standingGroupID, standingEvents, err := s.scoreStandingPredictionEvents(ctx, pool, match, result, scoringRules, recordedAt)
+	if err != nil {
+		return domain.MatchResult{}, err
+	}
+	events = append(events, standingEvents...)
 
-	return s.predictions.SaveMatchResultWithPointEvents(ctx, pool.ID, result, userID, events)
+	return s.predictions.SaveMatchResultWithPointEvents(ctx, pool.ID, result, userID, events, standingGroupID)
 }
 
 func (s PredictionService) GeneratePredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error) {
@@ -597,6 +603,188 @@ func scoreMatchPredictions(poolID string, predictions []domain.Prediction, resul
 	}
 
 	return events
+}
+
+func (s PredictionService) scoreStandingPredictionEvents(ctx context.Context, pool domain.Pool, currentMatch domain.Match, currentResult domain.MatchResult, rules []domain.ScoringRule, createdAt time.Time) (string, []domain.PointEvent, error) {
+	groupID := standingPredictionGroupID(currentMatch)
+	rule, enabled := scoringRuleByCode(rules, domain.ScoringRuleGroupPositionExact)
+	if !enabled {
+		return groupID, nil, nil
+	}
+
+	standings, err := s.predictions.ListStandingsByPoolGroup(ctx, pool.ID, groupID)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(standings) == 0 {
+		return groupID, nil, nil
+	}
+
+	matches, err := s.predictions.ListMatches(ctx, pool.TournamentID)
+	if err != nil {
+		return "", nil, err
+	}
+	results, err := s.predictions.ListMatchResults(ctx, pool.ID)
+	if err != nil {
+		return "", nil, err
+	}
+
+	resultsByMatch := indexMatchResultsByMatch(results)
+	resultsByMatch[currentResult.MatchID] = currentResult
+
+	return groupID, scoreStandingPredictions(pool.ID, groupID, matches, resultsByMatch, standings, rule, createdAt), nil
+}
+
+func scoringRuleByCode(rules []domain.ScoringRule, code string) (domain.ScoringRule, bool) {
+	for _, rule := range rules {
+		if rule.Code == code && rule.Enabled {
+			return rule, true
+		}
+	}
+
+	return domain.ScoringRule{}, false
+}
+
+func scoreStandingPredictions(poolID string, groupID string, matches []domain.Match, resultsByMatch map[string]domain.MatchResult, standings []domain.StandingPrediction, rule domain.ScoringRule, createdAt time.Time) []domain.PointEvent {
+	rows, complete := officialStandingRows(groupID, matches, resultsByMatch)
+	if !complete {
+		return nil
+	}
+
+	events := make([]domain.PointEvent, 0, len(standings))
+	for _, prediction := range standings {
+		if prediction.GroupID != groupID {
+			continue
+		}
+
+		correctPositions := 0
+		for index, teamID := range prediction.TeamIDs {
+			if index >= len(rows) {
+				break
+			}
+			if teamID == rows[index].TeamID {
+				correctPositions++
+			}
+		}
+		if correctPositions == 0 {
+			continue
+		}
+
+		events = append(events, domain.PointEvent{
+			PoolID:               poolID,
+			UserID:               prediction.UserID,
+			StandingPredictionID: prediction.ID,
+			RuleCode:             rule.Code,
+			Points:               correctPositions * rule.Points,
+			Explanation:          standingPointExplanation(correctPositions),
+			CreatedAt:            createdAt,
+		})
+	}
+
+	return events
+}
+
+type officialStandingRow struct {
+	TeamID         string
+	Points         int
+	GoalsFor       int
+	GoalsAgainst   int
+	GoalDifference int
+}
+
+func officialStandingRows(groupID string, matches []domain.Match, resultsByMatch map[string]domain.MatchResult) ([]officialStandingRow, bool) {
+	rowsByTeam := make(map[string]*officialStandingRow)
+	groupMatchCount := 0
+	for _, match := range matches {
+		if standingPredictionGroupID(match) != groupID {
+			continue
+		}
+
+		homeTeamID := standingTeamID(match.HomeTeam, match.HomeSlot)
+		awayTeamID := standingTeamID(match.AwayTeam, match.AwaySlot)
+		if homeTeamID == "" || awayTeamID == "" {
+			return nil, false
+		}
+		result, ok := resultsByMatch[match.ID]
+		if !ok {
+			return nil, false
+		}
+		groupMatchCount++
+
+		homeRow := officialStandingRowForTeam(rowsByTeam, homeTeamID)
+		awayRow := officialStandingRowForTeam(rowsByTeam, awayTeamID)
+		homeRow.GoalsFor += result.HomeScore
+		homeRow.GoalsAgainst += result.AwayScore
+		awayRow.GoalsFor += result.AwayScore
+		awayRow.GoalsAgainst += result.HomeScore
+		homeRow.GoalDifference = homeRow.GoalsFor - homeRow.GoalsAgainst
+		awayRow.GoalDifference = awayRow.GoalsFor - awayRow.GoalsAgainst
+
+		switch matchOutcome(result.HomeScore, result.AwayScore) {
+		case 1:
+			homeRow.Points += 3
+		case -1:
+			awayRow.Points += 3
+		default:
+			homeRow.Points++
+			awayRow.Points++
+		}
+	}
+	if groupMatchCount == 0 || len(rowsByTeam) < 2 {
+		return nil, false
+	}
+
+	rows := make([]officialStandingRow, 0, len(rowsByTeam))
+	for _, row := range rowsByTeam {
+		rows = append(rows, *row)
+	}
+	sort.SliceStable(rows, func(i int, j int) bool {
+		if rows[i].Points != rows[j].Points {
+			return rows[i].Points > rows[j].Points
+		}
+		if rows[i].GoalDifference != rows[j].GoalDifference {
+			return rows[i].GoalDifference > rows[j].GoalDifference
+		}
+		if rows[i].GoalsFor != rows[j].GoalsFor {
+			return rows[i].GoalsFor > rows[j].GoalsFor
+		}
+		return rows[i].TeamID < rows[j].TeamID
+	})
+	if hasUnresolvedStandingTie(rows) {
+		return nil, false
+	}
+
+	return rows, true
+}
+
+func hasUnresolvedStandingTie(rows []officialStandingRow) bool {
+	for index := 1; index < len(rows); index++ {
+		if rows[index-1].Points == rows[index].Points &&
+			rows[index-1].GoalDifference == rows[index].GoalDifference &&
+			rows[index-1].GoalsFor == rows[index].GoalsFor {
+			return true
+		}
+	}
+
+	return false
+}
+
+func officialStandingRowForTeam(rowsByTeam map[string]*officialStandingRow, teamID string) *officialStandingRow {
+	row, exists := rowsByTeam[teamID]
+	if exists {
+		return row
+	}
+
+	row = &officialStandingRow{TeamID: teamID}
+	rowsByTeam[teamID] = row
+	return row
+}
+
+func standingPointExplanation(correctPositions int) string {
+	if correctPositions == 1 {
+		return "1 posicion exacta de grupo"
+	}
+	return strconv.Itoa(correctPositions) + " posiciones exactas de grupo"
 }
 
 func matchOutcome(homeScore int, awayScore int) int {

@@ -10,3 +10,4 @@ CREATE TABLE standing_predictions (
 );
 
 CREATE INDEX idx_standing_predictions_pool_user ON standing_predictions(pool_id, user_id);
+CREATE INDEX idx_standing_predictions_pool_group ON standing_predictions(pool_id, group_id);

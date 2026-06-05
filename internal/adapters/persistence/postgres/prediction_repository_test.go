@@ -636,7 +636,7 @@ func TestPredictionRepositoryListPointTotalsByPoolMapsRows(t *testing.T) {
 func TestPredictionRepositoryListPointEventDetailsByPoolUserMapsRows(t *testing.T) {
 	createdAt := time.Date(2026, time.June, 11, 22, 0, 0, 0, time.UTC)
 	rows := &fakePredictionRows{values: [][]any{
-		predictionValues("pool-id", "user-id", "prediction-id", "match-id", int64(1), domain.ScoringRuleExactScore, 5, "Marcador exacto", createdAt),
+		predictionValues("pool-id", "user-id", "prediction-id", nil, "match-id", int64(1), domain.ScoringRuleExactScore, 5, "Marcador exacto", createdAt),
 	}}
 	db := &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: rows}}
 
@@ -655,7 +655,7 @@ func TestPredictionRepositoryListPointEventDetailsByPoolUserMapsRows(t *testing.
 		db.args[1] != "user-id" {
 		t.Fatalf("ListPointEventDetailsByPoolUser query = %q args = %#v", db.query, db.args)
 	}
-	if len(details) != 1 || details[0].PredictionID != "prediction-id" || details[0].MatchID != "match-id" || details[0].MatchNumber != 1 || details[0].Points != 5 {
+	if len(details) != 1 || details[0].PredictionID != "prediction-id" || details[0].StandingPredictionID != "" || details[0].MatchID != "match-id" || details[0].MatchNumber != 1 || details[0].Points != 5 {
 		t.Fatalf("ListPointEventDetailsByPoolUser returned unexpected details: %#v", details)
 	}
 }
@@ -695,7 +695,7 @@ func TestPredictionRepositoryRankingQueriesErrors(t *testing.T) {
 				return err
 			},
 			db: &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: &fakePredictionRows{
-				values: [][]any{predictionValues("pool-id", "user-id", "prediction-id", "match-id", int64(1), domain.ScoringRuleExactScore, 5, "Marcador exacto", time.Now())},
+				values: [][]any{predictionValues("pool-id", "user-id", "prediction-id", nil, "match-id", int64(1), domain.ScoringRuleExactScore, 5, "Marcador exacto", time.Now())},
 				err:    rowsErr,
 			}}},
 		},
@@ -728,7 +728,7 @@ func TestPredictionRepositorySaveMatchResultWithPointEventsMapsResultAndEvents(t
 		RecordedAt:   recordedAt,
 	}, "admin-id", []domain.PointEvent{
 		{UserID: "user-id", PredictionID: "prediction-id", RuleCode: domain.ScoringRuleExactScore, Points: 5, Explanation: "Marcador exacto"},
-	})
+	}, "")
 	if err != nil {
 		t.Fatalf("SaveMatchResultWithPointEvents returned error: %v", err)
 	}
@@ -810,7 +810,7 @@ func TestPredictionRepositorySaveMatchResultWithPointEventsAuditsPreviousResult(
 		AwayScore:    1,
 		ResultStatus: "final",
 		RecordedAt:   recordedAt,
-	}, "admin-id", nil)
+	}, "admin-id", nil, "")
 	if err != nil {
 		t.Fatalf("SaveMatchResultWithPointEvents returned error: %v", err)
 	}
@@ -836,6 +836,78 @@ func TestPredictionRepositorySaveMatchResultWithPointEventsAuditsPreviousResult(
 	}
 }
 
+func TestPredictionRepositorySaveMatchResultWithPointEventsDeletesStandingGroupEvents(t *testing.T) {
+	recordedAt := time.Date(2026, time.June, 15, 22, 0, 0, 0, time.UTC)
+	tx := &fakePredictionTx{
+		row: predictionRow("pool-id", "match-id", 2, 1, "final", recordedAt),
+	}
+	db := &fakePredictionQueryer{
+		tx: tx,
+	}
+
+	_, err := NewPredictionRepository(db).SaveMatchResultWithPointEvents(context.Background(), "pool-id", domain.MatchResult{
+		MatchID:      "match-id",
+		HomeScore:    2,
+		AwayScore:    1,
+		ResultStatus: "final",
+		RecordedAt:   recordedAt,
+	}, "admin-id", nil, "group-a")
+	if err != nil {
+		t.Fatalf("SaveMatchResultWithPointEvents returned error: %v", err)
+	}
+
+	if len(tx.execQueries) != 5 ||
+		!strings.Contains(tx.execQueries[4], "USING standing_predictions") ||
+		len(tx.execArgsHistory[4]) != 3 ||
+		tx.execArgsHistory[4][0] != "pool-id" ||
+		tx.execArgsHistory[4][1] != "group-a" ||
+		tx.execArgsHistory[4][2] != domain.ScoringRuleGroupPositionExact {
+		t.Fatalf("SaveMatchResultWithPointEvents standing delete query/args = %#v %#v", tx.execQueries, tx.execArgsHistory)
+	}
+}
+
+func TestPredictionRepositorySaveMatchResultWithPointEventsMapsStandingEvents(t *testing.T) {
+	recordedAt := time.Date(2026, time.June, 15, 22, 0, 0, 0, time.UTC)
+	tx := &fakePredictionTx{
+		row: predictionRow("pool-id", "match-id", 2, 1, "final", recordedAt),
+	}
+	db := &fakePredictionQueryer{
+		tx: tx,
+	}
+
+	_, err := NewPredictionRepository(db).SaveMatchResultWithPointEvents(context.Background(), "pool-id", domain.MatchResult{
+		MatchID:      "match-id",
+		HomeScore:    2,
+		AwayScore:    1,
+		ResultStatus: "final",
+		RecordedAt:   recordedAt,
+	}, "admin-id", []domain.PointEvent{
+		{UserID: "user-id", StandingPredictionID: "standing-id", RuleCode: domain.ScoringRuleGroupPositionExact, Points: 6, Explanation: "3 posiciones exactas de grupo"},
+	}, "group-a")
+	if err != nil {
+		t.Fatalf("SaveMatchResultWithPointEvents returned error: %v", err)
+	}
+
+	if len(tx.execQueries) != 6 ||
+		!strings.Contains(tx.execQueries[5], "INSERT INTO point_events") ||
+		!strings.Contains(tx.execQueries[5], "standing_prediction_id") ||
+		!strings.Contains(tx.execQueries[5], "ON CONFLICT (pool_id, standing_prediction_id, rule_code)") {
+		t.Fatalf("SaveMatchResultWithPointEvents standing event query = %#v", tx.execQueries)
+	}
+	userIDs, ok := tx.execArgsHistory[5][1].([]string)
+	if !ok || len(userIDs) != 1 || userIDs[0] != "user-id" {
+		t.Fatalf("SaveMatchResultWithPointEvents standing user ids = %#v", tx.execArgsHistory[5][1])
+	}
+	standingPredictionIDs, ok := tx.execArgsHistory[5][2].([]string)
+	if !ok || len(standingPredictionIDs) != 1 || standingPredictionIDs[0] != "standing-id" {
+		t.Fatalf("SaveMatchResultWithPointEvents standing prediction ids = %#v", tx.execArgsHistory[5][2])
+	}
+	ruleCodes, ok := tx.execArgsHistory[5][3].([]string)
+	if !ok || len(ruleCodes) != 1 || ruleCodes[0] != domain.ScoringRuleGroupPositionExact {
+		t.Fatalf("SaveMatchResultWithPointEvents standing rule codes = %#v", tx.execArgsHistory[5][3])
+	}
+}
+
 func TestPredictionRepositorySaveMatchResultWithPointEventsErrors(t *testing.T) {
 	foreignKeyErr := &pgconn.PgError{Code: "23503"}
 	queryErr := errors.New("query failed")
@@ -853,7 +925,7 @@ func TestPredictionRepositorySaveMatchResultWithPointEventsErrors(t *testing.T) 
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := NewPredictionRepository(tt.db).SaveMatchResultWithPointEvents(context.Background(), "pool-id", domain.MatchResult{}, "admin-id", nil)
+			_, err := NewPredictionRepository(tt.db).SaveMatchResultWithPointEvents(context.Background(), "pool-id", domain.MatchResult{}, "admin-id", nil, "")
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
@@ -934,6 +1006,31 @@ func TestPredictionRepositoryListStandingsByPoolUserMapsRows(t *testing.T) {
 	}
 	if len(predictions) != 2 || predictions[0].ID != "standing-1" || predictions[1].TeamIDs[1] != "team-d" {
 		t.Fatalf("ListStandingsByPoolUser returned unexpected predictions: %#v", predictions)
+	}
+}
+
+func TestPredictionRepositoryListStandingsByPoolGroupMapsRows(t *testing.T) {
+	createdAt := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	updatedAt := createdAt.Add(time.Hour)
+	rows := &fakePredictionRows{values: [][]any{
+		predictionValues("standing-1", "pool-id", "user-a", "group-a", []string{"team-a", "team-b"}, createdAt, updatedAt),
+		predictionValues("standing-2", "pool-id", "user-b", "group-a", []string{"team-b", "team-a"}, createdAt, updatedAt),
+	}}
+	db := &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: rows}}
+
+	predictions, err := NewPredictionRepository(db).ListStandingsByPoolGroup(context.Background(), "pool-id", "group-a")
+	if err != nil {
+		t.Fatalf("ListStandingsByPoolGroup returned error: %v", err)
+	}
+
+	if !rows.closed {
+		t.Fatal("ListStandingsByPoolGroup should close rows")
+	}
+	if !strings.Contains(db.query, "FROM standing_predictions") || len(db.args) != 2 || db.args[0] != "pool-id" || db.args[1] != "group-a" {
+		t.Fatalf("ListStandingsByPoolGroup query = %q args = %#v", db.query, db.args)
+	}
+	if len(predictions) != 2 || predictions[0].UserID != "user-a" || predictions[1].TeamIDs[0] != "team-b" {
+		t.Fatalf("ListStandingsByPoolGroup returned unexpected predictions: %#v", predictions)
 	}
 }
 

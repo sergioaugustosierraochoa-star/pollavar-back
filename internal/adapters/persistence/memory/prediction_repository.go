@@ -333,13 +333,14 @@ func (r *PredictionRepository) ListPointEventDetailsByPoolUser(ctx context.Conte
 			continue
 		}
 		detail := domain.PointEventDetail{
-			PoolID:       event.PoolID,
-			UserID:       event.UserID,
-			PredictionID: event.PredictionID,
-			RuleCode:     event.RuleCode,
-			Points:       event.Points,
-			Explanation:  event.Explanation,
-			CreatedAt:    event.CreatedAt,
+			PoolID:               event.PoolID,
+			UserID:               event.UserID,
+			PredictionID:         event.PredictionID,
+			StandingPredictionID: event.StandingPredictionID,
+			RuleCode:             event.RuleCode,
+			Points:               event.Points,
+			Explanation:          event.Explanation,
+			CreatedAt:            event.CreatedAt,
 		}
 		if prediction, exists := r.predictionByIDForPoolUser(event.PredictionID, event.PoolID, event.UserID); exists {
 			detail.MatchID = prediction.MatchID
@@ -367,7 +368,7 @@ func (r *PredictionRepository) ListPointEventDetailsByPoolUser(ctx context.Conte
 	return details, nil
 }
 
-func (r *PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent) (domain.MatchResult, error) {
+func (r *PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent, standingGroupID string) (domain.MatchResult, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.MatchResult{}, err
 	}
@@ -410,11 +411,22 @@ func (r *PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Contex
 			predictionIDs[prediction.ID] = struct{}{}
 		}
 	}
+	standingPredictionIDs := make(map[string]struct{})
+	normalizedStandingGroupID := strings.TrimSpace(standingGroupID)
+	if normalizedStandingGroupID != "" {
+		for _, prediction := range r.standings {
+			if prediction.PoolID == normalizedPoolID && prediction.GroupID == normalizedStandingGroupID {
+				standingPredictionIDs[prediction.ID] = struct{}{}
+			}
+		}
+	}
 
 	filteredEvents := r.pointEvents[:0]
 	for _, event := range r.pointEvents {
-		_, shouldReplace := predictionIDs[event.PredictionID]
-		if event.PoolID == normalizedPoolID && shouldReplace {
+		_, shouldReplaceMatchEvent := predictionIDs[event.PredictionID]
+		_, shouldReplaceStandingEvent := standingPredictionIDs[event.StandingPredictionID]
+		shouldReplaceStandingEvent = shouldReplaceStandingEvent && event.RuleCode == domain.ScoringRuleGroupPositionExact
+		if event.PoolID == normalizedPoolID && (shouldReplaceMatchEvent || shouldReplaceStandingEvent) {
 			continue
 		}
 		filteredEvents = append(filteredEvents, event)
@@ -490,6 +502,32 @@ func (r *PredictionRepository) ListStandingsByPoolUser(ctx context.Context, pool
 	}
 	sort.Slice(standings, func(i int, j int) bool {
 		return standings[i].GroupID < standings[j].GroupID
+	})
+
+	return standings, nil
+}
+
+func (r *PredictionRepository) ListStandingsByPoolGroup(ctx context.Context, poolID string, groupID string) ([]domain.StandingPrediction, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedGroupID := strings.TrimSpace(groupID)
+	standings := make([]domain.StandingPrediction, 0)
+	for _, prediction := range r.standings {
+		if prediction.PoolID == normalizedPoolID && prediction.GroupID == normalizedGroupID {
+			standings = append(standings, cloneStandingPrediction(prediction))
+		}
+	}
+	sort.Slice(standings, func(i int, j int) bool {
+		if standings[i].UserID != standings[j].UserID {
+			return standings[i].UserID < standings[j].UserID
+		}
+		return standings[i].ID < standings[j].ID
 	})
 
 	return standings, nil

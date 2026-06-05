@@ -555,7 +555,7 @@ func scoringRulesInDefaultOrder(rulesByCode map[string]domain.ScoringRule) []dom
 
 func isKnownScoringRule(code string) bool {
 	switch code {
-	case domain.ScoringRuleExactScore, domain.ScoringRuleMatchResult:
+	case domain.ScoringRuleExactScore, domain.ScoringRuleMatchResult, domain.ScoringRuleGroupPositionExact:
 		return true
 	default:
 		return false

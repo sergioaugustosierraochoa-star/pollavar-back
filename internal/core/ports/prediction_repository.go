@@ -19,7 +19,8 @@ type PredictionRepository interface {
 	ListPointTotalsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.PredictionPointTotal, error)
 	ListPointTotalsByPool(ctx context.Context, poolID string) ([]domain.UserPointTotal, error)
 	ListPointEventDetailsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.PointEventDetail, error)
-	SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent) (domain.MatchResult, error)
+	SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent, standingGroupID string) (domain.MatchResult, error)
 	UpsertStanding(ctx context.Context, prediction domain.StandingPrediction) (domain.StandingPrediction, error)
 	ListStandingsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.StandingPrediction, error)
+	ListStandingsByPoolGroup(ctx context.Context, poolID string, groupID string) ([]domain.StandingPrediction, error)
 }

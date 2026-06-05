@@ -125,18 +125,19 @@ func TestPoolRepositoryScoringRules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListScoringRules returned error: %v", err)
 	}
-	if len(rules) != 2 || rules[0].Code != domain.ScoringRuleExactScore || rules[1].Code != domain.ScoringRuleMatchResult {
+	if len(rules) != 3 || rules[0].Code != domain.ScoringRuleExactScore || rules[1].Code != domain.ScoringRuleMatchResult || rules[2].Code != domain.ScoringRuleGroupPositionExact {
 		t.Fatalf("ListScoringRules returned unexpected rules: %#v", rules)
 	}
 
 	updatedRules, err := repository.ReplaceScoringRules(context.Background(), pool.ID, []domain.ScoringRule{
 		{Code: domain.ScoringRuleExactScore, Points: 7, Enabled: true},
 		{Code: domain.ScoringRuleMatchResult, Points: 2, Enabled: false},
+		{Code: domain.ScoringRuleGroupPositionExact, Points: 4, Enabled: true},
 	})
 	if err != nil {
 		t.Fatalf("ReplaceScoringRules returned error: %v", err)
 	}
-	if len(updatedRules) != 2 || updatedRules[0].Points != 7 || updatedRules[1].Enabled {
+	if len(updatedRules) != 3 || updatedRules[0].Points != 7 || updatedRules[1].Enabled || updatedRules[2].Points != 4 {
 		t.Fatalf("ReplaceScoringRules returned unexpected rules: %#v", updatedRules)
 	}
 

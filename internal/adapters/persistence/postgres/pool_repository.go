@@ -627,6 +627,7 @@ WHERE pool_id = $1
 ORDER BY CASE code
     WHEN 'exact_score' THEN 1
     WHEN 'match_result' THEN 2
+    WHEN 'group_position_exact' THEN 3
     ELSE 99
 END, code
 `
@@ -651,6 +652,7 @@ FROM inserted
 ORDER BY CASE code
     WHEN 'exact_score' THEN 1
     WHEN 'match_result' THEN 2
+    WHEN 'group_position_exact' THEN 3
     ELSE 99
 END, code
 `

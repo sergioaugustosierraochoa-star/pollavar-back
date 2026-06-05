@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"pollavar-back/internal/core/domain"
@@ -280,8 +281,8 @@ func (r PredictionRepository) ListPointEventDetailsByPoolUser(ctx context.Contex
 	return details, nil
 }
 
-func (r PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent) (domain.MatchResult, error) {
-	userIDs, predictionIDs, ruleCodes, points, explanations := splitPointEvents(events)
+func (r PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent, standingGroupID string) (domain.MatchResult, error) {
+	matchUserIDs, predictionIDs, matchRuleCodes, matchPoints, matchExplanations, standingUserIDs, standingPredictionIDs, standingRuleCodes, standingPoints, standingExplanations := splitPointEvents(events)
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return domain.MatchResult{}, err
@@ -334,14 +335,33 @@ func (r PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context
 	if _, err := tx.Exec(ctx, deleteMatchPointEventsQuery, poolID, result.MatchID); err != nil {
 		return domain.MatchResult{}, err
 	}
-	if len(events) > 0 {
+	if normalizedStandingGroupID := strings.TrimSpace(standingGroupID); normalizedStandingGroupID != "" {
+		if _, err := tx.Exec(ctx, deleteStandingPointEventsByGroupQuery, poolID, normalizedStandingGroupID, domain.ScoringRuleGroupPositionExact); err != nil {
+			return domain.MatchResult{}, err
+		}
+	}
+	if len(predictionIDs) > 0 {
 		_, err := tx.Exec(ctx, upsertPointEventsQuery,
 			poolID,
-			userIDs,
+			matchUserIDs,
 			predictionIDs,
-			ruleCodes,
-			points,
-			explanations,
+			matchRuleCodes,
+			matchPoints,
+			matchExplanations,
+			result.RecordedAt,
+		)
+		if err != nil {
+			return domain.MatchResult{}, mapPredictionWriteError(err)
+		}
+	}
+	if len(standingPredictionIDs) > 0 {
+		_, err := tx.Exec(ctx, upsertStandingPointEventsQuery,
+			poolID,
+			standingUserIDs,
+			standingPredictionIDs,
+			standingRuleCodes,
+			standingPoints,
+			standingExplanations,
 			result.RecordedAt,
 		)
 		if err != nil {
@@ -374,6 +394,24 @@ func (r PredictionRepository) UpsertStanding(ctx context.Context, prediction dom
 
 func (r PredictionRepository) ListStandingsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.StandingPrediction, error) {
 	rows, err := r.db.Query(ctx, standingPredictionsByPoolUserQuery, poolID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	predictions, err := scanStandingPredictions(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return predictions, nil
+}
+
+func (r PredictionRepository) ListStandingsByPoolGroup(ctx context.Context, poolID string, groupID string) ([]domain.StandingPrediction, error) {
+	rows, err := r.db.Query(ctx, standingPredictionsByPoolGroupQuery, poolID, groupID)
 	if err != nil {
 		return nil, err
 	}
@@ -691,12 +729,14 @@ func scanUserPointTotal(row Row) (domain.UserPointTotal, error) {
 func scanPointEventDetail(row Row) (domain.PointEventDetail, error) {
 	var detail domain.PointEventDetail
 	var predictionID sql.NullString
+	var standingPredictionID sql.NullString
 	var matchID sql.NullString
 	var matchNumber sql.NullInt64
 	err := row.Scan(
 		&detail.PoolID,
 		&detail.UserID,
 		&predictionID,
+		&standingPredictionID,
 		&matchID,
 		&matchNumber,
 		&detail.RuleCode,
@@ -708,6 +748,7 @@ func scanPointEventDetail(row Row) (domain.PointEventDetail, error) {
 		return domain.PointEventDetail{}, err
 	}
 	detail.PredictionID = stringValue(predictionID)
+	detail.StandingPredictionID = stringValue(standingPredictionID)
 	detail.MatchID = stringValue(matchID)
 	detail.MatchNumber = intValue(matchNumber)
 
@@ -829,21 +870,35 @@ func findPredictionSnapshot(ctx context.Context, queryer Queryer, poolID string,
 	return snapshot, nil
 }
 
-func splitPointEvents(events []domain.PointEvent) ([]string, []string, []string, []int, []string) {
-	userIDs := make([]string, 0, len(events))
+func splitPointEvents(events []domain.PointEvent) ([]string, []string, []string, []int, []string, []string, []string, []string, []int, []string) {
+	matchUserIDs := make([]string, 0, len(events))
 	predictionIDs := make([]string, 0, len(events))
-	ruleCodes := make([]string, 0, len(events))
-	points := make([]int, 0, len(events))
-	explanations := make([]string, 0, len(events))
+	matchRuleCodes := make([]string, 0, len(events))
+	matchPoints := make([]int, 0, len(events))
+	matchExplanations := make([]string, 0, len(events))
+	standingUserIDs := make([]string, 0, len(events))
+	standingPredictionIDs := make([]string, 0, len(events))
+	standingRuleCodes := make([]string, 0, len(events))
+	standingPoints := make([]int, 0, len(events))
+	standingExplanations := make([]string, 0, len(events))
 	for _, event := range events {
-		userIDs = append(userIDs, event.UserID)
+		if event.StandingPredictionID != "" {
+			standingUserIDs = append(standingUserIDs, event.UserID)
+			standingPredictionIDs = append(standingPredictionIDs, event.StandingPredictionID)
+			standingRuleCodes = append(standingRuleCodes, event.RuleCode)
+			standingPoints = append(standingPoints, event.Points)
+			standingExplanations = append(standingExplanations, event.Explanation)
+			continue
+		}
+
+		matchUserIDs = append(matchUserIDs, event.UserID)
 		predictionIDs = append(predictionIDs, event.PredictionID)
-		ruleCodes = append(ruleCodes, event.RuleCode)
-		points = append(points, event.Points)
-		explanations = append(explanations, event.Explanation)
+		matchRuleCodes = append(matchRuleCodes, event.RuleCode)
+		matchPoints = append(matchPoints, event.Points)
+		matchExplanations = append(matchExplanations, event.Explanation)
 	}
 
-	return userIDs, predictionIDs, ruleCodes, points, explanations
+	return matchUserIDs, predictionIDs, matchRuleCodes, matchPoints, matchExplanations, standingUserIDs, standingPredictionIDs, standingRuleCodes, standingPoints, standingExplanations
 }
 
 func matchResultAuditAction(previous *domain.MatchResult) domain.MatchResultAuditAction {
@@ -1126,6 +1181,7 @@ SELECT
     pe.pool_id::text,
     pe.user_id::text,
     pe.prediction_id::text,
+    pe.standing_prediction_id::text,
     p.match_id::text,
     m.match_number,
     pe.rule_code,
@@ -1277,11 +1333,22 @@ WHERE pe.pool_id = $1
     AND p.match_id = $2
 `
 
+const deleteStandingPointEventsByGroupQuery = `
+DELETE FROM point_events pe
+USING standing_predictions sp
+WHERE pe.pool_id = $1
+    AND pe.standing_prediction_id = sp.id
+    AND sp.pool_id = $1
+    AND sp.group_id = $2
+    AND pe.rule_code = $3
+`
+
 const upsertPointEventsQuery = `
 INSERT INTO point_events (
     pool_id,
     user_id,
     prediction_id,
+    standing_prediction_id,
     rule_code,
     points,
     explanation,
@@ -1291,6 +1358,7 @@ SELECT
     $1::uuid,
     input_events.user_id::uuid,
     input_events.prediction_id::uuid,
+    NULL,
     input_events.rule_code,
     input_events.points,
     input_events.explanation,
@@ -1303,6 +1371,40 @@ FROM unnest(
     $6::text[]
 ) AS input_events(user_id, prediction_id, rule_code, points, explanation)
 ON CONFLICT (pool_id, prediction_id, rule_code) WHERE prediction_id IS NOT NULL DO UPDATE SET
+    user_id = EXCLUDED.user_id,
+    points = EXCLUDED.points,
+    explanation = EXCLUDED.explanation,
+    created_at = EXCLUDED.created_at
+`
+
+const upsertStandingPointEventsQuery = `
+INSERT INTO point_events (
+    pool_id,
+    user_id,
+    prediction_id,
+    standing_prediction_id,
+    rule_code,
+    points,
+    explanation,
+    created_at
+)
+SELECT
+    $1::uuid,
+    input_events.user_id::uuid,
+    NULL,
+    input_events.standing_prediction_id::uuid,
+    input_events.rule_code,
+    input_events.points,
+    input_events.explanation,
+    $7
+FROM unnest(
+    $2::text[],
+    $3::text[],
+    $4::text[],
+    $5::integer[],
+    $6::text[]
+) AS input_events(user_id, standing_prediction_id, rule_code, points, explanation)
+ON CONFLICT (pool_id, standing_prediction_id, rule_code) WHERE standing_prediction_id IS NOT NULL DO UPDATE SET
     user_id = EXCLUDED.user_id,
     points = EXCLUDED.points,
     explanation = EXCLUDED.explanation,
@@ -1338,4 +1440,18 @@ SELECT
 FROM standing_predictions
 WHERE pool_id = $1 AND user_id = $2
 ORDER BY group_id
+`
+
+const standingPredictionsByPoolGroupQuery = `
+SELECT
+    id::text,
+    pool_id::text,
+    user_id::text,
+    group_id,
+    team_ids,
+    created_at,
+    updated_at
+FROM standing_predictions
+WHERE pool_id = $1 AND group_id = $2
+ORDER BY user_id, id
 `

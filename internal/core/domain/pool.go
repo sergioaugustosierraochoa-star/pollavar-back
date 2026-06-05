@@ -9,8 +9,9 @@ const (
 )
 
 const (
-	ScoringRuleExactScore  = "exact_score"
-	ScoringRuleMatchResult = "match_result"
+	ScoringRuleExactScore         = "exact_score"
+	ScoringRuleMatchResult        = "match_result"
+	ScoringRuleGroupPositionExact = "group_position_exact"
 )
 
 const PrizeRuleRanking = "ranking"
@@ -91,6 +92,7 @@ func DefaultScoringRules() []ScoringRule {
 	return []ScoringRule{
 		{Code: ScoringRuleExactScore, Points: 5, Enabled: true},
 		{Code: ScoringRuleMatchResult, Points: 3, Enabled: true},
+		{Code: ScoringRuleGroupPositionExact, Points: 2, Enabled: true},
 	}
 }
 

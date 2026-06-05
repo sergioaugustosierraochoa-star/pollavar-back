@@ -1905,6 +1905,7 @@ components:
           enum:
             - exact_score
             - match_result
+            - group_position_exact
           example: exact_score
         points:
           type: integer
@@ -2718,6 +2719,7 @@ components:
         - pool_id
         - user_id
         - prediction_id
+        - standing_prediction_id
         - match_id
         - match_number
         - rule_code
@@ -2734,6 +2736,9 @@ components:
         prediction_id:
           type: string
           example: prediction-id
+        standing_prediction_id:
+          type: string
+          example: standing-prediction-id
         match_id:
           type: string
           example: fifa-world-cup-2026-match-001
@@ -2747,6 +2752,7 @@ components:
           enum:
             - exact_score
             - match_result
+            - group_position_exact
           example: exact_score
         points:
           type: integer
@@ -2773,6 +2779,7 @@ components:
           enum:
             - exact_score
             - match_result
+            - group_position_exact
           example: exact_score
         points:
           type: integer

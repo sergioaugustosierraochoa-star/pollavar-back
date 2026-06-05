@@ -247,7 +247,7 @@ func TestPredictionRepositorySaveMatchResultWithPointEvents(t *testing.T) {
 		RecordedAt:   now,
 	}, "admin-id", []domain.PointEvent{
 		{PoolID: "pool-id", UserID: "user-id", PredictionID: prediction.ID, RuleCode: domain.ScoringRuleExactScore, Points: 5, Explanation: "Marcador exacto", CreatedAt: now},
-	})
+	}, "")
 	if err != nil {
 		t.Fatalf("SaveMatchResultWithPointEvents returned error: %v", err)
 	}
@@ -261,7 +261,7 @@ func TestPredictionRepositorySaveMatchResultWithPointEvents(t *testing.T) {
 		AwayScore:    3,
 		ResultStatus: "final",
 		RecordedAt:   now,
-	}, "admin-id", nil)
+	}, "admin-id", nil, "")
 	if err != nil {
 		t.Fatalf("SaveMatchResultWithPointEvents other pool returned error: %v", err)
 	}
@@ -314,7 +314,7 @@ func TestPredictionRepositorySaveMatchResultWithPointEvents(t *testing.T) {
 		AwayScore:    0,
 		ResultStatus: "final",
 		RecordedAt:   now.Add(time.Hour),
-	}, "admin-id", nil)
+	}, "admin-id", nil, "")
 	if err != nil {
 		t.Fatalf("SaveMatchResultWithPointEvents update returned error: %v", err)
 	}
@@ -380,15 +380,79 @@ func TestPredictionRepositoryPointDetailsDoNotResolveForeignPrediction(t *testin
 	}
 }
 
+func TestPredictionRepositorySaveMatchResultWithPointEventsReplacesStandingEvents(t *testing.T) {
+	repository := NewPredictionRepository()
+	now := time.Date(2026, time.June, 15, 22, 0, 0, 0, time.UTC)
+	standingA, err := repository.UpsertStanding(context.Background(), domain.StandingPrediction{
+		PoolID:    "pool-id",
+		UserID:    "user-a",
+		GroupID:   "group-a",
+		TeamIDs:   []string{"team-a", "team-b"},
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("UpsertStanding A returned error: %v", err)
+	}
+	standingB, err := repository.UpsertStanding(context.Background(), domain.StandingPrediction{
+		PoolID:    "pool-id",
+		UserID:    "user-b",
+		GroupID:   "group-a",
+		TeamIDs:   []string{"team-b", "team-a"},
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("UpsertStanding B returned error: %v", err)
+	}
+	otherGroupStanding, err := repository.UpsertStanding(context.Background(), domain.StandingPrediction{
+		PoolID:    "pool-id",
+		UserID:    "user-a",
+		GroupID:   "group-b",
+		TeamIDs:   []string{"team-c", "team-d"},
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("UpsertStanding other group returned error: %v", err)
+	}
+	repository.pointEvents = []domain.PointEvent{
+		{PoolID: "pool-id", UserID: "user-a", StandingPredictionID: standingA.ID, RuleCode: domain.ScoringRuleGroupPositionExact, Points: 2, Explanation: "viejo", CreatedAt: now},
+		{PoolID: "pool-id", UserID: "user-b", StandingPredictionID: standingB.ID, RuleCode: domain.ScoringRuleGroupPositionExact, Points: 2, Explanation: "viejo", CreatedAt: now},
+		{PoolID: "pool-id", UserID: "user-a", StandingPredictionID: otherGroupStanding.ID, RuleCode: domain.ScoringRuleGroupPositionExact, Points: 2, Explanation: "otro grupo", CreatedAt: now},
+	}
+
+	_, err = repository.SaveMatchResultWithPointEvents(context.Background(), "pool-id", domain.MatchResult{
+		MatchID:      "match-id",
+		HomeScore:    1,
+		AwayScore:    0,
+		ResultStatus: "final",
+		RecordedAt:   now,
+	}, "admin-id", []domain.PointEvent{
+		{PoolID: "pool-id", UserID: "user-a", StandingPredictionID: standingA.ID, RuleCode: domain.ScoringRuleGroupPositionExact, Points: 4, Explanation: "nuevo", CreatedAt: now},
+	}, "group-a")
+	if err != nil {
+		t.Fatalf("SaveMatchResultWithPointEvents returned error: %v", err)
+	}
+
+	totals, err := repository.ListPointTotalsByPool(context.Background(), "pool-id")
+	if err != nil {
+		t.Fatalf("ListPointTotalsByPool returned error: %v", err)
+	}
+	if len(totals) != 1 || totals[0].UserID != "user-a" || totals[0].Points != 6 || totals[0].EventCount != 2 {
+		t.Fatalf("SaveMatchResultWithPointEvents should replace only group-a standing events, got %#v", totals)
+	}
+}
+
 func TestPredictionRepositorySaveMatchResultWithPointEventsErrors(t *testing.T) {
 	repository := NewPredictionRepository()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if _, err := repository.SaveMatchResultWithPointEvents(ctx, "pool-id", domain.MatchResult{MatchID: "match-id"}, "admin-id", nil); !errors.Is(err, context.Canceled) {
+	if _, err := repository.SaveMatchResultWithPointEvents(ctx, "pool-id", domain.MatchResult{MatchID: "match-id"}, "admin-id", nil, ""); !errors.Is(err, context.Canceled) {
 		t.Fatalf("SaveMatchResultWithPointEvents context error = %v", err)
 	}
-	if _, err := repository.SaveMatchResultWithPointEvents(context.Background(), "", domain.MatchResult{MatchID: "match-id"}, "admin-id", nil); !errors.Is(err, domain.ErrInvalidInput) {
+	if _, err := repository.SaveMatchResultWithPointEvents(context.Background(), "", domain.MatchResult{MatchID: "match-id"}, "admin-id", nil, ""); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("SaveMatchResultWithPointEvents invalid pool error = %v", err)
 	}
 }
@@ -456,6 +520,14 @@ func TestPredictionRepositoryUpsertStandingAndListStandingsByPoolUser(t *testing
 	if len(standings) != 1 || standings[0].ID != created.ID || standings[0].TeamIDs[0] != "team-b" {
 		t.Fatalf("ListStandingsByPoolUser returned unexpected standings: %#v", standings)
 	}
+
+	groupStandings, err := repository.ListStandingsByPoolGroup(context.Background(), " pool-id ", " group-a ")
+	if err != nil {
+		t.Fatalf("ListStandingsByPoolGroup returned error: %v", err)
+	}
+	if len(groupStandings) != 1 || groupStandings[0].ID != created.ID || groupStandings[0].UserID != "user-id" {
+		t.Fatalf("ListStandingsByPoolGroup returned unexpected standings: %#v", groupStandings)
+	}
 }
 
 func TestPredictionRepositoryUpsertStandingAndListStandingsErrors(t *testing.T) {
@@ -468,6 +540,9 @@ func TestPredictionRepositoryUpsertStandingAndListStandingsErrors(t *testing.T) 
 	}
 	if _, err := repository.ListStandingsByPoolUser(ctx, "pool-id", "user-id"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ListStandingsByPoolUser context error = %v", err)
+	}
+	if _, err := repository.ListStandingsByPoolGroup(ctx, "pool-id", "group-a"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ListStandingsByPoolGroup context error = %v", err)
 	}
 
 	previousReader := randomReader

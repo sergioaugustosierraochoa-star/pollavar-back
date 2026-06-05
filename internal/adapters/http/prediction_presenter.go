@@ -110,15 +110,16 @@ type rankingEntryResponse struct {
 }
 
 type pointEventDetailResponse struct {
-	PoolID       string    `json:"pool_id"`
-	UserID       string    `json:"user_id"`
-	PredictionID string    `json:"prediction_id"`
-	MatchID      string    `json:"match_id"`
-	MatchNumber  int       `json:"match_number"`
-	RuleCode     string    `json:"rule_code"`
-	Points       int       `json:"points"`
-	Explanation  string    `json:"explanation"`
-	CreatedAt    time.Time `json:"created_at"`
+	PoolID               string    `json:"pool_id"`
+	UserID               string    `json:"user_id"`
+	PredictionID         string    `json:"prediction_id"`
+	StandingPredictionID string    `json:"standing_prediction_id"`
+	MatchID              string    `json:"match_id"`
+	MatchNumber          int       `json:"match_number"`
+	RuleCode             string    `json:"rule_code"`
+	Points               int       `json:"points"`
+	Explanation          string    `json:"explanation"`
+	CreatedAt            time.Time `json:"created_at"`
 }
 
 func mapPredictions(predictions []domain.Prediction) []predictionResponse {
@@ -237,15 +238,16 @@ func mapRankingEntry(entry domain.RankingEntry) rankingEntryResponse {
 
 func mapPointEventDetail(detail domain.PointEventDetail) pointEventDetailResponse {
 	return pointEventDetailResponse{
-		PoolID:       detail.PoolID,
-		UserID:       detail.UserID,
-		PredictionID: detail.PredictionID,
-		MatchID:      detail.MatchID,
-		MatchNumber:  detail.MatchNumber,
-		RuleCode:     detail.RuleCode,
-		Points:       detail.Points,
-		Explanation:  detail.Explanation,
-		CreatedAt:    detail.CreatedAt,
+		PoolID:               detail.PoolID,
+		UserID:               detail.UserID,
+		PredictionID:         detail.PredictionID,
+		StandingPredictionID: detail.StandingPredictionID,
+		MatchID:              detail.MatchID,
+		MatchNumber:          detail.MatchNumber,
+		RuleCode:             detail.RuleCode,
+		Points:               detail.Points,
+		Explanation:          detail.Explanation,
+		CreatedAt:            detail.CreatedAt,
 	}
 }
 

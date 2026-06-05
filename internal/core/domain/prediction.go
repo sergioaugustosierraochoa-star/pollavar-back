@@ -80,13 +80,14 @@ type MatchResultAuditLog struct {
 }
 
 type PointEvent struct {
-	PoolID       string
-	UserID       string
-	PredictionID string
-	RuleCode     string
-	Points       int
-	Explanation  string
-	CreatedAt    time.Time
+	PoolID               string
+	UserID               string
+	PredictionID         string
+	StandingPredictionID string
+	RuleCode             string
+	Points               int
+	Explanation          string
+	CreatedAt            time.Time
 }
 
 type PredictionPointTotal struct {
@@ -109,15 +110,16 @@ type RankingEntry struct {
 }
 
 type PointEventDetail struct {
-	PoolID       string
-	UserID       string
-	PredictionID string
-	MatchID      string
-	MatchNumber  int
-	RuleCode     string
-	Points       int
-	Explanation  string
-	CreatedAt    time.Time
+	PoolID               string
+	UserID               string
+	PredictionID         string
+	StandingPredictionID string
+	MatchID              string
+	MatchNumber          int
+	RuleCode             string
+	Points               int
+	Explanation          string
+	CreatedAt            time.Time
 }
 
 type PredictionMatchStatus struct {
