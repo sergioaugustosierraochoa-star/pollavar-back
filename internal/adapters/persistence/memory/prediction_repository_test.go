@@ -252,6 +252,92 @@ func TestPredictionRepositoryLocksMatchUnderdogBonusWithResult(t *testing.T) {
 	}
 }
 
+func TestPredictionRepositoryGlobalPredictionsAndResults(t *testing.T) {
+	repository := NewPredictionRepository()
+	now := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	resultAt := now.Add(time.Hour)
+	definitions, err := repository.ReplaceGlobalPredictionDefinitions(context.Background(), " pool-id ", []domain.GlobalPredictionDefinition{
+		{
+			PoolID:        "pool-id",
+			Code:          domain.ScoringRuleGlobalChampion,
+			Label:         "Campeon",
+			ValueType:     domain.GlobalPredictionValueTypeTeam,
+			Enabled:       true,
+			PointsEnabled: true,
+			Points:        10,
+			SortOrder:     1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		},
+	})
+	if err != nil {
+		t.Fatalf("ReplaceGlobalPredictionDefinitions returned error: %v", err)
+	}
+	if len(definitions) != 1 || definitions[0].ID == "" || definitions[0].Code != domain.ScoringRuleGlobalChampion {
+		t.Fatalf("ReplaceGlobalPredictionDefinitions returned unexpected definitions: %#v", definitions)
+	}
+
+	prediction, err := repository.UpsertGlobalPrediction(context.Background(), domain.GlobalPrediction{
+		PoolID:       " pool-id ",
+		UserID:       " user-id ",
+		DefinitionID: definitions[0].ID,
+		Code:         domain.ScoringRuleGlobalChampion,
+		ValueType:    domain.GlobalPredictionValueTypeTeam,
+		ValueText:    "team-colombia",
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	})
+	if err != nil {
+		t.Fatalf("UpsertGlobalPrediction returned error: %v", err)
+	}
+	if prediction.ID == "" || prediction.PoolID != "pool-id" || prediction.UserID != "user-id" {
+		t.Fatalf("UpsertGlobalPrediction returned unexpected prediction: %#v", prediction)
+	}
+
+	byUser, err := repository.ListGlobalPredictionsByPoolUser(context.Background(), "pool-id", "user-id")
+	if err != nil {
+		t.Fatalf("ListGlobalPredictionsByPoolUser returned error: %v", err)
+	}
+	if len(byUser) != 1 || byUser[0].ID != prediction.ID {
+		t.Fatalf("ListGlobalPredictionsByPoolUser returned unexpected predictions: %#v", byUser)
+	}
+
+	result, err := repository.SaveGlobalPredictionResultWithPointEvents(context.Background(), " pool-id ", domain.GlobalPredictionResult{
+		PoolID:       "pool-id",
+		DefinitionID: definitions[0].ID,
+		Code:         domain.ScoringRuleGlobalChampion,
+		ValueType:    domain.GlobalPredictionValueTypeTeam,
+		ValueText:    "team-colombia",
+		RecordedBy:   "admin-id",
+		RecordedAt:   resultAt,
+		CreatedAt:    resultAt,
+		UpdatedAt:    resultAt,
+	}, "admin-id", []domain.PointEvent{
+		{PoolID: "pool-id", UserID: "user-id", GlobalPredictionID: prediction.ID, RuleCode: domain.ScoringRuleGlobalChampion, Points: 10, Explanation: "Prediccion global acertada: Campeon", CreatedAt: resultAt},
+	})
+	if err != nil {
+		t.Fatalf("SaveGlobalPredictionResultWithPointEvents returned error: %v", err)
+	}
+	if result.ID == "" || result.PoolID != "pool-id" || result.RecordedBy != "admin-id" {
+		t.Fatalf("SaveGlobalPredictionResultWithPointEvents returned unexpected result: %#v", result)
+	}
+
+	totals, err := repository.ListPointTotalsByPool(context.Background(), "pool-id")
+	if err != nil {
+		t.Fatalf("ListPointTotalsByPool returned error: %v", err)
+	}
+	if len(totals) != 1 || totals[0].UserID != "user-id" || totals[0].Points != 10 {
+		t.Fatalf("ListPointTotalsByPool should include global events, got %#v", totals)
+	}
+	details, err := repository.ListPointEventDetailsByPoolUser(context.Background(), "pool-id", "user-id")
+	if err != nil {
+		t.Fatalf("ListPointEventDetailsByPoolUser returned error: %v", err)
+	}
+	if len(details) != 1 || details[0].GlobalPredictionID != prediction.ID || details[0].MatchID != "" || details[0].Points != 10 {
+		t.Fatalf("ListPointEventDetailsByPoolUser should include global event detail, got %#v", details)
+	}
+}
+
 func TestPredictionRepositoryHasPoolPredictionActivity(t *testing.T) {
 	now := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
 	tests := []struct {

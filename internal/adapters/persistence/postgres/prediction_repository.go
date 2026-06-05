@@ -152,6 +152,191 @@ func (r PredictionRepository) UpsertMatchUnderdogBonus(ctx context.Context, bonu
 	return savedBonus, nil
 }
 
+func (r PredictionRepository) ListGlobalPredictionDefinitions(ctx context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
+	rows, err := r.db.Query(ctx, globalPredictionDefinitionsByPoolQuery, strings.TrimSpace(poolID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	definitions, err := scanGlobalPredictionDefinitions(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return definitions, nil
+}
+
+func (r PredictionRepository) ReplaceGlobalPredictionDefinitions(ctx context.Context, poolID string, definitions []domain.GlobalPredictionDefinition) ([]domain.GlobalPredictionDefinition, error) {
+	codes, labels, valueTypes, enabledFlags, pointsEnabledFlags, prizeEnabledFlags, points, sortOrders, closesAtValues, createdAtValues, updatedAtValues := splitGlobalPredictionDefinitions(definitions)
+	rows, err := r.db.Query(ctx, replaceGlobalPredictionDefinitionsQuery,
+		strings.TrimSpace(poolID),
+		codes,
+		labels,
+		valueTypes,
+		enabledFlags,
+		pointsEnabledFlags,
+		prizeEnabledFlags,
+		points,
+		sortOrders,
+		closesAtValues,
+		createdAtValues,
+		updatedAtValues,
+	)
+	if err != nil {
+		return nil, mapPredictionWriteError(err)
+	}
+	defer rows.Close()
+
+	savedDefinitions, err := scanGlobalPredictionDefinitions(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return savedDefinitions, nil
+}
+
+func (r PredictionRepository) UpsertGlobalPrediction(ctx context.Context, prediction domain.GlobalPrediction) (domain.GlobalPrediction, error) {
+	savedPrediction, err := scanGlobalPrediction(r.db.QueryRow(ctx, upsertGlobalPredictionQuery,
+		strings.TrimSpace(prediction.PoolID),
+		strings.TrimSpace(prediction.UserID),
+		strings.TrimSpace(prediction.DefinitionID),
+		strings.TrimSpace(prediction.Code),
+		string(prediction.ValueType),
+		nullableString(prediction.ValueText),
+		nullableIntPointer(prediction.ValueNumber),
+		nullableIntPointer(prediction.RangeMin),
+		nullableIntPointer(prediction.RangeMax),
+		prediction.CreatedAt,
+		prediction.UpdatedAt,
+	))
+	if err != nil {
+		return domain.GlobalPrediction{}, mapPredictionWriteError(err)
+	}
+
+	return savedPrediction, nil
+}
+
+func (r PredictionRepository) ListGlobalPredictionsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.GlobalPrediction, error) {
+	rows, err := r.db.Query(ctx, globalPredictionsByPoolUserQuery, strings.TrimSpace(poolID), strings.TrimSpace(userID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	predictions, err := scanGlobalPredictions(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return predictions, nil
+}
+
+func (r PredictionRepository) ListGlobalPredictionsByPoolDefinition(ctx context.Context, poolID string, definitionID string) ([]domain.GlobalPrediction, error) {
+	rows, err := r.db.Query(ctx, globalPredictionsByPoolDefinitionQuery, strings.TrimSpace(poolID), strings.TrimSpace(definitionID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	predictions, err := scanGlobalPredictions(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return predictions, nil
+}
+
+func (r PredictionRepository) ListGlobalPredictionResults(ctx context.Context, poolID string) ([]domain.GlobalPredictionResult, error) {
+	rows, err := r.db.Query(ctx, globalPredictionResultsByPoolQuery, strings.TrimSpace(poolID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	results, err := scanGlobalPredictionResults(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return results, nil
+}
+
+func (r PredictionRepository) SaveGlobalPredictionResultWithPointEvents(ctx context.Context, poolID string, result domain.GlobalPredictionResult, recordedBy string, events []domain.PointEvent) (domain.GlobalPredictionResult, error) {
+	globalUserIDs, globalPredictionIDs, globalRuleCodes, globalPoints, globalExplanations := splitGlobalPointEvents(events)
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback(ctx)
+		}
+	}()
+
+	if _, err := tx.Exec(ctx, lockGlobalPredictionResultScopeQuery, poolID, result.DefinitionID); err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+	if _, err := tx.Exec(ctx, lockGlobalPredictionsByDefinitionQuery, poolID, result.DefinitionID); err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+	savedResult, err := scanGlobalPredictionResult(tx.QueryRow(ctx, upsertGlobalPredictionResultQuery,
+		poolID,
+		result.DefinitionID,
+		result.Code,
+		string(result.ValueType),
+		nullableString(result.ValueText),
+		nullableIntPointer(result.ValueNumber),
+		nullableIntPointer(result.RangeMin),
+		nullableIntPointer(result.RangeMax),
+		nullableString(recordedBy),
+		result.RecordedAt,
+		result.CreatedAt,
+		result.UpdatedAt,
+	))
+	if err != nil {
+		return domain.GlobalPredictionResult{}, mapPredictionWriteError(err)
+	}
+	if _, err := tx.Exec(ctx, deleteGlobalPointEventsByDefinitionQuery, poolID, result.DefinitionID); err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+	if len(globalPredictionIDs) > 0 {
+		if _, err := tx.Exec(ctx, upsertGlobalPointEventsQuery,
+			poolID,
+			globalUserIDs,
+			globalPredictionIDs,
+			globalRuleCodes,
+			globalPoints,
+			globalExplanations,
+			result.RecordedAt,
+		); err != nil {
+			return domain.GlobalPredictionResult{}, mapPredictionWriteError(err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+	committed = true
+
+	return savedResult, nil
+}
+
 func (r PredictionRepository) EnsurePredictionSnapshot(ctx context.Context, poolID string, matchID string, closesAt time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
@@ -528,6 +713,45 @@ func scanMatchUnderdogBonuses(rows Rows) ([]domain.MatchUnderdogBonus, error) {
 	return bonuses, nil
 }
 
+func scanGlobalPredictionDefinitions(rows Rows) ([]domain.GlobalPredictionDefinition, error) {
+	definitions := make([]domain.GlobalPredictionDefinition, 0)
+	for rows.Next() {
+		definition, err := scanGlobalPredictionDefinition(rows)
+		if err != nil {
+			return nil, err
+		}
+		definitions = append(definitions, definition)
+	}
+
+	return definitions, nil
+}
+
+func scanGlobalPredictions(rows Rows) ([]domain.GlobalPrediction, error) {
+	predictions := make([]domain.GlobalPrediction, 0)
+	for rows.Next() {
+		prediction, err := scanGlobalPrediction(rows)
+		if err != nil {
+			return nil, err
+		}
+		predictions = append(predictions, prediction)
+	}
+
+	return predictions, nil
+}
+
+func scanGlobalPredictionResults(rows Rows) ([]domain.GlobalPredictionResult, error) {
+	results := make([]domain.GlobalPredictionResult, 0)
+	for rows.Next() {
+		result, err := scanGlobalPredictionResult(rows)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, result)
+	}
+
+	return results, nil
+}
+
 func scanPredictionPointTotals(rows Rows) ([]domain.PredictionPointTotal, error) {
 	totals := make([]domain.PredictionPointTotal, 0)
 	for rows.Next() {
@@ -731,6 +955,101 @@ func scanMatchUnderdogBonus(row Row) (domain.MatchUnderdogBonus, error) {
 	return bonus, nil
 }
 
+func scanGlobalPredictionDefinition(row Row) (domain.GlobalPredictionDefinition, error) {
+	var definition domain.GlobalPredictionDefinition
+	var valueType string
+	var closesAt sql.NullTime
+	err := row.Scan(
+		&definition.ID,
+		&definition.PoolID,
+		&definition.Code,
+		&definition.Label,
+		&valueType,
+		&definition.Enabled,
+		&definition.PointsEnabled,
+		&definition.PrizeEnabled,
+		&definition.Points,
+		&definition.SortOrder,
+		&closesAt,
+		&definition.CreatedAt,
+		&definition.UpdatedAt,
+	)
+	if err != nil {
+		return domain.GlobalPredictionDefinition{}, err
+	}
+	definition.ValueType = domain.GlobalPredictionValueType(valueType)
+	definition.ClosesAt = timePointerValue(closesAt)
+
+	return definition, nil
+}
+
+func scanGlobalPrediction(row Row) (domain.GlobalPrediction, error) {
+	var prediction domain.GlobalPrediction
+	var valueType string
+	var valueText sql.NullString
+	var valueNumber sql.NullInt64
+	var rangeMin sql.NullInt64
+	var rangeMax sql.NullInt64
+	err := row.Scan(
+		&prediction.ID,
+		&prediction.PoolID,
+		&prediction.UserID,
+		&prediction.DefinitionID,
+		&prediction.Code,
+		&valueType,
+		&valueText,
+		&valueNumber,
+		&rangeMin,
+		&rangeMax,
+		&prediction.CreatedAt,
+		&prediction.UpdatedAt,
+	)
+	if err != nil {
+		return domain.GlobalPrediction{}, err
+	}
+	prediction.ValueType = domain.GlobalPredictionValueType(valueType)
+	prediction.ValueText = stringValue(valueText)
+	prediction.ValueNumber = intPointerValue(valueNumber)
+	prediction.RangeMin = intPointerValue(rangeMin)
+	prediction.RangeMax = intPointerValue(rangeMax)
+
+	return prediction, nil
+}
+
+func scanGlobalPredictionResult(row Row) (domain.GlobalPredictionResult, error) {
+	var result domain.GlobalPredictionResult
+	var valueType string
+	var valueText sql.NullString
+	var valueNumber sql.NullInt64
+	var rangeMin sql.NullInt64
+	var rangeMax sql.NullInt64
+	err := row.Scan(
+		&result.ID,
+		&result.PoolID,
+		&result.DefinitionID,
+		&result.Code,
+		&valueType,
+		&valueText,
+		&valueNumber,
+		&rangeMin,
+		&rangeMax,
+		&result.RecordedBy,
+		&result.RecordedAt,
+		&result.CreatedAt,
+		&result.UpdatedAt,
+	)
+	if err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+	result.ValueType = domain.GlobalPredictionValueType(valueType)
+	result.ValueText = stringValue(valueText)
+	result.ValueNumber = intPointerValue(valueNumber)
+	result.RangeMin = intPointerValue(rangeMin)
+	result.RangeMax = intPointerValue(rangeMax)
+
+	return result, nil
+}
+
 func scanPredictionSnapshotHeader(row Row) (domain.PredictionSnapshot, error) {
 	var snapshot domain.PredictionSnapshot
 	err := row.Scan(
@@ -853,6 +1172,7 @@ func scanPointEventDetail(row Row) (domain.PointEventDetail, error) {
 	var detail domain.PointEventDetail
 	var predictionID sql.NullString
 	var standingPredictionID sql.NullString
+	var globalPredictionID sql.NullString
 	var matchID sql.NullString
 	var matchNumber sql.NullInt64
 	err := row.Scan(
@@ -860,6 +1180,7 @@ func scanPointEventDetail(row Row) (domain.PointEventDetail, error) {
 		&detail.UserID,
 		&predictionID,
 		&standingPredictionID,
+		&globalPredictionID,
 		&matchID,
 		&matchNumber,
 		&detail.RuleCode,
@@ -872,6 +1193,7 @@ func scanPointEventDetail(row Row) (domain.PointEventDetail, error) {
 	}
 	detail.PredictionID = stringValue(predictionID)
 	detail.StandingPredictionID = stringValue(standingPredictionID)
+	detail.GlobalPredictionID = stringValue(globalPredictionID)
 	detail.MatchID = stringValue(matchID)
 	detail.MatchNumber = intValue(matchNumber)
 
@@ -1024,6 +1346,55 @@ func splitPointEvents(events []domain.PointEvent) ([]string, []string, []string,
 	return matchUserIDs, predictionIDs, matchRuleCodes, matchPoints, matchExplanations, standingUserIDs, standingPredictionIDs, standingRuleCodes, standingPoints, standingExplanations
 }
 
+func splitGlobalPointEvents(events []domain.PointEvent) ([]string, []string, []string, []int, []string) {
+	userIDs := make([]string, 0, len(events))
+	predictionIDs := make([]string, 0, len(events))
+	ruleCodes := make([]string, 0, len(events))
+	points := make([]int, 0, len(events))
+	explanations := make([]string, 0, len(events))
+	for _, event := range events {
+		if event.GlobalPredictionID == "" {
+			continue
+		}
+		userIDs = append(userIDs, event.UserID)
+		predictionIDs = append(predictionIDs, event.GlobalPredictionID)
+		ruleCodes = append(ruleCodes, event.RuleCode)
+		points = append(points, event.Points)
+		explanations = append(explanations, event.Explanation)
+	}
+
+	return userIDs, predictionIDs, ruleCodes, points, explanations
+}
+
+func splitGlobalPredictionDefinitions(definitions []domain.GlobalPredictionDefinition) ([]string, []string, []string, []bool, []bool, []bool, []int, []int, []*time.Time, []time.Time, []time.Time) {
+	codes := make([]string, 0, len(definitions))
+	labels := make([]string, 0, len(definitions))
+	valueTypes := make([]string, 0, len(definitions))
+	enabled := make([]bool, 0, len(definitions))
+	pointsEnabled := make([]bool, 0, len(definitions))
+	prizeEnabled := make([]bool, 0, len(definitions))
+	points := make([]int, 0, len(definitions))
+	sortOrders := make([]int, 0, len(definitions))
+	closesAt := make([]*time.Time, 0, len(definitions))
+	createdAt := make([]time.Time, 0, len(definitions))
+	updatedAt := make([]time.Time, 0, len(definitions))
+	for _, definition := range definitions {
+		codes = append(codes, strings.TrimSpace(definition.Code))
+		labels = append(labels, strings.TrimSpace(definition.Label))
+		valueTypes = append(valueTypes, string(definition.ValueType))
+		enabled = append(enabled, definition.Enabled)
+		pointsEnabled = append(pointsEnabled, definition.PointsEnabled)
+		prizeEnabled = append(prizeEnabled, definition.PrizeEnabled)
+		points = append(points, definition.Points)
+		sortOrders = append(sortOrders, definition.SortOrder)
+		closesAt = append(closesAt, utcTimePointer(definition.ClosesAt))
+		createdAt = append(createdAt, definition.CreatedAt)
+		updatedAt = append(updatedAt, definition.UpdatedAt)
+	}
+
+	return codes, labels, valueTypes, enabled, pointsEnabled, prizeEnabled, points, sortOrders, closesAt, createdAt, updatedAt
+}
+
 func matchResultAuditAction(previous *domain.MatchResult) domain.MatchResultAuditAction {
 	if previous == nil {
 		return domain.MatchResultAuditActionCreated
@@ -1097,6 +1468,14 @@ func nullableTimePointer(value *time.Time) any {
 	return value.UTC()
 }
 
+func utcTimePointer(value *time.Time) *time.Time {
+	if value == nil {
+		return nil
+	}
+	converted := value.UTC()
+	return &converted
+}
+
 func nullableFloatPointer(value *float64) any {
 	if value == nil {
 		return nil
@@ -1157,6 +1536,53 @@ const matchUnderdogBonusRowFields = `
     draw_probability::float8,
     away_probability::float8,
     locked_at,
+    created_at,
+    updated_at
+`
+
+const globalPredictionDefinitionRowFields = `
+    id::text,
+    pool_id::text,
+    code,
+    label,
+    value_type,
+    enabled,
+    points_enabled,
+    prize_enabled,
+    points,
+    sort_order,
+    closes_at,
+    created_at,
+    updated_at
+`
+
+const globalPredictionRowFields = `
+    id::text,
+    pool_id::text,
+    user_id::text,
+    definition_id::text,
+    code,
+    value_type,
+    value_text,
+    value_number,
+    range_min,
+    range_max,
+    created_at,
+    updated_at
+`
+
+const globalPredictionResultRowFields = `
+    id::text,
+    pool_id::text,
+    definition_id::text,
+    code,
+    value_type,
+    value_text,
+    value_number,
+    range_min,
+    range_max,
+    COALESCE(recorded_by::text, ''),
+    recorded_at,
     created_at,
     updated_at
 `
@@ -1310,6 +1736,179 @@ SET
 WHERE pool_id = $1 AND match_id = $2
 `
 
+const globalPredictionDefinitionsByPoolQuery = `
+SELECT` + globalPredictionDefinitionRowFields + `
+FROM global_prediction_definitions
+WHERE pool_id = $1
+ORDER BY sort_order ASC, code ASC
+`
+
+const replaceGlobalPredictionDefinitionsQuery = `
+WITH incoming AS (
+    SELECT *
+    FROM unnest(
+        $2::text[],
+        $3::text[],
+        $4::text[],
+        $5::boolean[],
+        $6::boolean[],
+        $7::boolean[],
+        $8::integer[],
+        $9::integer[],
+        $10::timestamptz[],
+        $11::timestamptz[],
+        $12::timestamptz[]
+    ) AS definition(code, label, value_type, enabled, points_enabled, prize_enabled, points, sort_order, closes_at, created_at, updated_at)
+),
+disabled AS (
+    UPDATE global_prediction_definitions
+    SET enabled = false, updated_at = now()
+    WHERE pool_id = $1
+        AND code NOT IN (SELECT code FROM incoming)
+),
+upserted AS (
+    INSERT INTO global_prediction_definitions (
+        pool_id,
+        code,
+        label,
+        value_type,
+        enabled,
+        points_enabled,
+        prize_enabled,
+        points,
+        sort_order,
+        closes_at,
+        created_at,
+        updated_at
+    )
+    SELECT
+        $1,
+        code,
+        label,
+        value_type,
+        enabled,
+        points_enabled,
+        prize_enabled,
+        points,
+        sort_order,
+        closes_at,
+        created_at,
+        updated_at
+    FROM incoming
+    ON CONFLICT (pool_id, code) DO UPDATE SET
+        label = EXCLUDED.label,
+        value_type = EXCLUDED.value_type,
+        enabled = EXCLUDED.enabled,
+        points_enabled = EXCLUDED.points_enabled,
+        prize_enabled = EXCLUDED.prize_enabled,
+        points = EXCLUDED.points,
+        sort_order = EXCLUDED.sort_order,
+        closes_at = EXCLUDED.closes_at,
+        updated_at = EXCLUDED.updated_at
+    RETURNING *
+)
+SELECT` + globalPredictionDefinitionRowFields + `
+FROM global_prediction_definitions
+WHERE pool_id = $1
+ORDER BY sort_order ASC, code ASC
+`
+
+const upsertGlobalPredictionQuery = `
+INSERT INTO global_predictions (
+    pool_id,
+    user_id,
+    definition_id,
+    code,
+    value_type,
+    value_text,
+    value_number,
+    range_min,
+    range_max,
+    created_at,
+    updated_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT (pool_id, user_id, definition_id) DO UPDATE SET
+    code = EXCLUDED.code,
+    value_type = EXCLUDED.value_type,
+    value_text = EXCLUDED.value_text,
+    value_number = EXCLUDED.value_number,
+    range_min = EXCLUDED.range_min,
+    range_max = EXCLUDED.range_max,
+    updated_at = EXCLUDED.updated_at
+RETURNING` + globalPredictionRowFields + `
+`
+
+const globalPredictionsByPoolUserQuery = `
+SELECT` + globalPredictionRowFields + `
+FROM global_predictions
+WHERE pool_id = $1 AND user_id = $2
+ORDER BY code ASC, updated_at ASC
+`
+
+const globalPredictionsByPoolDefinitionQuery = `
+SELECT` + globalPredictionRowFields + `
+FROM global_predictions
+WHERE pool_id = $1 AND definition_id = $2
+ORDER BY user_id ASC, updated_at ASC
+`
+
+const globalPredictionResultsByPoolQuery = `
+SELECT` + globalPredictionResultRowFields + `
+FROM global_prediction_results
+WHERE pool_id = $1
+ORDER BY code ASC, updated_at ASC
+`
+
+const lockGlobalPredictionResultScopeQuery = `
+SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))
+`
+
+const lockGlobalPredictionsByDefinitionQuery = `
+SELECT id
+FROM global_predictions
+WHERE pool_id = $1 AND definition_id = $2
+FOR UPDATE
+`
+
+const upsertGlobalPredictionResultQuery = `
+INSERT INTO global_prediction_results (
+    pool_id,
+    definition_id,
+    code,
+    value_type,
+    value_text,
+    value_number,
+    range_min,
+    range_max,
+    recorded_by,
+    recorded_at,
+    created_at,
+    updated_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid, $10, $11, $12)
+ON CONFLICT (pool_id, definition_id) DO UPDATE SET
+    code = EXCLUDED.code,
+    value_type = EXCLUDED.value_type,
+    value_text = EXCLUDED.value_text,
+    value_number = EXCLUDED.value_number,
+    range_min = EXCLUDED.range_min,
+    range_max = EXCLUDED.range_max,
+    recorded_by = EXCLUDED.recorded_by,
+    recorded_at = EXCLUDED.recorded_at,
+    updated_at = EXCLUDED.updated_at
+RETURNING` + globalPredictionResultRowFields + `
+`
+
+const deleteGlobalPointEventsByDefinitionQuery = `
+DELETE FROM point_events pe
+USING global_predictions gp
+WHERE pe.pool_id = $1
+    AND pe.global_prediction_id = gp.id
+    AND gp.pool_id = $1
+    AND gp.definition_id = $2
+`
+
 const predictionSnapshotByMatchQuery = `
 SELECT
     ps.id::text,
@@ -1414,10 +2013,11 @@ const pointEventDetailsByPoolUserQuery = `
 SELECT
     pe.pool_id::text,
     pe.user_id::text,
-    pe.prediction_id::text,
-    pe.standing_prediction_id::text,
-    p.match_id::text,
-    m.match_number,
+    COALESCE(pe.prediction_id::text, ''),
+    COALESCE(pe.standing_prediction_id::text, ''),
+    COALESCE(pe.global_prediction_id::text, ''),
+    COALESCE(p.match_id::text, ''),
+    COALESCE(m.match_number, 0),
     pe.rule_code,
     pe.points,
     pe.explanation,
@@ -1584,6 +2184,7 @@ INSERT INTO point_events (
     user_id,
     prediction_id,
     standing_prediction_id,
+    global_prediction_id,
     rule_code,
     points,
     explanation,
@@ -1593,6 +2194,7 @@ SELECT
     $1::uuid,
     input_events.user_id::uuid,
     input_events.prediction_id::uuid,
+    NULL,
     NULL,
     input_events.rule_code,
     input_events.points,
@@ -1618,6 +2220,7 @@ INSERT INTO point_events (
     user_id,
     prediction_id,
     standing_prediction_id,
+    global_prediction_id,
     rule_code,
     points,
     explanation,
@@ -1628,6 +2231,7 @@ SELECT
     input_events.user_id::uuid,
     NULL,
     input_events.standing_prediction_id::uuid,
+    NULL,
     input_events.rule_code,
     input_events.points,
     input_events.explanation,
@@ -1640,6 +2244,42 @@ FROM unnest(
     $6::text[]
 ) AS input_events(user_id, standing_prediction_id, rule_code, points, explanation)
 ON CONFLICT (pool_id, standing_prediction_id, rule_code) WHERE standing_prediction_id IS NOT NULL DO UPDATE SET
+    user_id = EXCLUDED.user_id,
+    points = EXCLUDED.points,
+    explanation = EXCLUDED.explanation,
+    created_at = EXCLUDED.created_at
+`
+
+const upsertGlobalPointEventsQuery = `
+INSERT INTO point_events (
+    pool_id,
+    user_id,
+    prediction_id,
+    standing_prediction_id,
+    global_prediction_id,
+    rule_code,
+    points,
+    explanation,
+    created_at
+)
+SELECT
+    $1::uuid,
+    input_events.user_id::uuid,
+    NULL,
+    NULL,
+    input_events.global_prediction_id::uuid,
+    input_events.rule_code,
+    input_events.points,
+    input_events.explanation,
+    $7
+FROM unnest(
+    $2::text[],
+    $3::text[],
+    $4::text[],
+    $5::integer[],
+    $6::text[]
+) AS input_events(user_id, global_prediction_id, rule_code, points, explanation)
+ON CONFLICT (pool_id, global_prediction_id, rule_code) WHERE global_prediction_id IS NOT NULL DO UPDATE SET
     user_id = EXCLUDED.user_id,
     points = EXCLUDED.points,
     explanation = EXCLUDED.explanation,

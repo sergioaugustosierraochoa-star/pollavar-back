@@ -70,23 +70,30 @@ func (s predictionPoolRepositoryStub) UpsertPayment(context.Context, domain.Paym
 }
 
 type predictionRepositoryStub struct {
-	getMatch       func(context.Context, string, string) (domain.Match, error)
-	matches        func(context.Context, string) ([]domain.Match, error)
-	matchResults   func(context.Context, string) ([]domain.MatchResult, error)
-	auditLogs      func(context.Context, string, string) ([]domain.MatchResultAuditLog, error)
-	listBonuses    func(context.Context, string) ([]domain.MatchUnderdogBonus, error)
-	upsertBonus    func(context.Context, domain.MatchUnderdogBonus) (domain.MatchUnderdogBonus, error)
-	ensureSnapshot func(context.Context, string, string, time.Time, time.Time, string, []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error)
-	upsert         func(context.Context, domain.Prediction) (domain.Prediction, error)
-	list           func(context.Context, string, string) ([]domain.Prediction, error)
-	listByMatch    func(context.Context, string, string) ([]domain.Prediction, error)
-	pointTotals    func(context.Context, string, string) ([]domain.PredictionPointTotal, error)
-	poolTotals     func(context.Context, string) ([]domain.UserPointTotal, error)
-	pointDetails   func(context.Context, string, string) ([]domain.PointEventDetail, error)
-	saveResult     func(context.Context, string, domain.MatchResult, string, []domain.PointEvent, string, *domain.MatchUnderdogBonus) (domain.MatchResult, error)
-	upsertStanding func(context.Context, domain.StandingPrediction) (domain.StandingPrediction, error)
-	listStandings  func(context.Context, string, string) ([]domain.StandingPrediction, error)
-	groupStandings func(context.Context, string, string) ([]domain.StandingPrediction, error)
+	getMatch                          func(context.Context, string, string) (domain.Match, error)
+	matches                           func(context.Context, string) ([]domain.Match, error)
+	matchResults                      func(context.Context, string) ([]domain.MatchResult, error)
+	auditLogs                         func(context.Context, string, string) ([]domain.MatchResultAuditLog, error)
+	listBonuses                       func(context.Context, string) ([]domain.MatchUnderdogBonus, error)
+	upsertBonus                       func(context.Context, domain.MatchUnderdogBonus) (domain.MatchUnderdogBonus, error)
+	listGlobalDefs                    func(context.Context, string) ([]domain.GlobalPredictionDefinition, error)
+	replaceGlobalDefs                 func(context.Context, string, []domain.GlobalPredictionDefinition) ([]domain.GlobalPredictionDefinition, error)
+	upsertGlobalPrediction            func(context.Context, domain.GlobalPrediction) (domain.GlobalPrediction, error)
+	listGlobalPredictions             func(context.Context, string, string) ([]domain.GlobalPrediction, error)
+	listGlobalPredictionsByDefinition func(context.Context, string, string) ([]domain.GlobalPrediction, error)
+	listGlobalResults                 func(context.Context, string) ([]domain.GlobalPredictionResult, error)
+	saveGlobalResult                  func(context.Context, string, domain.GlobalPredictionResult, string, []domain.PointEvent) (domain.GlobalPredictionResult, error)
+	ensureSnapshot                    func(context.Context, string, string, time.Time, time.Time, string, []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error)
+	upsert                            func(context.Context, domain.Prediction) (domain.Prediction, error)
+	list                              func(context.Context, string, string) ([]domain.Prediction, error)
+	listByMatch                       func(context.Context, string, string) ([]domain.Prediction, error)
+	pointTotals                       func(context.Context, string, string) ([]domain.PredictionPointTotal, error)
+	poolTotals                        func(context.Context, string) ([]domain.UserPointTotal, error)
+	pointDetails                      func(context.Context, string, string) ([]domain.PointEventDetail, error)
+	saveResult                        func(context.Context, string, domain.MatchResult, string, []domain.PointEvent, string, *domain.MatchUnderdogBonus) (domain.MatchResult, error)
+	upsertStanding                    func(context.Context, domain.StandingPrediction) (domain.StandingPrediction, error)
+	listStandings                     func(context.Context, string, string) ([]domain.StandingPrediction, error)
+	groupStandings                    func(context.Context, string, string) ([]domain.StandingPrediction, error)
 }
 
 func (s predictionRepositoryStub) HasPoolPredictionActivity(context.Context, string) (bool, error) {
@@ -133,6 +140,55 @@ func (s predictionRepositoryStub) UpsertMatchUnderdogBonus(ctx context.Context, 
 		return domain.MatchUnderdogBonus{}, errors.New("unexpected upsert match underdog bonus")
 	}
 	return s.upsertBonus(ctx, bonus)
+}
+
+func (s predictionRepositoryStub) ListGlobalPredictionDefinitions(ctx context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
+	if s.listGlobalDefs == nil {
+		return []domain.GlobalPredictionDefinition{}, nil
+	}
+	return s.listGlobalDefs(ctx, poolID)
+}
+
+func (s predictionRepositoryStub) ReplaceGlobalPredictionDefinitions(ctx context.Context, poolID string, definitions []domain.GlobalPredictionDefinition) ([]domain.GlobalPredictionDefinition, error) {
+	if s.replaceGlobalDefs == nil {
+		return nil, errors.New("unexpected replace global prediction definitions")
+	}
+	return s.replaceGlobalDefs(ctx, poolID, definitions)
+}
+
+func (s predictionRepositoryStub) UpsertGlobalPrediction(ctx context.Context, prediction domain.GlobalPrediction) (domain.GlobalPrediction, error) {
+	if s.upsertGlobalPrediction == nil {
+		return domain.GlobalPrediction{}, errors.New("unexpected upsert global prediction")
+	}
+	return s.upsertGlobalPrediction(ctx, prediction)
+}
+
+func (s predictionRepositoryStub) ListGlobalPredictionsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.GlobalPrediction, error) {
+	if s.listGlobalPredictions == nil {
+		return []domain.GlobalPrediction{}, nil
+	}
+	return s.listGlobalPredictions(ctx, poolID, userID)
+}
+
+func (s predictionRepositoryStub) ListGlobalPredictionsByPoolDefinition(ctx context.Context, poolID string, definitionID string) ([]domain.GlobalPrediction, error) {
+	if s.listGlobalPredictionsByDefinition == nil {
+		return []domain.GlobalPrediction{}, nil
+	}
+	return s.listGlobalPredictionsByDefinition(ctx, poolID, definitionID)
+}
+
+func (s predictionRepositoryStub) ListGlobalPredictionResults(ctx context.Context, poolID string) ([]domain.GlobalPredictionResult, error) {
+	if s.listGlobalResults == nil {
+		return []domain.GlobalPredictionResult{}, nil
+	}
+	return s.listGlobalResults(ctx, poolID)
+}
+
+func (s predictionRepositoryStub) SaveGlobalPredictionResultWithPointEvents(ctx context.Context, poolID string, result domain.GlobalPredictionResult, recordedBy string, events []domain.PointEvent) (domain.GlobalPredictionResult, error) {
+	if s.saveGlobalResult == nil {
+		return domain.GlobalPredictionResult{}, errors.New("unexpected save global prediction result")
+	}
+	return s.saveGlobalResult(ctx, poolID, result, recordedBy, events)
 }
 
 func (s predictionRepositoryStub) EnsurePredictionSnapshot(ctx context.Context, poolID string, matchID string, closesAt time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error) {
@@ -648,6 +704,173 @@ func TestPredictionServiceSaveMatchUnderdogBonusErrors(t *testing.T) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestPredictionServiceSaveGlobalPredictionCreatesDefaultDefinitions(t *testing.T) {
+	now := time.Date(2026, time.June, 10, 12, 0, 0, 0, time.UTC)
+	var replacedDefaults []domain.GlobalPredictionDefinition
+	var gotPrediction domain.GlobalPrediction
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "user-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/user-id", id, userID)
+			}
+			return domain.Pool{ID: "pool-id"}, nil
+		},
+	}, predictionRepositoryStub{
+		replaceGlobalDefs: func(_ context.Context, poolID string, definitions []domain.GlobalPredictionDefinition) ([]domain.GlobalPredictionDefinition, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ReplaceGlobalPredictionDefinitions pool = %q, want pool-id", poolID)
+			}
+			replacedDefaults = definitions
+			for index := range definitions {
+				definitions[index].ID = "definition-" + definitions[index].Code
+			}
+			return definitions, nil
+		},
+		upsertGlobalPrediction: func(_ context.Context, prediction domain.GlobalPrediction) (domain.GlobalPrediction, error) {
+			gotPrediction = prediction
+			prediction.ID = "global-prediction-id"
+			return prediction, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	prediction, err := service.SaveGlobalPrediction(context.Background(), ports.SaveGlobalPredictionInput{
+		PoolID:         " pool-id ",
+		UserID:         " user-id ",
+		DefinitionCode: " global_champion ",
+		ValueText:      " team-colombia ",
+	})
+	if err != nil {
+		t.Fatalf("SaveGlobalPrediction returned error: %v", err)
+	}
+
+	if prediction.ID != "global-prediction-id" || gotPrediction.DefinitionID != "definition-global_champion" || gotPrediction.Code != domain.ScoringRuleGlobalChampion {
+		t.Fatalf("unexpected global prediction: returned=%#v saved=%#v", prediction, gotPrediction)
+	}
+	if gotPrediction.PoolID != "pool-id" || gotPrediction.UserID != "user-id" || gotPrediction.ValueText != "team-colombia" || gotPrediction.ValueType != domain.GlobalPredictionValueTypeTeam {
+		t.Fatalf("global prediction not normalized: %#v", gotPrediction)
+	}
+	if len(replacedDefaults) != 12 || replacedDefaults[0].Code != domain.ScoringRuleGlobalChampion || replacedDefaults[0].Points != 10 {
+		t.Fatalf("default definitions not created as expected: %#v", replacedDefaults)
+	}
+}
+
+func TestPredictionServiceSaveGlobalPredictionResultScoresRange(t *testing.T) {
+	now := time.Date(2026, time.July, 20, 23, 0, 0, 0, time.UTC)
+	rangeMin := 120
+	rangeMax := 140
+	wrongRangeMin := 141
+	wrongRangeMax := 160
+	resultNumber := 128
+	definition := domain.GlobalPredictionDefinition{
+		ID:            "definition-id",
+		PoolID:        "pool-id",
+		Code:          domain.ScoringRuleGlobalYellowRange,
+		Label:         "Total amarillas por rango",
+		ValueType:     domain.GlobalPredictionValueTypeNumberRange,
+		Enabled:       true,
+		PointsEnabled: true,
+		Points:        5,
+	}
+	var savedResult domain.GlobalPredictionResult
+	var savedEvents []domain.PointEvent
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "admin-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/admin-id", id, userID)
+			}
+			return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+		},
+	}, predictionRepositoryStub{
+		listGlobalDefs: func(_ context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListGlobalPredictionDefinitions pool = %q, want pool-id", poolID)
+			}
+			return []domain.GlobalPredictionDefinition{definition}, nil
+		},
+		listGlobalPredictionsByDefinition: func(_ context.Context, poolID string, definitionID string) ([]domain.GlobalPrediction, error) {
+			if poolID != "pool-id" || definitionID != "definition-id" {
+				t.Fatalf("ListGlobalPredictionsByPoolDefinition = %q/%q, want pool-id/definition-id", poolID, definitionID)
+			}
+			return []domain.GlobalPrediction{
+				{ID: "prediction-hit", PoolID: "pool-id", UserID: "user-hit", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalYellowRange, ValueType: domain.GlobalPredictionValueTypeNumberRange, RangeMin: &rangeMin, RangeMax: &rangeMax},
+				{ID: "prediction-miss", PoolID: "pool-id", UserID: "user-miss", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalYellowRange, ValueType: domain.GlobalPredictionValueTypeNumberRange, RangeMin: &wrongRangeMin, RangeMax: &wrongRangeMax},
+			}, nil
+		},
+		saveGlobalResult: func(_ context.Context, poolID string, result domain.GlobalPredictionResult, recordedBy string, events []domain.PointEvent) (domain.GlobalPredictionResult, error) {
+			if poolID != "pool-id" || recordedBy != "admin-id" {
+				t.Fatalf("SaveGlobalPredictionResultWithPointEvents pool/recordedBy = %q/%q", poolID, recordedBy)
+			}
+			savedResult = result
+			savedEvents = events
+			result.ID = "result-id"
+			return result, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	result, err := service.SaveGlobalPredictionResult(context.Background(), ports.SaveGlobalPredictionResultInput{
+		PoolID:         " pool-id ",
+		UserID:         " admin-id ",
+		DefinitionCode: domain.ScoringRuleGlobalYellowRange,
+		ValueNumber:    &resultNumber,
+	})
+	if err != nil {
+		t.Fatalf("SaveGlobalPredictionResult returned error: %v", err)
+	}
+
+	if result.ID != "result-id" || savedResult.ValueNumber == nil || *savedResult.ValueNumber != resultNumber || savedResult.ValueType != domain.GlobalPredictionValueTypeNumberRange {
+		t.Fatalf("unexpected global result: returned=%#v saved=%#v", result, savedResult)
+	}
+	if len(savedEvents) != 1 ||
+		savedEvents[0].GlobalPredictionID != "prediction-hit" ||
+		savedEvents[0].UserID != "user-hit" ||
+		savedEvents[0].RuleCode != domain.ScoringRuleGlobalYellowRange ||
+		savedEvents[0].Points != 5 ||
+		savedEvents[0].Explanation != "Prediccion global acertada: Total amarillas por rango" {
+		t.Fatalf("unexpected global point events: %#v", savedEvents)
+	}
+}
+
+func TestPredictionServiceSaveGlobalPredictionResultRejectsDisabledDefinition(t *testing.T) {
+	resultNumber := 128
+	definition := domain.GlobalPredictionDefinition{
+		ID:            "definition-id",
+		PoolID:        "pool-id",
+		Code:          domain.ScoringRuleGlobalYellowRange,
+		Label:         "Total amarillas por rango",
+		ValueType:     domain.GlobalPredictionValueTypeNumberRange,
+		Enabled:       false,
+		PointsEnabled: true,
+		Points:        5,
+	}
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "admin-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/admin-id", id, userID)
+			}
+			return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+		},
+	}, predictionRepositoryStub{
+		listGlobalDefs: func(_ context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListGlobalPredictionDefinitions pool = %q, want pool-id", poolID)
+			}
+			return []domain.GlobalPredictionDefinition{definition}, nil
+		},
+	})
+
+	_, err := service.SaveGlobalPredictionResult(context.Background(), ports.SaveGlobalPredictionResultInput{
+		PoolID:         "pool-id",
+		UserID:         "admin-id",
+		DefinitionCode: domain.ScoringRuleGlobalYellowRange,
+		ValueNumber:    &resultNumber,
+	})
+	if !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("err = %v, want ErrInvalidInput", err)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"pollavar-back/internal/core/domain"
 	"pollavar-back/internal/core/ports"
@@ -31,6 +32,29 @@ type saveMatchUnderdogBonusRequest struct {
 	HomeProbability *float64 `json:"home_probability"`
 	DrawProbability *float64 `json:"draw_probability"`
 	AwayProbability *float64 `json:"away_probability"`
+}
+
+type globalPredictionDefinitionRequest struct {
+	Code          string     `json:"code"`
+	Label         string     `json:"label"`
+	ValueType     string     `json:"value_type"`
+	Enabled       bool       `json:"enabled"`
+	PointsEnabled bool       `json:"points_enabled"`
+	PrizeEnabled  bool       `json:"prize_enabled"`
+	Points        int        `json:"points"`
+	SortOrder     int        `json:"sort_order"`
+	ClosesAt      *time.Time `json:"closes_at"`
+}
+
+type updateGlobalPredictionDefinitionsRequest struct {
+	Definitions []globalPredictionDefinitionRequest `json:"definitions"`
+}
+
+type saveGlobalPredictionRequest struct {
+	ValueText   string `json:"value_text"`
+	ValueNumber *int   `json:"value_number"`
+	RangeMin    *int   `json:"range_min"`
+	RangeMax    *int   `json:"range_max"`
 }
 
 func (a *API) savePrediction(w http.ResponseWriter, req *http.Request) {
@@ -236,6 +260,146 @@ func (a *API) saveMatchUnderdogBonus(w http.ResponseWriter, req *http.Request) {
 	})
 }
 
+func (a *API) listGlobalPredictionDefinitions(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	definitions, err := a.predictions.ListGlobalPredictionDefinitions(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapGlobalPredictionDefinitions(definitions),
+	})
+}
+
+func (a *API) updateGlobalPredictionDefinitions(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload updateGlobalPredictionDefinitionsRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	definitions, err := a.predictions.UpdateGlobalPredictionDefinitions(req.Context(), ports.UpdateGlobalPredictionDefinitionsInput{
+		PoolID:      req.PathValue("id"),
+		UserID:      user.ID,
+		Definitions: mapGlobalPredictionDefinitionInputs(payload.Definitions),
+	})
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapGlobalPredictionDefinitions(definitions),
+	})
+}
+
+func (a *API) listGlobalPredictions(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	predictions, err := a.predictions.ListUserGlobalPredictions(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapGlobalPredictions(predictions),
+	})
+}
+
+func (a *API) saveGlobalPrediction(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload saveGlobalPredictionRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	prediction, err := a.predictions.SaveGlobalPrediction(req.Context(), ports.SaveGlobalPredictionInput{
+		PoolID:         req.PathValue("id"),
+		UserID:         user.ID,
+		DefinitionCode: req.PathValue("definition_code"),
+		ValueText:      payload.ValueText,
+		ValueNumber:    payload.ValueNumber,
+		RangeMin:       payload.RangeMin,
+		RangeMax:       payload.RangeMax,
+	})
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapGlobalPrediction(prediction),
+	})
+}
+
+func (a *API) listGlobalPredictionResults(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	results, err := a.predictions.ListGlobalPredictionResults(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapGlobalPredictionResults(results),
+	})
+}
+
+func (a *API) saveGlobalPredictionResult(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload saveGlobalPredictionRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	result, err := a.predictions.SaveGlobalPredictionResult(req.Context(), ports.SaveGlobalPredictionResultInput{
+		PoolID:         req.PathValue("id"),
+		UserID:         user.ID,
+		DefinitionCode: req.PathValue("definition_code"),
+		ValueText:      payload.ValueText,
+		ValueNumber:    payload.ValueNumber,
+		RangeMin:       payload.RangeMin,
+		RangeMax:       payload.RangeMax,
+	})
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapGlobalPredictionResult(result),
+	})
+}
+
 func (a *API) saveStandingPrediction(w http.ResponseWriter, req *http.Request) {
 	user, ok := a.authenticatedUser(w, req)
 	if !ok {
@@ -262,6 +426,25 @@ func (a *API) saveStandingPrediction(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"data": mapStandingPrediction(prediction),
 	})
+}
+
+func mapGlobalPredictionDefinitionInputs(definitions []globalPredictionDefinitionRequest) []ports.GlobalPredictionDefinitionInput {
+	inputs := make([]ports.GlobalPredictionDefinitionInput, 0, len(definitions))
+	for _, definition := range definitions {
+		inputs = append(inputs, ports.GlobalPredictionDefinitionInput{
+			Code:          definition.Code,
+			Label:         definition.Label,
+			ValueType:     definition.ValueType,
+			Enabled:       definition.Enabled,
+			PointsEnabled: definition.PointsEnabled,
+			PrizeEnabled:  definition.PrizeEnabled,
+			Points:        definition.Points,
+			SortOrder:     definition.SortOrder,
+			ClosesAt:      definition.ClosesAt,
+		})
+	}
+
+	return inputs
 }
 
 func (a *API) listPredictions(w http.ResponseWriter, req *http.Request) {

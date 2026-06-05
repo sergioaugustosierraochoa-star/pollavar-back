@@ -891,6 +891,342 @@ paths:
                 code: prediction_closed
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/global-prediction-definitions:
+    get:
+      tags:
+        - Predictions
+      summary: Lista las predicciones globales configurables de una polla.
+      operationId: listGlobalPredictionDefinitions
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Definiciones globales configuradas o sugeridas por defecto.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GlobalPredictionDefinitionListEnvelope"
+        "401":
+          description: Usuario no autenticado o fuera de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags:
+        - Predictions
+      summary: Reemplaza la configuracion de predicciones globales de una polla.
+      operationId: updateGlobalPredictionDefinitions
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateGlobalPredictionDefinitionsRequest"
+      responses:
+        "200":
+          description: Definiciones globales actualizadas.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GlobalPredictionDefinitionListEnvelope"
+        "400":
+          description: Solicitud invalida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: invalid_input
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "403":
+          description: Usuario autenticado sin permisos de administracion sobre la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: forbidden
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/global-predictions:
+    get:
+      tags:
+        - Predictions
+      summary: Lista los pronosticos globales del usuario autenticado.
+      operationId: listUserGlobalPredictions
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Pronosticos globales del usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GlobalPredictionListEnvelope"
+        "401":
+          description: Usuario no autenticado o fuera de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/global-predictions/{definition_code}:
+    put:
+      tags:
+        - Predictions
+      summary: Guarda un pronostico global del usuario autenticado.
+      operationId: saveGlobalPrediction
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+        - name: definition_code
+          in: path
+          required: true
+          description: Codigo de la prediccion global.
+          schema:
+            type: string
+          example: global_champion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveGlobalPredictionRequest"
+            examples:
+              team:
+                value:
+                  value_text: team-colombia
+              exact_number:
+                value:
+                  value_number: 128
+              range:
+                value:
+                  range_min: 120
+                  range_max: 140
+      responses:
+        "200":
+          description: Pronostico global guardado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GlobalPredictionEnvelope"
+        "400":
+          description: Solicitud invalida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: invalid_input
+        "401":
+          description: Usuario no autenticado o fuera de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "409":
+          description: La prediccion global ya cerro.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: prediction_closed
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/global-results:
+    get:
+      tags:
+        - Results
+      summary: Lista los resultados oficiales globales cargados para una polla.
+      operationId: listGlobalPredictionResults
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Resultados globales oficiales.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GlobalPredictionResultListEnvelope"
+        "401":
+          description: Usuario no autenticado o fuera de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/global-results/{definition_code}:
+    put:
+      tags:
+        - Results
+      summary: Guarda un resultado oficial global y recalcula puntos asociados.
+      operationId: saveGlobalPredictionResult
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+        - name: definition_code
+          in: path
+          required: true
+          description: Codigo de la prediccion global.
+          schema:
+            type: string
+          example: global_champion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveGlobalPredictionRequest"
+      responses:
+        "200":
+          description: Resultado global guardado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GlobalPredictionResultEnvelope"
+        "400":
+          description: Solicitud invalida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: invalid_input
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "403":
+          description: Usuario autenticado sin permisos de administracion sobre la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: forbidden
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/theme:
     put:
       tags:
@@ -2328,6 +2664,97 @@ components:
           minimum: 0
           maximum: 100
           example: 9.5
+    UpdateGlobalPredictionDefinitionsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - definitions
+      properties:
+        definitions:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/GlobalPredictionDefinitionInput"
+    GlobalPredictionDefinitionInput:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - label
+        - value_type
+        - points
+      properties:
+        code:
+          type: string
+          example: global_champion
+        label:
+          type: string
+          example: Campeon
+        value_type:
+          type: string
+          enum:
+            - team
+            - player
+            - text
+            - number
+            - number_range
+          example: team
+        enabled:
+          type: boolean
+          default: true
+          example: true
+        points_enabled:
+          type: boolean
+          default: true
+          example: true
+        prize_enabled:
+          type: boolean
+          default: false
+          example: false
+        points:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 1000
+          example: 10
+        sort_order:
+          type: integer
+          format: int32
+          example: 10
+        closes_at:
+          type: string
+          format: date-time
+          nullable: true
+          example: 2026-06-11T18:00:00Z
+    SaveGlobalPredictionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        value_text:
+          type: string
+          description: Valor para predicciones tipo team, player o text.
+          example: team-colombia
+        value_number:
+          type: integer
+          format: int32
+          minimum: 0
+          nullable: true
+          description: Valor exacto para predicciones tipo number o resultado oficial de un rango.
+          example: 128
+        range_min:
+          type: integer
+          format: int32
+          minimum: 0
+          nullable: true
+          description: Minimo para predicciones tipo number_range.
+          example: 120
+        range_max:
+          type: integer
+          format: int32
+          minimum: 0
+          nullable: true
+          description: Maximo para predicciones tipo number_range.
+          example: 140
     UpsertPaymentRequest:
       type: object
       additionalProperties: false
@@ -2450,6 +2877,52 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/MatchUnderdogBonus"
+    GlobalPredictionDefinitionListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/GlobalPredictionDefinition"
+    GlobalPredictionListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/GlobalPrediction"
+    GlobalPredictionEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/GlobalPrediction"
+    GlobalPredictionResultListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/GlobalPredictionResult"
+    GlobalPredictionResultEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/GlobalPredictionResult"
     PredictionEnvelope:
       type: object
       additionalProperties: false
@@ -3118,6 +3591,7 @@ components:
         - user_id
         - prediction_id
         - standing_prediction_id
+        - global_prediction_id
         - match_id
         - match_number
         - rule_code
@@ -3137,6 +3611,9 @@ components:
         standing_prediction_id:
           type: string
           example: standing-prediction-id
+        global_prediction_id:
+          type: string
+          example: global-prediction-id
         match_id:
           type: string
           example: fifa-world-cup-2026-match-001
@@ -3152,6 +3629,18 @@ components:
             - match_result
             - group_position_exact
             - underdog_bonus
+            - global_champion
+            - global_runner_up
+            - global_third_place
+            - global_fourth_place
+            - global_top_scorer
+            - global_top_assistant
+            - global_yellow_cards_exact
+            - global_yellow_cards_range
+            - global_red_cards_exact
+            - global_red_cards_range
+            - global_penalties_exact
+            - global_penalties_range
           example: exact_score
         points:
           type: integer
@@ -3264,6 +3753,216 @@ components:
           type: string
           format: date-time
           example: 2026-06-11T12:30:00Z
+    GlobalPredictionDefinition:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - code
+        - label
+        - value_type
+        - enabled
+        - points_enabled
+        - prize_enabled
+        - points
+        - sort_order
+        - closes_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          example: definition-id
+        pool_id:
+          type: string
+          example: pool-id
+        code:
+          type: string
+          example: global_champion
+        label:
+          type: string
+          example: Campeon
+        value_type:
+          type: string
+          enum:
+            - team
+            - player
+            - text
+            - number
+            - number_range
+          example: team
+        enabled:
+          type: boolean
+          example: true
+        points_enabled:
+          type: boolean
+          example: true
+        prize_enabled:
+          type: boolean
+          example: false
+        points:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 1000
+          example: 10
+        sort_order:
+          type: integer
+          format: int32
+          example: 10
+        closes_at:
+          type: string
+          format: date-time
+          nullable: true
+          example: 2026-06-11T18:00:00Z
+        created_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T12:00:00Z
+        updated_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T12:30:00Z
+    GlobalPrediction:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - user_id
+        - definition_id
+        - code
+        - value_type
+        - value_text
+        - value_number
+        - range_min
+        - range_max
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          example: global-prediction-id
+        pool_id:
+          type: string
+          example: pool-id
+        user_id:
+          type: string
+          example: user-id
+        definition_id:
+          type: string
+          example: definition-id
+        code:
+          type: string
+          example: global_champion
+        value_type:
+          type: string
+          enum:
+            - team
+            - player
+            - text
+            - number
+            - number_range
+          example: team
+        value_text:
+          type: string
+          example: team-colombia
+        value_number:
+          type: integer
+          format: int32
+          nullable: true
+          example: null
+        range_min:
+          type: integer
+          format: int32
+          nullable: true
+          example: null
+        range_max:
+          type: integer
+          format: int32
+          nullable: true
+          example: null
+        created_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T12:00:00Z
+        updated_at:
+          type: string
+          format: date-time
+          example: 2026-06-11T12:30:00Z
+    GlobalPredictionResult:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - definition_id
+        - code
+        - value_type
+        - value_text
+        - value_number
+        - range_min
+        - range_max
+        - recorded_by
+        - recorded_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          example: global-result-id
+        pool_id:
+          type: string
+          example: pool-id
+        definition_id:
+          type: string
+          example: definition-id
+        code:
+          type: string
+          example: global_champion
+        value_type:
+          type: string
+          enum:
+            - team
+            - player
+            - text
+            - number
+            - number_range
+          example: team
+        value_text:
+          type: string
+          example: team-colombia
+        value_number:
+          type: integer
+          format: int32
+          nullable: true
+          example: null
+        range_min:
+          type: integer
+          format: int32
+          nullable: true
+          example: null
+        range_max:
+          type: integer
+          format: int32
+          nullable: true
+          example: null
+        recorded_by:
+          type: string
+          example: admin-user-id
+        recorded_at:
+          type: string
+          format: date-time
+          example: 2026-07-20T23:00:00Z
+        created_at:
+          type: string
+          format: date-time
+          example: 2026-07-20T23:00:00Z
+        updated_at:
+          type: string
+          format: date-time
+          example: 2026-07-20T23:00:00Z
     Prediction:
       type: object
       additionalProperties: false

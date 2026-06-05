@@ -5,6 +5,7 @@ import "time"
 type PredictionClosureStatus string
 type PredictionMatchStatusCode string
 type MatchOutcome string
+type GlobalPredictionValueType string
 
 const (
 	PredictionClosureStatusOpen   PredictionClosureStatus = "open"
@@ -19,6 +20,12 @@ const (
 	MatchOutcomeHome MatchOutcome = "home"
 	MatchOutcomeDraw MatchOutcome = "draw"
 	MatchOutcomeAway MatchOutcome = "away"
+
+	GlobalPredictionValueTypeTeam        GlobalPredictionValueType = "team"
+	GlobalPredictionValueTypePlayer      GlobalPredictionValueType = "player"
+	GlobalPredictionValueTypeText        GlobalPredictionValueType = "text"
+	GlobalPredictionValueTypeNumber      GlobalPredictionValueType = "number"
+	GlobalPredictionValueTypeNumberRange GlobalPredictionValueType = "number_range"
 )
 
 type Prediction struct {
@@ -91,6 +98,7 @@ type PointEvent struct {
 	UserID               string
 	PredictionID         string
 	StandingPredictionID string
+	GlobalPredictionID   string
 	RuleCode             string
 	Points               int
 	Explanation          string
@@ -121,6 +129,7 @@ type PointEventDetail struct {
 	UserID               string
 	PredictionID         string
 	StandingPredictionID string
+	GlobalPredictionID   string
 	MatchID              string
 	MatchNumber          int
 	RuleCode             string
@@ -189,4 +198,68 @@ type MatchUnderdogBonus struct {
 	LockedAt        *time.Time
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+}
+
+type GlobalPredictionDefinition struct {
+	ID            string
+	PoolID        string
+	Code          string
+	Label         string
+	ValueType     GlobalPredictionValueType
+	Enabled       bool
+	PointsEnabled bool
+	PrizeEnabled  bool
+	Points        int
+	SortOrder     int
+	ClosesAt      *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type GlobalPrediction struct {
+	ID           string
+	PoolID       string
+	UserID       string
+	DefinitionID string
+	Code         string
+	ValueType    GlobalPredictionValueType
+	ValueText    string
+	ValueNumber  *int
+	RangeMin     *int
+	RangeMax     *int
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+type GlobalPredictionResult struct {
+	ID           string
+	PoolID       string
+	DefinitionID string
+	Code         string
+	ValueType    GlobalPredictionValueType
+	ValueText    string
+	ValueNumber  *int
+	RangeMin     *int
+	RangeMax     *int
+	RecordedBy   string
+	RecordedAt   time.Time
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+func DefaultGlobalPredictionDefinitions(poolID string, now time.Time) []GlobalPredictionDefinition {
+	return []GlobalPredictionDefinition{
+		{PoolID: poolID, Code: ScoringRuleGlobalChampion, Label: "Campeon", ValueType: GlobalPredictionValueTypeTeam, Enabled: true, PointsEnabled: true, Points: 10, SortOrder: 10, CreatedAt: now, UpdatedAt: now},
+		{PoolID: poolID, Code: ScoringRuleGlobalRunnerUp, Label: "Subcampeon", ValueType: GlobalPredictionValueTypeTeam, Enabled: true, PointsEnabled: true, Points: 8, SortOrder: 20, CreatedAt: now, UpdatedAt: now},
+		{PoolID: poolID, Code: ScoringRuleGlobalThirdPlace, Label: "Tercer puesto", ValueType: GlobalPredictionValueTypeTeam, Enabled: true, PointsEnabled: true, Points: 6, SortOrder: 30, CreatedAt: now, UpdatedAt: now},
+		{PoolID: poolID, Code: ScoringRuleGlobalFourthPlace, Label: "Cuarto puesto", ValueType: GlobalPredictionValueTypeTeam, Enabled: true, PointsEnabled: true, Points: 5, SortOrder: 40, CreatedAt: now, UpdatedAt: now},
+		{PoolID: poolID, Code: ScoringRuleGlobalTopScorer, Label: "Goleador", ValueType: GlobalPredictionValueTypePlayer, Enabled: true, PointsEnabled: true, Points: 4, SortOrder: 50, CreatedAt: now, UpdatedAt: now},
+		{PoolID: poolID, Code: ScoringRuleGlobalTopAssistant, Label: "Asistente", ValueType: GlobalPredictionValueTypePlayer, Enabled: true, PointsEnabled: true, Points: 3, SortOrder: 60, CreatedAt: now, UpdatedAt: now},
+		{PoolID: poolID, Code: ScoringRuleGlobalYellowExact, Label: "Total amarillas exacto", ValueType: GlobalPredictionValueTypeNumber, Enabled: true, PointsEnabled: true, Points: 10, SortOrder: 70, CreatedAt: now, UpdatedAt: now},
+		{PoolID: poolID, Code: ScoringRuleGlobalYellowRange, Label: "Total amarillas por rango", ValueType: GlobalPredictionValueTypeNumberRange, Enabled: true, PointsEnabled: true, Points: 5, SortOrder: 80, CreatedAt: now, UpdatedAt: now},
+		{PoolID: poolID, Code: ScoringRuleGlobalRedExact, Label: "Total rojas exacto", ValueType: GlobalPredictionValueTypeNumber, Enabled: true, PointsEnabled: true, Points: 8, SortOrder: 90, CreatedAt: now, UpdatedAt: now},
+		{PoolID: poolID, Code: ScoringRuleGlobalRedRange, Label: "Total rojas por rango", ValueType: GlobalPredictionValueTypeNumberRange, Enabled: true, PointsEnabled: true, Points: 4, SortOrder: 100, CreatedAt: now, UpdatedAt: now},
+		{PoolID: poolID, Code: ScoringRuleGlobalPenaltyExact, Label: "Penales cobrados exacto", ValueType: GlobalPredictionValueTypeNumber, Enabled: true, PointsEnabled: true, Points: 8, SortOrder: 110, CreatedAt: now, UpdatedAt: now},
+		{PoolID: poolID, Code: ScoringRuleGlobalPenaltyRange, Label: "Penales cobrados por rango", ValueType: GlobalPredictionValueTypeNumberRange, Enabled: true, PointsEnabled: true, Points: 4, SortOrder: 120, CreatedAt: now, UpdatedAt: now},
+	}
 }

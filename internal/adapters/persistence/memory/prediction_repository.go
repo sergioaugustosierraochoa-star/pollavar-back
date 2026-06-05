@@ -12,25 +12,31 @@ import (
 )
 
 type PredictionRepository struct {
-	mu          sync.RWMutex
-	predictions map[string]domain.Prediction
-	standings   map[string]domain.StandingPrediction
-	matches     map[string]domain.Match
-	results     map[string]domain.MatchResult
-	snapshots   map[string]domain.PredictionSnapshot
-	bonuses     map[string]domain.MatchUnderdogBonus
-	auditLogs   []domain.MatchResultAuditLog
-	pointEvents []domain.PointEvent
+	mu                sync.RWMutex
+	predictions       map[string]domain.Prediction
+	standings         map[string]domain.StandingPrediction
+	globalDefinitions map[string]domain.GlobalPredictionDefinition
+	globalPredictions map[string]domain.GlobalPrediction
+	globalResults     map[string]domain.GlobalPredictionResult
+	matches           map[string]domain.Match
+	results           map[string]domain.MatchResult
+	snapshots         map[string]domain.PredictionSnapshot
+	bonuses           map[string]domain.MatchUnderdogBonus
+	auditLogs         []domain.MatchResultAuditLog
+	pointEvents       []domain.PointEvent
 }
 
 func NewPredictionRepository() *PredictionRepository {
 	repository := &PredictionRepository{
-		predictions: make(map[string]domain.Prediction),
-		standings:   make(map[string]domain.StandingPrediction),
-		matches:     make(map[string]domain.Match),
-		results:     make(map[string]domain.MatchResult),
-		snapshots:   make(map[string]domain.PredictionSnapshot),
-		bonuses:     make(map[string]domain.MatchUnderdogBonus),
+		predictions:       make(map[string]domain.Prediction),
+		standings:         make(map[string]domain.StandingPrediction),
+		globalDefinitions: make(map[string]domain.GlobalPredictionDefinition),
+		globalPredictions: make(map[string]domain.GlobalPrediction),
+		globalResults:     make(map[string]domain.GlobalPredictionResult),
+		matches:           make(map[string]domain.Match),
+		results:           make(map[string]domain.MatchResult),
+		snapshots:         make(map[string]domain.PredictionSnapshot),
+		bonuses:           make(map[string]domain.MatchUnderdogBonus),
 	}
 	for _, match := range worldCup2026Matches() {
 		repository.matches[matchKey(match.TournamentID, match.ID)] = match
@@ -121,6 +127,16 @@ func (r *PredictionRepository) HasPoolPredictionActivity(ctx context.Context, po
 	}
 	for _, prediction := range r.standings {
 		if prediction.PoolID == normalizedPoolID {
+			return true, nil
+		}
+	}
+	for _, prediction := range r.globalPredictions {
+		if prediction.PoolID == normalizedPoolID {
+			return true, nil
+		}
+	}
+	for key := range r.globalResults {
+		if strings.HasPrefix(key, matchResultKeyPrefix(normalizedPoolID)) {
 			return true, nil
 		}
 	}
@@ -224,6 +240,221 @@ func (r *PredictionRepository) UpsertMatchUnderdogBonus(ctx context.Context, bon
 	r.bonuses[key] = cloneMatchUnderdogBonus(bonus)
 
 	return cloneMatchUnderdogBonus(bonus), nil
+}
+
+func (r *PredictionRepository) ListGlobalPredictionDefinitions(ctx context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	definitions := make([]domain.GlobalPredictionDefinition, 0)
+	for key, definition := range r.globalDefinitions {
+		if strings.HasPrefix(key, matchResultKeyPrefix(normalizedPoolID)) {
+			definitions = append(definitions, cloneGlobalPredictionDefinition(definition))
+		}
+	}
+	sort.Slice(definitions, func(i int, j int) bool {
+		if definitions[i].SortOrder != definitions[j].SortOrder {
+			return definitions[i].SortOrder < definitions[j].SortOrder
+		}
+		return definitions[i].Code < definitions[j].Code
+	})
+
+	return definitions, nil
+}
+
+func (r *PredictionRepository) ReplaceGlobalPredictionDefinitions(ctx context.Context, poolID string, definitions []domain.GlobalPredictionDefinition) ([]domain.GlobalPredictionDefinition, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	if normalizedPoolID == "" || len(definitions) == 0 {
+		return nil, domain.ErrInvalidInput
+	}
+	incoming := make(map[string]struct{}, len(definitions))
+	for _, definition := range definitions {
+		definition.PoolID = normalizedPoolID
+		definition.Code = strings.TrimSpace(definition.Code)
+		definition.Label = strings.TrimSpace(definition.Label)
+		key := globalDefinitionKey(definition.PoolID, definition.Code)
+		incoming[key] = struct{}{}
+		if existing, exists := r.globalDefinitions[key]; exists {
+			definition.ID = existing.ID
+			definition.CreatedAt = existing.CreatedAt
+		} else {
+			id, err := newID()
+			if err != nil {
+				return nil, err
+			}
+			definition.ID = id
+		}
+		r.globalDefinitions[key] = cloneGlobalPredictionDefinition(definition)
+	}
+	for key, definition := range r.globalDefinitions {
+		if !strings.HasPrefix(key, matchResultKeyPrefix(normalizedPoolID)) {
+			continue
+		}
+		if _, exists := incoming[key]; exists {
+			continue
+		}
+		definition.Enabled = false
+		r.globalDefinitions[key] = cloneGlobalPredictionDefinition(definition)
+	}
+
+	return r.listGlobalPredictionDefinitionsLocked(normalizedPoolID), nil
+}
+
+func (r *PredictionRepository) UpsertGlobalPrediction(ctx context.Context, prediction domain.GlobalPrediction) (domain.GlobalPrediction, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.GlobalPrediction{}, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	prediction.PoolID = strings.TrimSpace(prediction.PoolID)
+	prediction.UserID = strings.TrimSpace(prediction.UserID)
+	prediction.DefinitionID = strings.TrimSpace(prediction.DefinitionID)
+	prediction.Code = strings.TrimSpace(prediction.Code)
+	if prediction.PoolID == "" || prediction.UserID == "" || prediction.DefinitionID == "" || prediction.Code == "" {
+		return domain.GlobalPrediction{}, domain.ErrInvalidInput
+	}
+	key := globalPredictionKey(prediction.PoolID, prediction.UserID, prediction.DefinitionID)
+	if existing, exists := r.globalPredictions[key]; exists {
+		prediction.ID = existing.ID
+		prediction.CreatedAt = existing.CreatedAt
+	} else {
+		id, err := newID()
+		if err != nil {
+			return domain.GlobalPrediction{}, err
+		}
+		prediction.ID = id
+	}
+	r.globalPredictions[key] = cloneGlobalPrediction(prediction)
+
+	return cloneGlobalPrediction(prediction), nil
+}
+
+func (r *PredictionRepository) ListGlobalPredictionsByPoolUser(ctx context.Context, poolID string, userID string) ([]domain.GlobalPrediction, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	predictions := make([]domain.GlobalPrediction, 0)
+	for _, prediction := range r.globalPredictions {
+		if prediction.PoolID == normalizedPoolID && prediction.UserID == normalizedUserID {
+			predictions = append(predictions, cloneGlobalPrediction(prediction))
+		}
+	}
+	sortGlobalPredictions(predictions)
+
+	return predictions, nil
+}
+
+func (r *PredictionRepository) ListGlobalPredictionsByPoolDefinition(ctx context.Context, poolID string, definitionID string) ([]domain.GlobalPrediction, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedDefinitionID := strings.TrimSpace(definitionID)
+	predictions := make([]domain.GlobalPrediction, 0)
+	for _, prediction := range r.globalPredictions {
+		if prediction.PoolID == normalizedPoolID && prediction.DefinitionID == normalizedDefinitionID {
+			predictions = append(predictions, cloneGlobalPrediction(prediction))
+		}
+	}
+	sortGlobalPredictions(predictions)
+
+	return predictions, nil
+}
+
+func (r *PredictionRepository) ListGlobalPredictionResults(ctx context.Context, poolID string) ([]domain.GlobalPredictionResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	results := make([]domain.GlobalPredictionResult, 0)
+	for key, result := range r.globalResults {
+		if strings.HasPrefix(key, matchResultKeyPrefix(normalizedPoolID)) {
+			results = append(results, cloneGlobalPredictionResult(result))
+		}
+	}
+	sort.Slice(results, func(i int, j int) bool {
+		if results[i].Code != results[j].Code {
+			return results[i].Code < results[j].Code
+		}
+		return results[i].ID < results[j].ID
+	})
+
+	return results, nil
+}
+
+func (r *PredictionRepository) SaveGlobalPredictionResultWithPointEvents(ctx context.Context, poolID string, result domain.GlobalPredictionResult, _ string, events []domain.PointEvent) (domain.GlobalPredictionResult, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	result.PoolID = normalizedPoolID
+	result.DefinitionID = strings.TrimSpace(result.DefinitionID)
+	result.Code = strings.TrimSpace(result.Code)
+	if result.PoolID == "" || result.DefinitionID == "" || result.Code == "" {
+		return domain.GlobalPredictionResult{}, domain.ErrInvalidInput
+	}
+	key := globalDefinitionResultKey(result.PoolID, result.DefinitionID)
+	if existing, exists := r.globalResults[key]; exists {
+		result.ID = existing.ID
+		result.CreatedAt = existing.CreatedAt
+	} else {
+		id, err := newID()
+		if err != nil {
+			return domain.GlobalPredictionResult{}, err
+		}
+		result.ID = id
+	}
+	r.globalResults[key] = cloneGlobalPredictionResult(result)
+
+	globalPredictionIDs := make(map[string]struct{})
+	for _, prediction := range r.globalPredictions {
+		if prediction.PoolID == normalizedPoolID && prediction.DefinitionID == result.DefinitionID {
+			globalPredictionIDs[prediction.ID] = struct{}{}
+		}
+	}
+	filteredEvents := r.pointEvents[:0]
+	for _, event := range r.pointEvents {
+		_, shouldReplaceGlobalEvent := globalPredictionIDs[event.GlobalPredictionID]
+		if event.PoolID == normalizedPoolID && shouldReplaceGlobalEvent {
+			continue
+		}
+		filteredEvents = append(filteredEvents, event)
+	}
+	r.pointEvents = append(filteredEvents, slices.Clone(events)...)
+
+	return cloneGlobalPredictionResult(result), nil
 }
 
 func (r *PredictionRepository) EnsurePredictionSnapshot(ctx context.Context, poolID string, matchID string, _ time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error) {
@@ -438,6 +669,7 @@ func (r *PredictionRepository) ListPointEventDetailsByPoolUser(ctx context.Conte
 			UserID:               event.UserID,
 			PredictionID:         event.PredictionID,
 			StandingPredictionID: event.StandingPredictionID,
+			GlobalPredictionID:   event.GlobalPredictionID,
 			RuleCode:             event.RuleCode,
 			Points:               event.Points,
 			Explanation:          event.Explanation,
@@ -674,6 +906,47 @@ func standingPredictionKeyPrefix(poolID string, userID string) string {
 	return predictionKeyPrefix(poolID, userID)
 }
 
+func globalDefinitionKey(poolID string, code string) string {
+	return matchResultKeyPrefix(poolID) + strings.TrimSpace(code)
+}
+
+func globalPredictionKey(poolID string, userID string, definitionID string) string {
+	return predictionKeyPrefix(poolID, userID) + strings.TrimSpace(definitionID)
+}
+
+func globalDefinitionResultKey(poolID string, definitionID string) string {
+	return matchResultKeyPrefix(poolID) + strings.TrimSpace(definitionID)
+}
+
+func (r *PredictionRepository) listGlobalPredictionDefinitionsLocked(poolID string) []domain.GlobalPredictionDefinition {
+	definitions := make([]domain.GlobalPredictionDefinition, 0)
+	for key, definition := range r.globalDefinitions {
+		if strings.HasPrefix(key, matchResultKeyPrefix(poolID)) {
+			definitions = append(definitions, cloneGlobalPredictionDefinition(definition))
+		}
+	}
+	sort.Slice(definitions, func(i int, j int) bool {
+		if definitions[i].SortOrder != definitions[j].SortOrder {
+			return definitions[i].SortOrder < definitions[j].SortOrder
+		}
+		return definitions[i].Code < definitions[j].Code
+	})
+
+	return definitions
+}
+
+func sortGlobalPredictions(predictions []domain.GlobalPrediction) {
+	sort.Slice(predictions, func(i int, j int) bool {
+		if predictions[i].Code != predictions[j].Code {
+			return predictions[i].Code < predictions[j].Code
+		}
+		if predictions[i].UserID != predictions[j].UserID {
+			return predictions[i].UserID < predictions[j].UserID
+		}
+		return predictions[i].ID < predictions[j].ID
+	})
+}
+
 func cloneStandingPrediction(prediction domain.StandingPrediction) domain.StandingPrediction {
 	prediction.TeamIDs = slices.Clone(prediction.TeamIDs)
 	return prediction
@@ -734,6 +1007,46 @@ func cloneMatchUnderdogBonus(bonus domain.MatchUnderdogBonus) domain.MatchUnderd
 		bonus.LockedAt = &lockedAt
 	}
 	return bonus
+}
+
+func cloneGlobalPredictionDefinition(definition domain.GlobalPredictionDefinition) domain.GlobalPredictionDefinition {
+	if definition.ClosesAt != nil {
+		closesAt := *definition.ClosesAt
+		definition.ClosesAt = &closesAt
+	}
+	return definition
+}
+
+func cloneGlobalPrediction(prediction domain.GlobalPrediction) domain.GlobalPrediction {
+	if prediction.ValueNumber != nil {
+		value := *prediction.ValueNumber
+		prediction.ValueNumber = &value
+	}
+	if prediction.RangeMin != nil {
+		value := *prediction.RangeMin
+		prediction.RangeMin = &value
+	}
+	if prediction.RangeMax != nil {
+		value := *prediction.RangeMax
+		prediction.RangeMax = &value
+	}
+	return prediction
+}
+
+func cloneGlobalPredictionResult(result domain.GlobalPredictionResult) domain.GlobalPredictionResult {
+	if result.ValueNumber != nil {
+		value := *result.ValueNumber
+		result.ValueNumber = &value
+	}
+	if result.RangeMin != nil {
+		value := *result.RangeMin
+		result.RangeMin = &value
+	}
+	if result.RangeMax != nil {
+		value := *result.RangeMax
+		result.RangeMax = &value
+	}
+	return result
 }
 
 func matchResultSnapshot(result domain.MatchResult) domain.MatchResultSnapshot {

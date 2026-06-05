@@ -103,6 +103,53 @@ type matchUnderdogBonusResponse struct {
 	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
+type globalPredictionDefinitionResponse struct {
+	ID            string     `json:"id"`
+	PoolID        string     `json:"pool_id"`
+	Code          string     `json:"code"`
+	Label         string     `json:"label"`
+	ValueType     string     `json:"value_type"`
+	Enabled       bool       `json:"enabled"`
+	PointsEnabled bool       `json:"points_enabled"`
+	PrizeEnabled  bool       `json:"prize_enabled"`
+	Points        int        `json:"points"`
+	SortOrder     int        `json:"sort_order"`
+	ClosesAt      *time.Time `json:"closes_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+type globalPredictionResponse struct {
+	ID           string    `json:"id"`
+	PoolID       string    `json:"pool_id"`
+	UserID       string    `json:"user_id"`
+	DefinitionID string    `json:"definition_id"`
+	Code         string    `json:"code"`
+	ValueType    string    `json:"value_type"`
+	ValueText    string    `json:"value_text"`
+	ValueNumber  *int      `json:"value_number"`
+	RangeMin     *int      `json:"range_min"`
+	RangeMax     *int      `json:"range_max"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type globalPredictionResultResponse struct {
+	ID           string    `json:"id"`
+	PoolID       string    `json:"pool_id"`
+	DefinitionID string    `json:"definition_id"`
+	Code         string    `json:"code"`
+	ValueType    string    `json:"value_type"`
+	ValueText    string    `json:"value_text"`
+	ValueNumber  *int      `json:"value_number"`
+	RangeMin     *int      `json:"range_min"`
+	RangeMax     *int      `json:"range_max"`
+	RecordedBy   string    `json:"recorded_by"`
+	RecordedAt   time.Time `json:"recorded_at"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
 type predictionMatchStatusResponse struct {
 	MatchID           string               `json:"match_id"`
 	PredictionID      string               `json:"prediction_id"`
@@ -132,6 +179,7 @@ type pointEventDetailResponse struct {
 	UserID               string    `json:"user_id"`
 	PredictionID         string    `json:"prediction_id"`
 	StandingPredictionID string    `json:"standing_prediction_id"`
+	GlobalPredictionID   string    `json:"global_prediction_id"`
 	MatchID              string    `json:"match_id"`
 	MatchNumber          int       `json:"match_number"`
 	RuleCode             string    `json:"rule_code"`
@@ -171,6 +219,33 @@ func mapMatchUnderdogBonuses(bonuses []domain.MatchUnderdogBonus) []matchUnderdo
 	responses := make([]matchUnderdogBonusResponse, 0, len(bonuses))
 	for _, bonus := range bonuses {
 		responses = append(responses, mapMatchUnderdogBonus(bonus))
+	}
+
+	return responses
+}
+
+func mapGlobalPredictionDefinitions(definitions []domain.GlobalPredictionDefinition) []globalPredictionDefinitionResponse {
+	responses := make([]globalPredictionDefinitionResponse, 0, len(definitions))
+	for _, definition := range definitions {
+		responses = append(responses, mapGlobalPredictionDefinition(definition))
+	}
+
+	return responses
+}
+
+func mapGlobalPredictions(predictions []domain.GlobalPrediction) []globalPredictionResponse {
+	responses := make([]globalPredictionResponse, 0, len(predictions))
+	for _, prediction := range predictions {
+		responses = append(responses, mapGlobalPrediction(prediction))
+	}
+
+	return responses
+}
+
+func mapGlobalPredictionResults(results []domain.GlobalPredictionResult) []globalPredictionResultResponse {
+	responses := make([]globalPredictionResultResponse, 0, len(results))
+	for _, result := range results {
+		responses = append(responses, mapGlobalPredictionResult(result))
 	}
 
 	return responses
@@ -289,12 +364,66 @@ func mapPointEventDetail(detail domain.PointEventDetail) pointEventDetailRespons
 		UserID:               detail.UserID,
 		PredictionID:         detail.PredictionID,
 		StandingPredictionID: detail.StandingPredictionID,
+		GlobalPredictionID:   detail.GlobalPredictionID,
 		MatchID:              detail.MatchID,
 		MatchNumber:          detail.MatchNumber,
 		RuleCode:             detail.RuleCode,
 		Points:               detail.Points,
 		Explanation:          detail.Explanation,
 		CreatedAt:            detail.CreatedAt,
+	}
+}
+
+func mapGlobalPredictionDefinition(definition domain.GlobalPredictionDefinition) globalPredictionDefinitionResponse {
+	return globalPredictionDefinitionResponse{
+		ID:            definition.ID,
+		PoolID:        definition.PoolID,
+		Code:          definition.Code,
+		Label:         definition.Label,
+		ValueType:     string(definition.ValueType),
+		Enabled:       definition.Enabled,
+		PointsEnabled: definition.PointsEnabled,
+		PrizeEnabled:  definition.PrizeEnabled,
+		Points:        definition.Points,
+		SortOrder:     definition.SortOrder,
+		ClosesAt:      definition.ClosesAt,
+		CreatedAt:     definition.CreatedAt,
+		UpdatedAt:     definition.UpdatedAt,
+	}
+}
+
+func mapGlobalPrediction(prediction domain.GlobalPrediction) globalPredictionResponse {
+	return globalPredictionResponse{
+		ID:           prediction.ID,
+		PoolID:       prediction.PoolID,
+		UserID:       prediction.UserID,
+		DefinitionID: prediction.DefinitionID,
+		Code:         prediction.Code,
+		ValueType:    string(prediction.ValueType),
+		ValueText:    prediction.ValueText,
+		ValueNumber:  prediction.ValueNumber,
+		RangeMin:     prediction.RangeMin,
+		RangeMax:     prediction.RangeMax,
+		CreatedAt:    prediction.CreatedAt,
+		UpdatedAt:    prediction.UpdatedAt,
+	}
+}
+
+func mapGlobalPredictionResult(result domain.GlobalPredictionResult) globalPredictionResultResponse {
+	return globalPredictionResultResponse{
+		ID:           result.ID,
+		PoolID:       result.PoolID,
+		DefinitionID: result.DefinitionID,
+		Code:         result.Code,
+		ValueType:    string(result.ValueType),
+		ValueText:    result.ValueText,
+		ValueNumber:  result.ValueNumber,
+		RangeMin:     result.RangeMin,
+		RangeMax:     result.RangeMax,
+		RecordedBy:   result.RecordedBy,
+		RecordedAt:   result.RecordedAt,
+		CreatedAt:    result.CreatedAt,
+		UpdatedAt:    result.UpdatedAt,
 	}
 }
 

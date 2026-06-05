@@ -240,6 +240,150 @@ func (s PredictionService) SaveMatchUnderdogBonus(ctx context.Context, input por
 	return s.predictions.UpsertMatchUnderdogBonus(ctx, bonus)
 }
 
+func (s PredictionService) ListGlobalPredictionDefinitions(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionDefinition, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.globalPredictionDefinitions(ctx, pool, false)
+}
+
+func (s PredictionService) UpdateGlobalPredictionDefinitions(ctx context.Context, input ports.UpdateGlobalPredictionDefinitionsInput) ([]domain.GlobalPredictionDefinition, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	if poolID == "" || userID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !pool.IsPoolAdmin() {
+		return nil, domain.ErrForbidden
+	}
+
+	now := s.now().UTC()
+	definitions, err := normalizeGlobalPredictionDefinitionInputs(pool.ID, input.Definitions, now)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.predictions.ReplaceGlobalPredictionDefinitions(ctx, pool.ID, definitions)
+}
+
+func (s PredictionService) ListUserGlobalPredictions(ctx context.Context, poolID string, userID string) ([]domain.GlobalPrediction, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.predictions.ListGlobalPredictionsByPoolUser(ctx, pool.ID, normalizedUserID)
+}
+
+func (s PredictionService) SaveGlobalPrediction(ctx context.Context, input ports.SaveGlobalPredictionInput) (domain.GlobalPrediction, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	definitionCode := normalizeGlobalPredictionCode(input.DefinitionCode)
+	if poolID == "" || userID == "" {
+		return domain.GlobalPrediction{}, domain.ErrUnauthorized
+	}
+	if definitionCode == "" {
+		return domain.GlobalPrediction{}, domain.ErrInvalidInput
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return domain.GlobalPrediction{}, err
+	}
+	definition, err := s.globalPredictionDefinitionByCode(ctx, pool, definitionCode, true)
+	if err != nil {
+		return domain.GlobalPrediction{}, err
+	}
+	if !definition.Enabled {
+		return domain.GlobalPrediction{}, domain.ErrInvalidInput
+	}
+	now := s.now().UTC()
+	if definition.ClosesAt != nil && !now.Before(definition.ClosesAt.UTC()) {
+		return domain.GlobalPrediction{}, domain.ErrPredictionClosed
+	}
+
+	prediction, err := buildGlobalPrediction(pool.ID, userID, definition, input, now)
+	if err != nil {
+		return domain.GlobalPrediction{}, err
+	}
+
+	return s.predictions.UpsertGlobalPrediction(ctx, prediction)
+}
+
+func (s PredictionService) ListGlobalPredictionResults(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionResult, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.predictions.ListGlobalPredictionResults(ctx, pool.ID)
+}
+
+func (s PredictionService) SaveGlobalPredictionResult(ctx context.Context, input ports.SaveGlobalPredictionResultInput) (domain.GlobalPredictionResult, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	definitionCode := normalizeGlobalPredictionCode(input.DefinitionCode)
+	if poolID == "" || userID == "" {
+		return domain.GlobalPredictionResult{}, domain.ErrUnauthorized
+	}
+	if definitionCode == "" {
+		return domain.GlobalPredictionResult{}, domain.ErrInvalidInput
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+	if !pool.CanManageResults() {
+		return domain.GlobalPredictionResult{}, domain.ErrForbidden
+	}
+	definition, err := s.globalPredictionDefinitionByCode(ctx, pool, definitionCode, true)
+	if err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+	if !definition.Enabled {
+		return domain.GlobalPredictionResult{}, domain.ErrInvalidInput
+	}
+
+	recordedAt := s.now().UTC()
+	result, err := buildGlobalPredictionResult(pool.ID, userID, definition, input, recordedAt)
+	if err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+	predictions, err := s.predictions.ListGlobalPredictionsByPoolDefinition(ctx, pool.ID, definition.ID)
+	if err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+	events := scoreGlobalPredictions(definition, predictions, result, recordedAt)
+
+	return s.predictions.SaveGlobalPredictionResultWithPointEvents(ctx, pool.ID, result, userID, events)
+}
+
 func (s PredictionService) GeneratePredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error) {
 	normalizedPoolID := strings.TrimSpace(poolID)
 	normalizedUserID := strings.TrimSpace(userID)
@@ -764,6 +908,225 @@ func buildMatchUnderdogBonus(poolID string, matchID string, input ports.SaveMatc
 	}, nil
 }
 
+func (s PredictionService) globalPredictionDefinitions(ctx context.Context, pool domain.Pool, persistDefaults bool) ([]domain.GlobalPredictionDefinition, error) {
+	definitions, err := s.predictions.ListGlobalPredictionDefinitions(ctx, pool.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(definitions) > 0 {
+		return definitions, nil
+	}
+
+	defaults := domain.DefaultGlobalPredictionDefinitions(pool.ID, s.now().UTC())
+	if !persistDefaults {
+		return defaults, nil
+	}
+
+	return s.predictions.ReplaceGlobalPredictionDefinitions(ctx, pool.ID, defaults)
+}
+
+func (s PredictionService) globalPredictionDefinitionByCode(ctx context.Context, pool domain.Pool, code string, persistDefaults bool) (domain.GlobalPredictionDefinition, error) {
+	definitions, err := s.globalPredictionDefinitions(ctx, pool, persistDefaults)
+	if err != nil {
+		return domain.GlobalPredictionDefinition{}, err
+	}
+	for _, definition := range definitions {
+		if normalizeGlobalPredictionCode(definition.Code) == code {
+			return definition, nil
+		}
+	}
+
+	return domain.GlobalPredictionDefinition{}, domain.ErrInvalidInput
+}
+
+func normalizeGlobalPredictionDefinitionInputs(poolID string, inputs []ports.GlobalPredictionDefinitionInput, now time.Time) ([]domain.GlobalPredictionDefinition, error) {
+	if len(inputs) == 0 {
+		return nil, domain.ErrInvalidInput
+	}
+
+	definitions := make([]domain.GlobalPredictionDefinition, 0, len(inputs))
+	seen := make(map[string]struct{}, len(inputs))
+	for index, input := range inputs {
+		code := normalizeGlobalPredictionCode(input.Code)
+		label := strings.TrimSpace(input.Label)
+		valueType := normalizeGlobalPredictionValueType(input.ValueType)
+		if code == "" || label == "" || valueType == "" || input.Points < 0 || input.Points > domain.MaxScoringRulePoints {
+			return nil, domain.ErrInvalidInput
+		}
+		if _, exists := seen[code]; exists {
+			return nil, domain.ErrInvalidInput
+		}
+		seen[code] = struct{}{}
+		sortOrder := input.SortOrder
+		if sortOrder == 0 {
+			sortOrder = (index + 1) * 10
+		}
+		definition := domain.GlobalPredictionDefinition{
+			PoolID:        poolID,
+			Code:          code,
+			Label:         label,
+			ValueType:     valueType,
+			Enabled:       input.Enabled,
+			PointsEnabled: input.PointsEnabled,
+			PrizeEnabled:  input.PrizeEnabled,
+			Points:        input.Points,
+			SortOrder:     sortOrder,
+			ClosesAt:      cloneTimePointer(input.ClosesAt),
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		}
+		definitions = append(definitions, definition)
+	}
+
+	return definitions, nil
+}
+
+func buildGlobalPrediction(poolID string, userID string, definition domain.GlobalPredictionDefinition, input ports.SaveGlobalPredictionInput, now time.Time) (domain.GlobalPrediction, error) {
+	value, err := normalizedGlobalPredictionValue(definition.ValueType, input.ValueText, input.ValueNumber, input.RangeMin, input.RangeMax)
+	if err != nil {
+		return domain.GlobalPrediction{}, err
+	}
+
+	return domain.GlobalPrediction{
+		PoolID:       poolID,
+		UserID:       strings.TrimSpace(userID),
+		DefinitionID: definition.ID,
+		Code:         definition.Code,
+		ValueType:    definition.ValueType,
+		ValueText:    value.ValueText,
+		ValueNumber:  value.ValueNumber,
+		RangeMin:     value.RangeMin,
+		RangeMax:     value.RangeMax,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}, nil
+}
+
+func buildGlobalPredictionResult(poolID string, userID string, definition domain.GlobalPredictionDefinition, input ports.SaveGlobalPredictionResultInput, now time.Time) (domain.GlobalPredictionResult, error) {
+	value, err := normalizedGlobalPredictionValue(globalPredictionResultValueType(definition.ValueType), input.ValueText, input.ValueNumber, input.RangeMin, input.RangeMax)
+	if err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+
+	return domain.GlobalPredictionResult{
+		PoolID:       poolID,
+		DefinitionID: definition.ID,
+		Code:         definition.Code,
+		ValueType:    definition.ValueType,
+		ValueText:    value.ValueText,
+		ValueNumber:  value.ValueNumber,
+		RangeMin:     value.RangeMin,
+		RangeMax:     value.RangeMax,
+		RecordedBy:   strings.TrimSpace(userID),
+		RecordedAt:   now,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}, nil
+}
+
+type normalizedGlobalPredictionValueResult struct {
+	ValueText   string
+	ValueNumber *int
+	RangeMin    *int
+	RangeMax    *int
+}
+
+func normalizedGlobalPredictionValue(valueType domain.GlobalPredictionValueType, valueText string, valueNumber *int, rangeMin *int, rangeMax *int) (normalizedGlobalPredictionValueResult, error) {
+	switch valueType {
+	case domain.GlobalPredictionValueTypeTeam, domain.GlobalPredictionValueTypePlayer, domain.GlobalPredictionValueTypeText:
+		normalizedText := strings.TrimSpace(valueText)
+		if normalizedText == "" {
+			return normalizedGlobalPredictionValueResult{}, domain.ErrInvalidInput
+		}
+		return normalizedGlobalPredictionValueResult{ValueText: normalizedText}, nil
+	case domain.GlobalPredictionValueTypeNumber:
+		if valueNumber == nil || *valueNumber < 0 {
+			return normalizedGlobalPredictionValueResult{}, domain.ErrInvalidInput
+		}
+		value := *valueNumber
+		return normalizedGlobalPredictionValueResult{ValueNumber: &value}, nil
+	case domain.GlobalPredictionValueTypeNumberRange:
+		if rangeMin == nil || rangeMax == nil || *rangeMin < 0 || *rangeMax < *rangeMin {
+			return normalizedGlobalPredictionValueResult{}, domain.ErrInvalidInput
+		}
+		minValue := *rangeMin
+		maxValue := *rangeMax
+		return normalizedGlobalPredictionValueResult{RangeMin: &minValue, RangeMax: &maxValue}, nil
+	default:
+		return normalizedGlobalPredictionValueResult{}, domain.ErrInvalidInput
+	}
+}
+
+func globalPredictionResultValueType(valueType domain.GlobalPredictionValueType) domain.GlobalPredictionValueType {
+	if valueType == domain.GlobalPredictionValueTypeNumberRange {
+		return domain.GlobalPredictionValueTypeNumber
+	}
+
+	return valueType
+}
+
+func scoreGlobalPredictions(definition domain.GlobalPredictionDefinition, predictions []domain.GlobalPrediction, result domain.GlobalPredictionResult, recordedAt time.Time) []domain.PointEvent {
+	if !definition.Enabled || !definition.PointsEnabled || definition.Points <= 0 {
+		return nil
+	}
+
+	events := make([]domain.PointEvent, 0)
+	for _, prediction := range predictions {
+		if !globalPredictionMatches(prediction, result) {
+			continue
+		}
+		events = append(events, domain.PointEvent{
+			PoolID:             prediction.PoolID,
+			UserID:             prediction.UserID,
+			GlobalPredictionID: prediction.ID,
+			RuleCode:           definition.Code,
+			Points:             definition.Points,
+			Explanation:        "Prediccion global acertada: " + definition.Label,
+			CreatedAt:          recordedAt,
+		})
+	}
+
+	return events
+}
+
+func globalPredictionMatches(prediction domain.GlobalPrediction, result domain.GlobalPredictionResult) bool {
+	if prediction.DefinitionID != result.DefinitionID || prediction.Code != result.Code {
+		return false
+	}
+
+	switch prediction.ValueType {
+	case domain.GlobalPredictionValueTypeTeam, domain.GlobalPredictionValueTypePlayer, domain.GlobalPredictionValueTypeText:
+		return strings.EqualFold(strings.TrimSpace(prediction.ValueText), strings.TrimSpace(result.ValueText))
+	case domain.GlobalPredictionValueTypeNumber:
+		return prediction.ValueNumber != nil && result.ValueNumber != nil && *prediction.ValueNumber == *result.ValueNumber
+	case domain.GlobalPredictionValueTypeNumberRange:
+		return prediction.RangeMin != nil && prediction.RangeMax != nil && result.ValueNumber != nil && *result.ValueNumber >= *prediction.RangeMin && *result.ValueNumber <= *prediction.RangeMax
+	default:
+		return false
+	}
+}
+
+func normalizeGlobalPredictionCode(code string) string {
+	return strings.ToLower(strings.TrimSpace(code))
+}
+
+func normalizeGlobalPredictionValueType(valueType string) domain.GlobalPredictionValueType {
+	switch domain.GlobalPredictionValueType(strings.ToLower(strings.TrimSpace(valueType))) {
+	case domain.GlobalPredictionValueTypeTeam:
+		return domain.GlobalPredictionValueTypeTeam
+	case domain.GlobalPredictionValueTypePlayer:
+		return domain.GlobalPredictionValueTypePlayer
+	case domain.GlobalPredictionValueTypeText:
+		return domain.GlobalPredictionValueTypeText
+	case domain.GlobalPredictionValueTypeNumber:
+		return domain.GlobalPredictionValueTypeNumber
+	case domain.GlobalPredictionValueTypeNumberRange:
+		return domain.GlobalPredictionValueTypeNumberRange
+	default:
+		return ""
+	}
+}
+
 func validManualProbability(value *float64) bool {
 	if value == nil {
 		return true
@@ -777,6 +1140,14 @@ func cloneFloat64Pointer(value *float64) *float64 {
 		return nil
 	}
 	clone := *value
+	return &clone
+}
+
+func cloneTimePointer(value *time.Time) *time.Time {
+	if value == nil {
+		return nil
+	}
+	clone := value.UTC()
 	return &clone
 }
 

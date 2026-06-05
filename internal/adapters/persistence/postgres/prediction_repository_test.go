@@ -441,6 +441,97 @@ func TestPredictionRepositoryUpsertMatchUnderdogBonusErrors(t *testing.T) {
 	}
 }
 
+func TestPredictionRepositoryUpsertGlobalPredictionMapsRow(t *testing.T) {
+	createdAt := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	updatedAt := createdAt.Add(time.Hour)
+	db := &fakePredictionQueryer{
+		row: predictionRow("global-prediction-id", "pool-id", "user-id", "definition-id", domain.ScoringRuleGlobalChampion, string(domain.GlobalPredictionValueTypeTeam), "team-colombia", nil, nil, nil, createdAt, updatedAt),
+	}
+
+	prediction, err := NewPredictionRepository(db).UpsertGlobalPrediction(context.Background(), domain.GlobalPrediction{
+		PoolID:       " pool-id ",
+		UserID:       " user-id ",
+		DefinitionID: " definition-id ",
+		Code:         domain.ScoringRuleGlobalChampion,
+		ValueType:    domain.GlobalPredictionValueTypeTeam,
+		ValueText:    "team-colombia",
+		CreatedAt:    createdAt,
+		UpdatedAt:    updatedAt,
+	})
+	if err != nil {
+		t.Fatalf("UpsertGlobalPrediction returned error: %v", err)
+	}
+
+	if !strings.Contains(db.rowQuery, "INSERT INTO global_predictions") || !strings.Contains(db.rowQuery, "ON CONFLICT (pool_id, user_id, definition_id)") {
+		t.Fatalf("UpsertGlobalPrediction query = %q", db.rowQuery)
+	}
+	if len(db.rowArgs) != 11 ||
+		db.rowArgs[0] != "pool-id" ||
+		db.rowArgs[1] != "user-id" ||
+		db.rowArgs[2] != "definition-id" ||
+		db.rowArgs[3] != domain.ScoringRuleGlobalChampion ||
+		db.rowArgs[4] != string(domain.GlobalPredictionValueTypeTeam) ||
+		db.rowArgs[5] != "team-colombia" ||
+		db.rowArgs[6] != nil ||
+		db.rowArgs[9] != createdAt ||
+		db.rowArgs[10] != updatedAt {
+		t.Fatalf("UpsertGlobalPrediction args = %#v", db.rowArgs)
+	}
+	if prediction.ID != "global-prediction-id" || prediction.DefinitionID != "definition-id" || prediction.ValueText != "team-colombia" {
+		t.Fatalf("UpsertGlobalPrediction returned unexpected prediction: %#v", prediction)
+	}
+}
+
+func TestPredictionRepositorySaveGlobalPredictionResultWithPointEventsMapsResultAndEvents(t *testing.T) {
+	recordedAt := time.Date(2026, time.July, 20, 23, 0, 0, 0, time.UTC)
+	tx := &fakePredictionTx{
+		row: predictionRow("global-result-id", "pool-id", "definition-id", domain.ScoringRuleGlobalChampion, string(domain.GlobalPredictionValueTypeTeam), "team-colombia", nil, nil, nil, "admin-id", recordedAt, recordedAt, recordedAt),
+	}
+	db := &fakePredictionQueryer{tx: tx}
+
+	result, err := NewPredictionRepository(db).SaveGlobalPredictionResultWithPointEvents(context.Background(), "pool-id", domain.GlobalPredictionResult{
+		PoolID:       "pool-id",
+		DefinitionID: "definition-id",
+		Code:         domain.ScoringRuleGlobalChampion,
+		ValueType:    domain.GlobalPredictionValueTypeTeam,
+		ValueText:    "team-colombia",
+		RecordedAt:   recordedAt,
+		CreatedAt:    recordedAt,
+		UpdatedAt:    recordedAt,
+	}, "admin-id", []domain.PointEvent{
+		{UserID: "user-id", GlobalPredictionID: "global-prediction-id", RuleCode: domain.ScoringRuleGlobalChampion, Points: 10, Explanation: "Prediccion global acertada: Campeon"},
+	})
+	if err != nil {
+		t.Fatalf("SaveGlobalPredictionResultWithPointEvents returned error: %v", err)
+	}
+
+	if result.ID != "global-result-id" || result.Code != domain.ScoringRuleGlobalChampion || result.ValueText != "team-colombia" {
+		t.Fatalf("SaveGlobalPredictionResultWithPointEvents returned unexpected result: %#v", result)
+	}
+	if !db.begun || !tx.committed || tx.rolledBack {
+		t.Fatalf("SaveGlobalPredictionResultWithPointEvents transaction state begin/commit/rollback = %v/%v/%v", db.begun, tx.committed, tx.rolledBack)
+	}
+	if !strings.Contains(tx.rowQuery, "INSERT INTO global_prediction_results") || len(tx.rowArgs) != 12 || tx.rowArgs[0] != "pool-id" || tx.rowArgs[1] != "definition-id" || tx.rowArgs[8] != "admin-id" {
+		t.Fatalf("SaveGlobalPredictionResultWithPointEvents row query/args = %q %#v", tx.rowQuery, tx.rowArgs)
+	}
+	if len(tx.execQueries) != 4 ||
+		!strings.Contains(tx.execQueries[0], "pg_advisory_xact_lock") ||
+		!strings.Contains(tx.execQueries[1], "FROM global_predictions") ||
+		!strings.Contains(tx.execQueries[2], "DELETE FROM point_events") ||
+		!strings.Contains(tx.execQueries[3], "INSERT INTO point_events") ||
+		!strings.Contains(tx.execQueries[3], "global_prediction_id") {
+		t.Fatalf("SaveGlobalPredictionResultWithPointEvents exec queries = %#v", tx.execQueries)
+	}
+	userIDs, ok := tx.execArgsHistory[3][1].([]string)
+	if !ok || len(userIDs) != 1 || userIDs[0] != "user-id" {
+		t.Fatalf("SaveGlobalPredictionResultWithPointEvents user ids = %#v", tx.execArgsHistory[3][1])
+	}
+	globalPredictionIDs, ok := tx.execArgsHistory[3][2].([]string)
+	if !ok || len(globalPredictionIDs) != 1 || globalPredictionIDs[0] != "global-prediction-id" {
+		t.Fatalf("SaveGlobalPredictionResultWithPointEvents global prediction ids = %#v", tx.execArgsHistory[3][2])
+	}
+}
+
 func TestPredictionRepositoryEnsurePredictionSnapshotCreatesEntries(t *testing.T) {
 	generatedAt := time.Date(2026, time.June, 11, 18, 0, 0, 0, time.UTC)
 	predictedAt := generatedAt.Add(-time.Hour)
@@ -813,7 +904,7 @@ func TestPredictionRepositoryListPointTotalsByPoolMapsRows(t *testing.T) {
 func TestPredictionRepositoryListPointEventDetailsByPoolUserMapsRows(t *testing.T) {
 	createdAt := time.Date(2026, time.June, 11, 22, 0, 0, 0, time.UTC)
 	rows := &fakePredictionRows{values: [][]any{
-		predictionValues("pool-id", "user-id", "prediction-id", nil, "match-id", int64(1), domain.ScoringRuleExactScore, 5, "Marcador exacto", createdAt),
+		predictionValues("pool-id", "user-id", "prediction-id", nil, nil, "match-id", int64(1), domain.ScoringRuleExactScore, 5, "Marcador exacto", createdAt),
 	}}
 	db := &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: rows}}
 
@@ -872,7 +963,7 @@ func TestPredictionRepositoryRankingQueriesErrors(t *testing.T) {
 				return err
 			},
 			db: &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: &fakePredictionRows{
-				values: [][]any{predictionValues("pool-id", "user-id", "prediction-id", nil, "match-id", int64(1), domain.ScoringRuleExactScore, 5, "Marcador exacto", time.Now())},
+				values: [][]any{predictionValues("pool-id", "user-id", "prediction-id", nil, nil, "match-id", int64(1), domain.ScoringRuleExactScore, 5, "Marcador exacto", time.Now())},
 				err:    rowsErr,
 			}}},
 		},

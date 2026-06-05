@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"time"
 
 	"pollavar-back/internal/core/domain"
 )
@@ -43,11 +44,55 @@ type SaveMatchUnderdogBonusInput struct {
 	AwayProbability *float64
 }
 
+type GlobalPredictionDefinitionInput struct {
+	Code          string
+	Label         string
+	ValueType     string
+	Enabled       bool
+	PointsEnabled bool
+	PrizeEnabled  bool
+	Points        int
+	SortOrder     int
+	ClosesAt      *time.Time
+}
+
+type UpdateGlobalPredictionDefinitionsInput struct {
+	PoolID      string
+	UserID      string
+	Definitions []GlobalPredictionDefinitionInput
+}
+
+type SaveGlobalPredictionInput struct {
+	PoolID         string
+	UserID         string
+	DefinitionCode string
+	ValueText      string
+	ValueNumber    *int
+	RangeMin       *int
+	RangeMax       *int
+}
+
+type SaveGlobalPredictionResultInput struct {
+	PoolID         string
+	UserID         string
+	DefinitionCode string
+	ValueText      string
+	ValueNumber    *int
+	RangeMin       *int
+	RangeMax       *int
+}
+
 type PredictionUseCase interface {
 	SaveMatchPrediction(ctx context.Context, input SaveMatchPredictionInput) (domain.Prediction, error)
 	SaveMatchResult(ctx context.Context, input SaveMatchResultInput) (domain.MatchResult, error)
 	ListMatchUnderdogBonuses(ctx context.Context, poolID string, userID string) ([]domain.MatchUnderdogBonus, error)
 	SaveMatchUnderdogBonus(ctx context.Context, input SaveMatchUnderdogBonusInput) (domain.MatchUnderdogBonus, error)
+	ListGlobalPredictionDefinitions(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionDefinition, error)
+	UpdateGlobalPredictionDefinitions(ctx context.Context, input UpdateGlobalPredictionDefinitionsInput) ([]domain.GlobalPredictionDefinition, error)
+	ListUserGlobalPredictions(ctx context.Context, poolID string, userID string) ([]domain.GlobalPrediction, error)
+	SaveGlobalPrediction(ctx context.Context, input SaveGlobalPredictionInput) (domain.GlobalPrediction, error)
+	ListGlobalPredictionResults(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionResult, error)
+	SaveGlobalPredictionResult(ctx context.Context, input SaveGlobalPredictionResultInput) (domain.GlobalPredictionResult, error)
 	GeneratePredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error)
 	GetPredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error)
 	ListMatchResultAuditLogs(ctx context.Context, poolID string, userID string, matchID string) ([]domain.MatchResultAuditLog, error)

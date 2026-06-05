@@ -13,6 +13,18 @@ const (
 	ScoringRuleMatchResult        = "match_result"
 	ScoringRuleGroupPositionExact = "group_position_exact"
 	ScoringRuleUnderdogBonus      = "underdog_bonus"
+	ScoringRuleGlobalChampion     = "global_champion"
+	ScoringRuleGlobalRunnerUp     = "global_runner_up"
+	ScoringRuleGlobalThirdPlace   = "global_third_place"
+	ScoringRuleGlobalFourthPlace  = "global_fourth_place"
+	ScoringRuleGlobalTopScorer    = "global_top_scorer"
+	ScoringRuleGlobalTopAssistant = "global_top_assistant"
+	ScoringRuleGlobalYellowExact  = "global_yellow_cards_exact"
+	ScoringRuleGlobalYellowRange  = "global_yellow_cards_range"
+	ScoringRuleGlobalRedExact     = "global_red_cards_exact"
+	ScoringRuleGlobalRedRange     = "global_red_cards_range"
+	ScoringRuleGlobalPenaltyExact = "global_penalties_exact"
+	ScoringRuleGlobalPenaltyRange = "global_penalties_range"
 )
 
 const PrizeRuleRanking = "ranking"
