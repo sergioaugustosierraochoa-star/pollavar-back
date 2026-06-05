@@ -12,6 +12,7 @@ const (
 	ScoringRuleExactScore         = "exact_score"
 	ScoringRuleMatchResult        = "match_result"
 	ScoringRuleGroupPositionExact = "group_position_exact"
+	ScoringRuleUnderdogBonus      = "underdog_bonus"
 )
 
 const PrizeRuleRanking = "ranking"
@@ -124,6 +125,10 @@ func (p Pool) CanManageTheme() bool {
 	return p.IsPoolAdmin()
 }
 
+func (p Pool) CanManageUnderdogBonuses() bool {
+	return p.IsPoolAdmin()
+}
+
 type ScoringRule struct {
 	Code    string
 	Points  int
@@ -135,6 +140,7 @@ func DefaultScoringRules() []ScoringRule {
 		{Code: ScoringRuleExactScore, Points: 5, Enabled: true},
 		{Code: ScoringRuleMatchResult, Points: 3, Enabled: true},
 		{Code: ScoringRuleGroupPositionExact, Points: 2, Enabled: true},
+		{Code: ScoringRuleUnderdogBonus, Points: 2, Enabled: false},
 	}
 }
 

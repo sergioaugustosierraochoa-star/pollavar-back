@@ -151,6 +151,10 @@ func (s PredictionService) SaveMatchResult(ctx context.Context, input ports.Save
 	if err != nil {
 		return domain.MatchResult{}, err
 	}
+	underdogBonuses, err := s.predictions.ListMatchUnderdogBonuses(ctx, pool.ID)
+	if err != nil {
+		return domain.MatchResult{}, err
+	}
 	predictions, err := s.predictions.ListByPoolMatch(ctx, pool.ID, match.ID)
 	if err != nil {
 		return domain.MatchResult{}, err
@@ -168,14 +172,72 @@ func (s PredictionService) SaveMatchResult(ctx context.Context, input ports.Save
 		RecordedAt:   recordedAt,
 	}
 	scoringRules := scoringRulesWithDefaults(rules)
-	events := scoreMatchPredictions(pool, predictions, result, scoringRules, recordedAt)
+	underdogBonus := matchUnderdogBonusByMatch(underdogBonuses, match.ID)
+	events := scoreMatchPredictions(pool, predictions, result, scoringRules, underdogBonus, recordedAt)
 	standingGroupID, standingEvents, err := s.scoreStandingPredictionEvents(ctx, pool, match, result, scoringRules, recordedAt)
 	if err != nil {
 		return domain.MatchResult{}, err
 	}
 	events = append(events, standingEvents...)
 
-	return s.predictions.SaveMatchResultWithPointEvents(ctx, pool.ID, result, userID, events, standingGroupID)
+	return s.predictions.SaveMatchResultWithPointEvents(ctx, pool.ID, result, userID, events, standingGroupID, underdogBonusForLock(underdogBonus, recordedAt))
+}
+
+func (s PredictionService) ListMatchUnderdogBonuses(ctx context.Context, poolID string, userID string) ([]domain.MatchUnderdogBonus, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.predictions.ListMatchUnderdogBonuses(ctx, pool.ID)
+}
+
+func (s PredictionService) SaveMatchUnderdogBonus(ctx context.Context, input ports.SaveMatchUnderdogBonusInput) (domain.MatchUnderdogBonus, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	matchID := strings.TrimSpace(input.MatchID)
+	if poolID == "" || userID == "" {
+		return domain.MatchUnderdogBonus{}, domain.ErrUnauthorized
+	}
+	if matchID == "" {
+		return domain.MatchUnderdogBonus{}, domain.ErrInvalidInput
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return domain.MatchUnderdogBonus{}, err
+	}
+	if !pool.CanManageUnderdogBonuses() {
+		return domain.MatchUnderdogBonus{}, domain.ErrForbidden
+	}
+	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
+		return domain.MatchUnderdogBonus{}, domain.ErrInvalidInput
+	}
+
+	match, err := s.predictions.GetMatch(ctx, pool.TournamentID, matchID)
+	if err != nil {
+		return domain.MatchUnderdogBonus{}, err
+	}
+	if match.StartsAt.IsZero() {
+		return domain.MatchUnderdogBonus{}, domain.ErrInvalidInput
+	}
+	now := s.now().UTC()
+	if isMatchPredictionClosed(match, pool.PredictionCloseHoursBefore, now) {
+		return domain.MatchUnderdogBonus{}, domain.ErrPredictionClosed
+	}
+
+	bonus, err := buildMatchUnderdogBonus(pool.ID, match.ID, input, now)
+	if err != nil {
+		return domain.MatchUnderdogBonus{}, err
+	}
+
+	return s.predictions.UpsertMatchUnderdogBonus(ctx, bonus)
 }
 
 func (s PredictionService) GeneratePredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error) {
@@ -620,7 +682,7 @@ func predictionSnapshotChecksum(entries []domain.PredictionSnapshotEntry) string
 	return hex.EncodeToString(sum[:])
 }
 
-func scoreMatchPredictions(pool domain.Pool, predictions []domain.Prediction, result domain.MatchResult, rules []domain.ScoringRule, createdAt time.Time) []domain.PointEvent {
+func scoreMatchPredictions(pool domain.Pool, predictions []domain.Prediction, result domain.MatchResult, rules []domain.ScoringRule, underdogBonus *domain.MatchUnderdogBonus, createdAt time.Time) []domain.PointEvent {
 	rulesByCode := make(map[string]domain.ScoringRule, len(rules))
 	for _, rule := range rules {
 		rulesByCode[rule.Code] = rule
@@ -629,6 +691,7 @@ func scoreMatchPredictions(pool domain.Pool, predictions []domain.Prediction, re
 	events := make([]domain.PointEvent, 0, len(predictions))
 	resultOutcome := outcomeFromScore(result.HomeScore, result.AwayScore)
 	scoringMode := normalizedMatchResultScoringMode(pool.MatchResultScoringMode)
+	underdogApplies := matchUnderdogBonusApplies(underdogBonus, resultOutcome)
 	for _, prediction := range predictions {
 		exactMatch := false
 		exactRule, exactRuleExists := rulesByCode[domain.ScoringRuleExactScore]
@@ -644,12 +707,9 @@ func scoreMatchPredictions(pool domain.Pool, predictions []domain.Prediction, re
 			})
 			exactMatch = true
 		}
-		if exactMatch && scoringMode == domain.MatchResultScoringModeExclusive {
-			continue
-		}
 
 		resultRule, resultRuleExists := rulesByCode[domain.ScoringRuleMatchResult]
-		if resultRuleExists && resultRule.Enabled && predictionOutcome(prediction) == resultOutcome {
+		if resultRuleExists && resultRule.Enabled && !(exactMatch && scoringMode == domain.MatchResultScoringModeExclusive) && predictionOutcome(prediction) == resultOutcome {
 			events = append(events, domain.PointEvent{
 				PoolID:       pool.ID,
 				UserID:       prediction.UserID,
@@ -660,9 +720,106 @@ func scoreMatchPredictions(pool domain.Pool, predictions []domain.Prediction, re
 				CreatedAt:    createdAt,
 			})
 		}
+
+		underdogRule, underdogRuleExists := rulesByCode[domain.ScoringRuleUnderdogBonus]
+		if underdogRuleExists && underdogRule.Enabled && underdogApplies && predictionOutcome(prediction) == resultOutcome {
+			events = append(events, domain.PointEvent{
+				PoolID:       pool.ID,
+				UserID:       prediction.UserID,
+				PredictionID: prediction.ID,
+				RuleCode:     underdogRule.Code,
+				Points:       underdogRule.Points,
+				Explanation:  "Bonus sorpresa: " + matchOutcomeLabel(resultOutcome),
+				CreatedAt:    createdAt,
+			})
+		}
 	}
 
 	return events
+}
+
+func buildMatchUnderdogBonus(poolID string, matchID string, input ports.SaveMatchUnderdogBonusInput, now time.Time) (domain.MatchUnderdogBonus, error) {
+	outcome := normalizeMatchOutcome(input.Outcome)
+	if input.Enabled && outcome == "" {
+		return domain.MatchUnderdogBonus{}, domain.ErrInvalidInput
+	}
+	if !input.Enabled {
+		outcome = ""
+	}
+	if !validManualProbability(input.HomeProbability) || !validManualProbability(input.DrawProbability) || !validManualProbability(input.AwayProbability) {
+		return domain.MatchUnderdogBonus{}, domain.ErrInvalidInput
+	}
+
+	return domain.MatchUnderdogBonus{
+		PoolID:          poolID,
+		MatchID:         matchID,
+		Enabled:         input.Enabled,
+		Outcome:         outcome,
+		Source:          "manual",
+		HomeProbability: cloneFloat64Pointer(input.HomeProbability),
+		DrawProbability: cloneFloat64Pointer(input.DrawProbability),
+		AwayProbability: cloneFloat64Pointer(input.AwayProbability),
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}, nil
+}
+
+func validManualProbability(value *float64) bool {
+	if value == nil {
+		return true
+	}
+
+	return *value >= 0 && *value <= 100
+}
+
+func cloneFloat64Pointer(value *float64) *float64 {
+	if value == nil {
+		return nil
+	}
+	clone := *value
+	return &clone
+}
+
+func matchUnderdogBonusByMatch(bonuses []domain.MatchUnderdogBonus, matchID string) *domain.MatchUnderdogBonus {
+	for _, bonus := range bonuses {
+		if bonus.MatchID == matchID {
+			nextBonus := bonus
+			return &nextBonus
+		}
+	}
+
+	return nil
+}
+
+func matchUnderdogBonusApplies(bonus *domain.MatchUnderdogBonus, resultOutcome domain.MatchOutcome) bool {
+	return bonus != nil && bonus.Enabled && bonus.Outcome != "" && bonus.Outcome == resultOutcome
+}
+
+func underdogBonusForLock(bonus *domain.MatchUnderdogBonus, lockedAt time.Time) *domain.MatchUnderdogBonus {
+	if bonus == nil || !bonus.Enabled || bonus.Outcome == "" {
+		return nil
+	}
+	if bonus.LockedAt != nil {
+		return bonus
+	}
+
+	lockedBonus := *bonus
+	lockedAtCopy := lockedAt
+	lockedBonus.LockedAt = &lockedAtCopy
+	return &lockedBonus
+}
+
+func matchOutcomeLabel(outcome domain.MatchOutcome) string {
+	switch outcome {
+	case domain.MatchOutcomeHome:
+		return "local"
+	case domain.MatchOutcomeDraw:
+		return "empate"
+	case domain.MatchOutcomeAway:
+		return "visitante"
+	default:
+		return "sorpresa"
+	}
 }
 
 func normalizeMatchOutcome(value string) domain.MatchOutcome {

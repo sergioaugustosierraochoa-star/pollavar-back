@@ -32,9 +32,22 @@ type SaveStandingPredictionInput struct {
 	TeamIDs []string
 }
 
+type SaveMatchUnderdogBonusInput struct {
+	PoolID          string
+	UserID          string
+	MatchID         string
+	Enabled         bool
+	Outcome         string
+	HomeProbability *float64
+	DrawProbability *float64
+	AwayProbability *float64
+}
+
 type PredictionUseCase interface {
 	SaveMatchPrediction(ctx context.Context, input SaveMatchPredictionInput) (domain.Prediction, error)
 	SaveMatchResult(ctx context.Context, input SaveMatchResultInput) (domain.MatchResult, error)
+	ListMatchUnderdogBonuses(ctx context.Context, poolID string, userID string) ([]domain.MatchUnderdogBonus, error)
+	SaveMatchUnderdogBonus(ctx context.Context, input SaveMatchUnderdogBonusInput) (domain.MatchUnderdogBonus, error)
 	GeneratePredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error)
 	GetPredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error)
 	ListMatchResultAuditLogs(ctx context.Context, poolID string, userID string, matchID string) ([]domain.MatchResultAuditLog, error)

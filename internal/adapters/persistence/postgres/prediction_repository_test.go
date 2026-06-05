@@ -298,6 +298,149 @@ func TestPredictionRepositoryListMatchResultAuditLogsErrors(t *testing.T) {
 	}
 }
 
+func TestPredictionRepositoryListMatchUnderdogBonusesMapsRows(t *testing.T) {
+	createdAt := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	updatedAt := createdAt.Add(time.Hour)
+	rows := &fakePredictionRows{values: [][]any{
+		predictionValues("bonus-id", "pool-id", "match-id", true, string(domain.MatchOutcomeAway), "manual", 70.5, 20.0, 9.5, nil, createdAt, updatedAt),
+	}}
+	db := &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: rows}}
+
+	bonuses, err := NewPredictionRepository(db).ListMatchUnderdogBonuses(context.Background(), " pool-id ")
+	if err != nil {
+		t.Fatalf("ListMatchUnderdogBonuses returned error: %v", err)
+	}
+
+	if !rows.closed {
+		t.Fatal("ListMatchUnderdogBonuses should close rows")
+	}
+	if !strings.Contains(db.query, "FROM match_underdog_bonuses mub") || len(db.args) != 1 || db.args[0] != "pool-id" {
+		t.Fatalf("ListMatchUnderdogBonuses query = %q args = %#v", db.query, db.args)
+	}
+	if len(bonuses) != 1 || bonuses[0].ID != "bonus-id" || bonuses[0].PoolID != "pool-id" || bonuses[0].MatchID != "match-id" ||
+		!bonuses[0].Enabled || bonuses[0].Outcome != domain.MatchOutcomeAway || bonuses[0].Source != "manual" ||
+		bonuses[0].HomeProbability == nil || *bonuses[0].HomeProbability != 70.5 ||
+		bonuses[0].DrawProbability == nil || *bonuses[0].DrawProbability != 20.0 ||
+		bonuses[0].AwayProbability == nil || *bonuses[0].AwayProbability != 9.5 ||
+		bonuses[0].LockedAt != nil || !bonuses[0].CreatedAt.Equal(createdAt) || !bonuses[0].UpdatedAt.Equal(updatedAt) {
+		t.Fatalf("ListMatchUnderdogBonuses returned unexpected bonuses: %#v", bonuses)
+	}
+}
+
+func TestPredictionRepositoryListMatchUnderdogBonusesErrors(t *testing.T) {
+	queryErr := errors.New("query failed")
+	scanErr := errors.New("scan failed")
+	rowsErr := errors.New("rows failed")
+	tests := []struct {
+		name    string
+		db      *fakePredictionQueryer
+		wantErr error
+	}{
+		{
+			name:    "query error",
+			db:      &fakePredictionQueryer{fakeQueryer: fakeQueryer{err: queryErr}},
+			wantErr: queryErr,
+		},
+		{
+			name: "scan error",
+			db: &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: &fakePredictionRows{
+				values:  [][]any{predictionValues("bonus-id", "pool-id", "match-id", true, string(domain.MatchOutcomeAway), "manual", 70.5, 20.0, 9.5, nil, time.Now(), time.Now())},
+				scanErr: scanErr,
+			}}},
+			wantErr: scanErr,
+		},
+		{
+			name: "rows error",
+			db: &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: &fakePredictionRows{
+				values: [][]any{predictionValues("bonus-id", "pool-id", "match-id", true, string(domain.MatchOutcomeAway), "manual", 70.5, 20.0, 9.5, nil, time.Now(), time.Now())},
+				err:    rowsErr,
+			}}},
+			wantErr: rowsErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewPredictionRepository(tt.db).ListMatchUnderdogBonuses(context.Background(), "pool-id")
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPredictionRepositoryUpsertMatchUnderdogBonusMapsRow(t *testing.T) {
+	createdAt := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	updatedAt := createdAt.Add(time.Hour)
+	homeProbability := 70.5
+	drawProbability := 20.0
+	awayProbability := 9.5
+	db := &fakePredictionQueryer{
+		row: predictionRow("bonus-id", "pool-id", "match-id", true, string(domain.MatchOutcomeAway), "manual", homeProbability, drawProbability, awayProbability, nil, createdAt, updatedAt),
+	}
+
+	bonus, err := NewPredictionRepository(db).UpsertMatchUnderdogBonus(context.Background(), domain.MatchUnderdogBonus{
+		PoolID:          " pool-id ",
+		MatchID:         " match-id ",
+		Enabled:         true,
+		Outcome:         domain.MatchOutcomeAway,
+		Source:          " ",
+		HomeProbability: &homeProbability,
+		DrawProbability: &drawProbability,
+		AwayProbability: &awayProbability,
+		CreatedAt:       createdAt,
+		UpdatedAt:       updatedAt,
+	})
+	if err != nil {
+		t.Fatalf("UpsertMatchUnderdogBonus returned error: %v", err)
+	}
+
+	if !strings.Contains(db.rowQuery, "INSERT INTO match_underdog_bonuses") || !strings.Contains(db.rowQuery, "ON CONFLICT (pool_id, match_id)") {
+		t.Fatalf("UpsertMatchUnderdogBonus query = %q", db.rowQuery)
+	}
+	if len(db.rowArgs) != 11 ||
+		db.rowArgs[0] != "pool-id" ||
+		db.rowArgs[1] != "match-id" ||
+		db.rowArgs[2] != true ||
+		db.rowArgs[3] != string(domain.MatchOutcomeAway) ||
+		db.rowArgs[4] != "manual" ||
+		db.rowArgs[5] != homeProbability ||
+		db.rowArgs[6] != drawProbability ||
+		db.rowArgs[7] != awayProbability ||
+		db.rowArgs[8] != nil ||
+		db.rowArgs[9] != createdAt ||
+		db.rowArgs[10] != updatedAt {
+		t.Fatalf("UpsertMatchUnderdogBonus args = %#v", db.rowArgs)
+	}
+	if bonus.ID != "bonus-id" || bonus.Source != "manual" || bonus.HomeProbability == nil || *bonus.HomeProbability != homeProbability || bonus.LockedAt != nil {
+		t.Fatalf("UpsertMatchUnderdogBonus returned unexpected bonus: %#v", bonus)
+	}
+}
+
+func TestPredictionRepositoryUpsertMatchUnderdogBonusErrors(t *testing.T) {
+	foreignKeyErr := &pgconn.PgError{Code: "23503"}
+	queryErr := errors.New("query failed")
+	tests := []struct {
+		name    string
+		rowErr  error
+		wantErr error
+	}{
+		{name: "foreign key", rowErr: foreignKeyErr, wantErr: domain.ErrInvalidInput},
+		{name: "query error", rowErr: queryErr, wantErr: queryErr},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := &fakePredictionQueryer{row: fakePredictionRow{err: tt.rowErr}}
+
+			_, err := NewPredictionRepository(db).UpsertMatchUnderdogBonus(context.Background(), domain.MatchUnderdogBonus{})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestPredictionRepositoryEnsurePredictionSnapshotCreatesEntries(t *testing.T) {
 	generatedAt := time.Date(2026, time.June, 11, 18, 0, 0, 0, time.UTC)
 	predictedAt := generatedAt.Add(-time.Hour)
@@ -762,7 +905,7 @@ func TestPredictionRepositorySaveMatchResultWithPointEventsMapsResultAndEvents(t
 		RecordedAt:   recordedAt,
 	}, "admin-id", []domain.PointEvent{
 		{UserID: "user-id", PredictionID: "prediction-id", RuleCode: domain.ScoringRuleExactScore, Points: 5, Explanation: "Marcador exacto"},
-	}, "")
+	}, "", nil)
 	if err != nil {
 		t.Fatalf("SaveMatchResultWithPointEvents returned error: %v", err)
 	}
@@ -825,6 +968,40 @@ func TestPredictionRepositorySaveMatchResultWithPointEventsMapsResultAndEvents(t
 	}
 }
 
+func TestPredictionRepositorySaveMatchResultWithPointEventsLocksUnderdogBonus(t *testing.T) {
+	recordedAt := time.Date(2026, time.June, 11, 22, 0, 0, 0, time.UTC)
+	lockedAt := recordedAt.Add(time.Minute)
+	tx := &fakePredictionTx{
+		row: predictionRow("pool-id", "match-id", 0, 1, "final", recordedAt),
+	}
+	db := &fakePredictionQueryer{
+		tx: tx,
+	}
+
+	_, err := NewPredictionRepository(db).SaveMatchResultWithPointEvents(context.Background(), "pool-id", domain.MatchResult{
+		MatchID:      "match-id",
+		HomeScore:    0,
+		AwayScore:    1,
+		ResultStatus: "final",
+		RecordedAt:   recordedAt,
+	}, "admin-id", nil, "", &domain.MatchUnderdogBonus{LockedAt: &lockedAt})
+	if err != nil {
+		t.Fatalf("SaveMatchResultWithPointEvents returned error: %v", err)
+	}
+
+	if len(tx.execQueries) != 5 || !strings.Contains(tx.execQueries[4], "UPDATE match_underdog_bonuses") {
+		t.Fatalf("SaveMatchResultWithPointEvents underdog lock query = %#v", tx.execQueries)
+	}
+	lockArgs := tx.execArgsHistory[4]
+	if len(lockArgs) != 4 ||
+		lockArgs[0] != "pool-id" ||
+		lockArgs[1] != "match-id" ||
+		lockArgs[2] != lockedAt ||
+		lockArgs[3] != recordedAt {
+		t.Fatalf("SaveMatchResultWithPointEvents underdog lock args = %#v", lockArgs)
+	}
+}
+
 func TestPredictionRepositorySaveMatchResultWithPointEventsAuditsPreviousResult(t *testing.T) {
 	previousAt := time.Date(2026, time.June, 11, 21, 0, 0, 0, time.UTC)
 	recordedAt := previousAt.Add(time.Hour)
@@ -844,7 +1021,7 @@ func TestPredictionRepositorySaveMatchResultWithPointEventsAuditsPreviousResult(
 		AwayScore:    1,
 		ResultStatus: "final",
 		RecordedAt:   recordedAt,
-	}, "admin-id", nil, "")
+	}, "admin-id", nil, "", nil)
 	if err != nil {
 		t.Fatalf("SaveMatchResultWithPointEvents returned error: %v", err)
 	}
@@ -885,7 +1062,7 @@ func TestPredictionRepositorySaveMatchResultWithPointEventsDeletesStandingGroupE
 		AwayScore:    1,
 		ResultStatus: "final",
 		RecordedAt:   recordedAt,
-	}, "admin-id", nil, "group-a")
+	}, "admin-id", nil, "group-a", nil)
 	if err != nil {
 		t.Fatalf("SaveMatchResultWithPointEvents returned error: %v", err)
 	}
@@ -917,7 +1094,7 @@ func TestPredictionRepositorySaveMatchResultWithPointEventsMapsStandingEvents(t 
 		RecordedAt:   recordedAt,
 	}, "admin-id", []domain.PointEvent{
 		{UserID: "user-id", StandingPredictionID: "standing-id", RuleCode: domain.ScoringRuleGroupPositionExact, Points: 6, Explanation: "3 posiciones exactas de grupo"},
-	}, "group-a")
+	}, "group-a", nil)
 	if err != nil {
 		t.Fatalf("SaveMatchResultWithPointEvents returned error: %v", err)
 	}
@@ -959,7 +1136,7 @@ func TestPredictionRepositorySaveMatchResultWithPointEventsErrors(t *testing.T) 
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := NewPredictionRepository(tt.db).SaveMatchResultWithPointEvents(context.Background(), "pool-id", domain.MatchResult{}, "admin-id", nil, "")
+			_, err := NewPredictionRepository(tt.db).SaveMatchResultWithPointEvents(context.Background(), "pool-id", domain.MatchResult{}, "admin-id", nil, "", nil)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
@@ -1351,6 +1528,21 @@ func assignPredictionValue(dest any, value any) {
 			panic("unsupported integer value")
 		}
 		*target = sql.NullInt64{Int64: integer, Valid: true}
+	case *sql.NullFloat64:
+		if value == nil {
+			*target = sql.NullFloat64{}
+			return
+		}
+		switch typed := value.(type) {
+		case float64:
+			*target = sql.NullFloat64{Float64: typed, Valid: true}
+		case int:
+			*target = sql.NullFloat64{Float64: float64(typed), Valid: true}
+		case int64:
+			*target = sql.NullFloat64{Float64: float64(typed), Valid: true}
+		default:
+			panic("unsupported float value")
+		}
 	default:
 		panic("unsupported destination")
 	}

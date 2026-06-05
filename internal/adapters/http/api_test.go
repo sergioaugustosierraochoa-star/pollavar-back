@@ -171,6 +171,8 @@ func (s poolUseCaseStub) UpsertPoolPayment(ctx context.Context, input ports.Upse
 type predictionUseCaseStub struct {
 	save          func(context.Context, ports.SaveMatchPredictionInput) (domain.Prediction, error)
 	saveResult    func(context.Context, ports.SaveMatchResultInput) (domain.MatchResult, error)
+	listBonuses   func(context.Context, string, string) ([]domain.MatchUnderdogBonus, error)
+	saveBonus     func(context.Context, ports.SaveMatchUnderdogBonusInput) (domain.MatchUnderdogBonus, error)
 	snapshot      func(context.Context, string, string, string) (domain.PredictionSnapshot, error)
 	getSnapshot   func(context.Context, string, string, string) (domain.PredictionSnapshot, error)
 	auditLogs     func(context.Context, string, string, string) ([]domain.MatchResultAuditLog, error)
@@ -195,6 +197,20 @@ func (s predictionUseCaseStub) SaveMatchResult(ctx context.Context, input ports.
 		return domain.MatchResult{}, errors.New("unexpected save match result")
 	}
 	return s.saveResult(ctx, input)
+}
+
+func (s predictionUseCaseStub) ListMatchUnderdogBonuses(ctx context.Context, poolID string, userID string) ([]domain.MatchUnderdogBonus, error) {
+	if s.listBonuses == nil {
+		return nil, errors.New("unexpected list match underdog bonuses")
+	}
+	return s.listBonuses(ctx, poolID, userID)
+}
+
+func (s predictionUseCaseStub) SaveMatchUnderdogBonus(ctx context.Context, input ports.SaveMatchUnderdogBonusInput) (domain.MatchUnderdogBonus, error) {
+	if s.saveBonus == nil {
+		return domain.MatchUnderdogBonus{}, errors.New("unexpected save match underdog bonus")
+	}
+	return s.saveBonus(ctx, input)
 }
 
 func (s predictionUseCaseStub) GeneratePredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error) {
@@ -301,6 +317,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var auditPoolID string
 	var auditUserID string
 	var auditMatchID string
+	var listBonusesPoolID string
+	var listBonusesUserID string
+	var saveBonusInput ports.SaveMatchUnderdogBonusInput
 	var listPredictionsPoolID string
 	var listPredictionsUserID string
 	var summaryPoolID string
@@ -435,6 +454,15 @@ func TestAPISuccessRoutes(t *testing.T) {
 			auditMatchID = matchID
 			return []domain.MatchResultAuditLog{testMatchResultAuditLog(now)}, nil
 		},
+		listBonuses: func(_ context.Context, poolID string, userID string) ([]domain.MatchUnderdogBonus, error) {
+			listBonusesPoolID = poolID
+			listBonusesUserID = userID
+			return []domain.MatchUnderdogBonus{testMatchUnderdogBonus(now)}, nil
+		},
+		saveBonus: func(_ context.Context, input ports.SaveMatchUnderdogBonusInput) (domain.MatchUnderdogBonus, error) {
+			saveBonusInput = input
+			return testMatchUnderdogBonus(now), nil
+		},
 		list: func(_ context.Context, poolID string, userID string) ([]domain.Prediction, error) {
 			listPredictionsPoolID = poolID
 			listPredictionsUserID = userID
@@ -495,6 +523,8 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertCSVStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot.csv", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/underdog-bonuses", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/underdog-bonuses/match-id", `{"enabled":true,"outcome":"away","home_probability":70.5,"draw_probability":20,"away_probability":9.5}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/match-results/match-id", `{"home_score":2,"away_score":1,"result_status":"final"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/match-results/match-id/audit-logs", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/predictions/match-id", `{"home_score":2,"away_score":1}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -600,6 +630,22 @@ func TestAPISuccessRoutes(t *testing.T) {
 	}
 	if auditPoolID != "pool-id" || auditUserID != "user-id" || auditMatchID != "match-id" {
 		t.Fatalf("audit logs input = %q/%q/%q, want pool-id/user-id/match-id", auditPoolID, auditUserID, auditMatchID)
+	}
+	if listBonusesPoolID != "pool-id" || listBonusesUserID != "user-id" {
+		t.Fatalf("list bonuses input = %q/%q, want pool-id/user-id", listBonusesPoolID, listBonusesUserID)
+	}
+	if saveBonusInput.PoolID != "pool-id" ||
+		saveBonusInput.UserID != "user-id" ||
+		saveBonusInput.MatchID != "match-id" ||
+		!saveBonusInput.Enabled ||
+		saveBonusInput.Outcome != "away" ||
+		saveBonusInput.HomeProbability == nil ||
+		*saveBonusInput.HomeProbability != 70.5 ||
+		saveBonusInput.DrawProbability == nil ||
+		*saveBonusInput.DrawProbability != 20 ||
+		saveBonusInput.AwayProbability == nil ||
+		*saveBonusInput.AwayProbability != 9.5 {
+		t.Fatalf("save bonus input not forwarded: %#v", saveBonusInput)
 	}
 	if listPredictionsPoolID != "pool-id" || listPredictionsUserID != "user-id" {
 		t.Fatalf("list predictions input = %q/%q, want pool-id/user-id", listPredictionsPoolID, listPredictionsUserID)
@@ -1566,6 +1612,25 @@ func testMatchResultAuditLog(now time.Time) domain.MatchResultAuditLog {
 			ResultStatus: "final",
 		},
 		CreatedAt: now,
+	}
+}
+
+func testMatchUnderdogBonus(now time.Time) domain.MatchUnderdogBonus {
+	homeProbability := 70.5
+	drawProbability := 20.0
+	awayProbability := 9.5
+	return domain.MatchUnderdogBonus{
+		ID:              "bonus-id",
+		PoolID:          "pool-id",
+		MatchID:         "match-id",
+		Enabled:         true,
+		Outcome:         domain.MatchOutcomeAway,
+		Source:          "manual",
+		HomeProbability: &homeProbability,
+		DrawProbability: &drawProbability,
+		AwayProbability: &awayProbability,
+		CreatedAt:       now,
+		UpdatedAt:       now,
 	}
 }
 

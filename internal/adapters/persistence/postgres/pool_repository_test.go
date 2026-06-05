@@ -82,15 +82,15 @@ func TestPoolRepositoryCreateMapsPool(t *testing.T) {
 		t.Fatalf("Create args = %#v", db.queryRowArgs)
 	}
 	codes, ok := db.queryRowArgs[25].([]string)
-	if !ok || len(codes) != 3 || codes[0] != domain.ScoringRuleExactScore || codes[1] != domain.ScoringRuleMatchResult || codes[2] != domain.ScoringRuleGroupPositionExact {
+	if !ok || len(codes) != 4 || codes[0] != domain.ScoringRuleExactScore || codes[1] != domain.ScoringRuleMatchResult || codes[2] != domain.ScoringRuleGroupPositionExact || codes[3] != domain.ScoringRuleUnderdogBonus {
 		t.Fatalf("Create scoring rule codes = %#v", db.queryRowArgs[25])
 	}
 	points, ok := db.queryRowArgs[26].([]int)
-	if !ok || len(points) != 3 || points[0] != 5 || points[1] != 3 || points[2] != 2 {
+	if !ok || len(points) != 4 || points[0] != 5 || points[1] != 3 || points[2] != 2 || points[3] != 2 {
 		t.Fatalf("Create scoring rule points = %#v", db.queryRowArgs[26])
 	}
 	enabled, ok := db.queryRowArgs[27].([]bool)
-	if !ok || len(enabled) != 3 || !enabled[0] || !enabled[1] || !enabled[2] {
+	if !ok || len(enabled) != 4 || !enabled[0] || !enabled[1] || !enabled[2] || enabled[3] {
 		t.Fatalf("Create scoring rule enabled flags = %#v", db.queryRowArgs[27])
 	}
 	if !strings.Contains(db.queryRow, "INSERT INTO scoring_rules") {

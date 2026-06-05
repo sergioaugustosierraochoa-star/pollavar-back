@@ -113,6 +113,45 @@ func (r PredictionRepository) ListMatchResultAuditLogs(ctx context.Context, pool
 	return logs, nil
 }
 
+func (r PredictionRepository) ListMatchUnderdogBonuses(ctx context.Context, poolID string) ([]domain.MatchUnderdogBonus, error) {
+	rows, err := r.db.Query(ctx, matchUnderdogBonusesByPoolQuery, strings.TrimSpace(poolID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	bonuses, err := scanMatchUnderdogBonuses(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return bonuses, nil
+}
+
+func (r PredictionRepository) UpsertMatchUnderdogBonus(ctx context.Context, bonus domain.MatchUnderdogBonus) (domain.MatchUnderdogBonus, error) {
+	savedBonus, err := scanMatchUnderdogBonus(r.db.QueryRow(ctx, upsertMatchUnderdogBonusQuery,
+		strings.TrimSpace(bonus.PoolID),
+		strings.TrimSpace(bonus.MatchID),
+		bonus.Enabled,
+		nullableString(string(bonus.Outcome)),
+		defaultString(strings.TrimSpace(bonus.Source), "manual"),
+		nullableFloatPointer(bonus.HomeProbability),
+		nullableFloatPointer(bonus.DrawProbability),
+		nullableFloatPointer(bonus.AwayProbability),
+		nullableTimePointer(bonus.LockedAt),
+		bonus.CreatedAt,
+		bonus.UpdatedAt,
+	))
+	if err != nil {
+		return domain.MatchUnderdogBonus{}, mapPredictionWriteError(err)
+	}
+
+	return savedBonus, nil
+}
+
 func (r PredictionRepository) EnsurePredictionSnapshot(ctx context.Context, poolID string, matchID string, closesAt time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
@@ -298,7 +337,7 @@ func (r PredictionRepository) ListPointEventDetailsByPoolUser(ctx context.Contex
 	return details, nil
 }
 
-func (r PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent, standingGroupID string) (domain.MatchResult, error) {
+func (r PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent, standingGroupID string, underdogBonus *domain.MatchUnderdogBonus) (domain.MatchResult, error) {
 	matchUserIDs, predictionIDs, matchRuleCodes, matchPoints, matchExplanations, standingUserIDs, standingPredictionIDs, standingRuleCodes, standingPoints, standingExplanations := splitPointEvents(events)
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
@@ -382,6 +421,11 @@ func (r PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context
 			result.RecordedAt,
 		)
 		if err != nil {
+			return domain.MatchResult{}, mapPredictionWriteError(err)
+		}
+	}
+	if underdogBonus != nil {
+		if _, err := tx.Exec(ctx, lockMatchUnderdogBonusQuery, poolID, result.MatchID, nullableTimePointer(underdogBonus.LockedAt), result.RecordedAt); err != nil {
 			return domain.MatchResult{}, mapPredictionWriteError(err)
 		}
 	}
@@ -469,6 +513,19 @@ func scanMatchResultAuditLogs(rows Rows) ([]domain.MatchResultAuditLog, error) {
 	}
 
 	return logs, nil
+}
+
+func scanMatchUnderdogBonuses(rows Rows) ([]domain.MatchUnderdogBonus, error) {
+	bonuses := make([]domain.MatchUnderdogBonus, 0)
+	for rows.Next() {
+		bonus, err := scanMatchUnderdogBonus(rows)
+		if err != nil {
+			return nil, err
+		}
+		bonuses = append(bonuses, bonus)
+	}
+
+	return bonuses, nil
 }
 
 func scanPredictionPointTotals(rows Rows) ([]domain.PredictionPointTotal, error) {
@@ -639,6 +696,39 @@ func scanMatchResultAuditLog(row Row) (domain.MatchResultAuditLog, error) {
 	}
 
 	return log, nil
+}
+
+func scanMatchUnderdogBonus(row Row) (domain.MatchUnderdogBonus, error) {
+	var bonus domain.MatchUnderdogBonus
+	var outcome string
+	var homeProbability sql.NullFloat64
+	var drawProbability sql.NullFloat64
+	var awayProbability sql.NullFloat64
+	var lockedAt sql.NullTime
+	err := row.Scan(
+		&bonus.ID,
+		&bonus.PoolID,
+		&bonus.MatchID,
+		&bonus.Enabled,
+		&outcome,
+		&bonus.Source,
+		&homeProbability,
+		&drawProbability,
+		&awayProbability,
+		&lockedAt,
+		&bonus.CreatedAt,
+		&bonus.UpdatedAt,
+	)
+	if err != nil {
+		return domain.MatchUnderdogBonus{}, err
+	}
+	bonus.Outcome = domain.MatchOutcome(outcome)
+	bonus.HomeProbability = floatPointerValue(homeProbability)
+	bonus.DrawProbability = floatPointerValue(drawProbability)
+	bonus.AwayProbability = floatPointerValue(awayProbability)
+	bonus.LockedAt = timePointerValue(lockedAt)
+
+	return bonus, nil
 }
 
 func scanPredictionSnapshotHeader(row Row) (domain.PredictionSnapshot, error) {
@@ -970,6 +1060,14 @@ func intPointerValue(value sql.NullInt64) *int {
 	return &converted
 }
 
+func floatPointerValue(value sql.NullFloat64) *float64 {
+	if !value.Valid {
+		return nil
+	}
+	converted := value.Float64
+	return &converted
+}
+
 func timePointerValue(value sql.NullTime) *time.Time {
 	if !value.Valid {
 		return nil
@@ -997,6 +1095,13 @@ func nullableTimePointer(value *time.Time) any {
 		return nil
 	}
 	return value.UTC()
+}
+
+func nullableFloatPointer(value *float64) any {
+	if value == nil {
+		return nil
+	}
+	return *value
 }
 
 func outcomeFromScore(homeScore int, awayScore int) domain.MatchOutcome {
@@ -1037,6 +1142,21 @@ const standingPredictionRowFields = `
     user_id::text,
     group_id,
     team_ids,
+    created_at,
+    updated_at
+`
+
+const matchUnderdogBonusRowFields = `
+    id::text,
+    pool_id::text,
+    match_id::text,
+    enabled,
+    COALESCE(underdog_outcome, ''),
+    source,
+    home_probability::float8,
+    draw_probability::float8,
+    away_probability::float8,
+    locked_at,
     created_at,
     updated_at
 `
@@ -1145,6 +1265,49 @@ WHERE entity_type = 'match_result'
     AND metadata->>'pool_id' = $1
     AND entity_id = $2::uuid
 ORDER BY created_at ASC, id ASC
+`
+
+const matchUnderdogBonusesByPoolQuery = `
+SELECT` + matchUnderdogBonusRowFields + `
+FROM match_underdog_bonuses mub
+JOIN matches m ON m.id = mub.match_id
+WHERE mub.pool_id = $1
+ORDER BY m.match_number NULLS LAST, m.starts_at NULLS LAST, m.id
+`
+
+const upsertMatchUnderdogBonusQuery = `
+INSERT INTO match_underdog_bonuses (
+    pool_id,
+    match_id,
+    enabled,
+    underdog_outcome,
+    source,
+    home_probability,
+    draw_probability,
+    away_probability,
+    locked_at,
+    created_at,
+    updated_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT (pool_id, match_id) DO UPDATE SET
+    enabled = EXCLUDED.enabled,
+    underdog_outcome = EXCLUDED.underdog_outcome,
+    source = EXCLUDED.source,
+    home_probability = EXCLUDED.home_probability,
+    draw_probability = EXCLUDED.draw_probability,
+    away_probability = EXCLUDED.away_probability,
+    locked_at = COALESCE(match_underdog_bonuses.locked_at, EXCLUDED.locked_at),
+    updated_at = EXCLUDED.updated_at
+RETURNING` + matchUnderdogBonusRowFields + `
+`
+
+const lockMatchUnderdogBonusQuery = `
+UPDATE match_underdog_bonuses
+SET
+    locked_at = COALESCE(locked_at, $3),
+    updated_at = $4
+WHERE pool_id = $1 AND match_id = $2
 `
 
 const predictionSnapshotByMatchQuery = `

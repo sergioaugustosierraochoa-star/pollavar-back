@@ -664,7 +664,7 @@ func normalizeMatchResultScoringModeInput(value string) (domain.MatchResultScori
 
 func isKnownScoringRule(code string) bool {
 	switch code {
-	case domain.ScoringRuleExactScore, domain.ScoringRuleMatchResult, domain.ScoringRuleGroupPositionExact:
+	case domain.ScoringRuleExactScore, domain.ScoringRuleMatchResult, domain.ScoringRuleGroupPositionExact, domain.ScoringRuleUnderdogBonus:
 		return true
 	default:
 		return false

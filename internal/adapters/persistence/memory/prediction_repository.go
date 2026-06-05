@@ -18,6 +18,7 @@ type PredictionRepository struct {
 	matches     map[string]domain.Match
 	results     map[string]domain.MatchResult
 	snapshots   map[string]domain.PredictionSnapshot
+	bonuses     map[string]domain.MatchUnderdogBonus
 	auditLogs   []domain.MatchResultAuditLog
 	pointEvents []domain.PointEvent
 }
@@ -29,6 +30,7 @@ func NewPredictionRepository() *PredictionRepository {
 		matches:     make(map[string]domain.Match),
 		results:     make(map[string]domain.MatchResult),
 		snapshots:   make(map[string]domain.PredictionSnapshot),
+		bonuses:     make(map[string]domain.MatchUnderdogBonus),
 	}
 	for _, match := range worldCup2026Matches() {
 		repository.matches[matchKey(match.TournamentID, match.ID)] = match
@@ -165,6 +167,63 @@ func (r *PredictionRepository) ListMatchResultAuditLogs(ctx context.Context, poo
 	})
 
 	return logs, nil
+}
+
+func (r *PredictionRepository) ListMatchUnderdogBonuses(ctx context.Context, poolID string) ([]domain.MatchUnderdogBonus, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	bonuses := make([]domain.MatchUnderdogBonus, 0)
+	for key, bonus := range r.bonuses {
+		if strings.HasPrefix(key, matchResultKeyPrefix(normalizedPoolID)) {
+			bonuses = append(bonuses, cloneMatchUnderdogBonus(bonus))
+		}
+	}
+	sort.Slice(bonuses, func(i int, j int) bool {
+		return bonuses[i].MatchID < bonuses[j].MatchID
+	})
+
+	return bonuses, nil
+}
+
+func (r *PredictionRepository) UpsertMatchUnderdogBonus(ctx context.Context, bonus domain.MatchUnderdogBonus) (domain.MatchUnderdogBonus, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.MatchUnderdogBonus{}, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	bonus.PoolID = strings.TrimSpace(bonus.PoolID)
+	bonus.MatchID = strings.TrimSpace(bonus.MatchID)
+	if bonus.PoolID == "" || bonus.MatchID == "" || (bonus.Enabled && bonus.Outcome == "") {
+		return domain.MatchUnderdogBonus{}, domain.ErrInvalidInput
+	}
+	key := matchResultKey(bonus.PoolID, bonus.MatchID)
+	existing, exists := r.bonuses[key]
+	if exists {
+		bonus.ID = existing.ID
+		bonus.CreatedAt = existing.CreatedAt
+		bonus.LockedAt = existing.LockedAt
+	} else {
+		id, err := newID()
+		if err != nil {
+			return domain.MatchUnderdogBonus{}, err
+		}
+		bonus.ID = id
+	}
+	bonus.Source = strings.TrimSpace(bonus.Source)
+	if bonus.Source == "" {
+		bonus.Source = "manual"
+	}
+	r.bonuses[key] = cloneMatchUnderdogBonus(bonus)
+
+	return cloneMatchUnderdogBonus(bonus), nil
 }
 
 func (r *PredictionRepository) EnsurePredictionSnapshot(ctx context.Context, poolID string, matchID string, _ time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error) {
@@ -410,7 +469,7 @@ func (r *PredictionRepository) ListPointEventDetailsByPoolUser(ctx context.Conte
 	return details, nil
 }
 
-func (r *PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent, standingGroupID string) (domain.MatchResult, error) {
+func (r *PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent, standingGroupID string, underdogBonus *domain.MatchUnderdogBonus) (domain.MatchResult, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.MatchResult{}, err
 	}
@@ -474,6 +533,18 @@ func (r *PredictionRepository) SaveMatchResultWithPointEvents(ctx context.Contex
 		filteredEvents = append(filteredEvents, event)
 	}
 	r.pointEvents = append(filteredEvents, slices.Clone(events)...)
+	if underdogBonus != nil {
+		key := matchResultKey(normalizedPoolID, normalizedMatchID)
+		existing := r.bonuses[key]
+		if existing.ID != "" {
+			existing.LockedAt = underdogBonus.LockedAt
+			existing.UpdatedAt = underdogBonus.UpdatedAt
+			if existing.UpdatedAt.IsZero() {
+				existing.UpdatedAt = result.RecordedAt
+			}
+			r.bonuses[key] = cloneMatchUnderdogBonus(existing)
+		}
+	}
 
 	return result, nil
 }
@@ -643,6 +714,26 @@ func clonePredictionSnapshotEntry(entry domain.PredictionSnapshotEntry) domain.P
 		entry.UpdatedAt = &updatedAt
 	}
 	return entry
+}
+
+func cloneMatchUnderdogBonus(bonus domain.MatchUnderdogBonus) domain.MatchUnderdogBonus {
+	if bonus.HomeProbability != nil {
+		value := *bonus.HomeProbability
+		bonus.HomeProbability = &value
+	}
+	if bonus.DrawProbability != nil {
+		value := *bonus.DrawProbability
+		bonus.DrawProbability = &value
+	}
+	if bonus.AwayProbability != nil {
+		value := *bonus.AwayProbability
+		bonus.AwayProbability = &value
+	}
+	if bonus.LockedAt != nil {
+		lockedAt := *bonus.LockedAt
+		bonus.LockedAt = &lockedAt
+	}
+	return bonus
 }
 
 func matchResultSnapshot(result domain.MatchResult) domain.MatchResultSnapshot {

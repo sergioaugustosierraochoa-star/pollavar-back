@@ -88,6 +88,21 @@ type predictionSnapshotEntryResponse struct {
 	UpdatedAt       *time.Time `json:"updated_at"`
 }
 
+type matchUnderdogBonusResponse struct {
+	ID              string     `json:"id"`
+	PoolID          string     `json:"pool_id"`
+	MatchID         string     `json:"match_id"`
+	Enabled         bool       `json:"enabled"`
+	Outcome         string     `json:"outcome"`
+	Source          string     `json:"source"`
+	HomeProbability *float64   `json:"home_probability"`
+	DrawProbability *float64   `json:"draw_probability"`
+	AwayProbability *float64   `json:"away_probability"`
+	LockedAt        *time.Time `json:"locked_at"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
 type predictionMatchStatusResponse struct {
 	MatchID           string               `json:"match_id"`
 	PredictionID      string               `json:"prediction_id"`
@@ -152,6 +167,15 @@ func mapPredictionMatchStatuses(statuses []domain.PredictionMatchStatus) []predi
 	return responses
 }
 
+func mapMatchUnderdogBonuses(bonuses []domain.MatchUnderdogBonus) []matchUnderdogBonusResponse {
+	responses := make([]matchUnderdogBonusResponse, 0, len(bonuses))
+	for _, bonus := range bonuses {
+		responses = append(responses, mapMatchUnderdogBonus(bonus))
+	}
+
+	return responses
+}
+
 func mapRankingEntries(entries []domain.RankingEntry) []rankingEntryResponse {
 	responses := make([]rankingEntryResponse, 0, len(entries))
 	for _, entry := range entries {
@@ -209,6 +233,23 @@ func mapPredictionSnapshotEntry(entry domain.PredictionSnapshotEntry) prediction
 		Outcome:         string(entry.Outcome),
 		PredictedAt:     entry.PredictedAt,
 		UpdatedAt:       entry.UpdatedAt,
+	}
+}
+
+func mapMatchUnderdogBonus(bonus domain.MatchUnderdogBonus) matchUnderdogBonusResponse {
+	return matchUnderdogBonusResponse{
+		ID:              bonus.ID,
+		PoolID:          bonus.PoolID,
+		MatchID:         bonus.MatchID,
+		Enabled:         bonus.Enabled,
+		Outcome:         string(bonus.Outcome),
+		Source:          bonus.Source,
+		HomeProbability: bonus.HomeProbability,
+		DrawProbability: bonus.DrawProbability,
+		AwayProbability: bonus.AwayProbability,
+		LockedAt:        bonus.LockedAt,
+		CreatedAt:       bonus.CreatedAt,
+		UpdatedAt:       bonus.UpdatedAt,
 	}
 }
 

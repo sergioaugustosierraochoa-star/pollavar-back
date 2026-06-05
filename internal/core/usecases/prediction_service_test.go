@@ -74,6 +74,8 @@ type predictionRepositoryStub struct {
 	matches        func(context.Context, string) ([]domain.Match, error)
 	matchResults   func(context.Context, string) ([]domain.MatchResult, error)
 	auditLogs      func(context.Context, string, string) ([]domain.MatchResultAuditLog, error)
+	listBonuses    func(context.Context, string) ([]domain.MatchUnderdogBonus, error)
+	upsertBonus    func(context.Context, domain.MatchUnderdogBonus) (domain.MatchUnderdogBonus, error)
 	ensureSnapshot func(context.Context, string, string, time.Time, time.Time, string, []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error)
 	upsert         func(context.Context, domain.Prediction) (domain.Prediction, error)
 	list           func(context.Context, string, string) ([]domain.Prediction, error)
@@ -81,7 +83,7 @@ type predictionRepositoryStub struct {
 	pointTotals    func(context.Context, string, string) ([]domain.PredictionPointTotal, error)
 	poolTotals     func(context.Context, string) ([]domain.UserPointTotal, error)
 	pointDetails   func(context.Context, string, string) ([]domain.PointEventDetail, error)
-	saveResult     func(context.Context, string, domain.MatchResult, string, []domain.PointEvent, string) (domain.MatchResult, error)
+	saveResult     func(context.Context, string, domain.MatchResult, string, []domain.PointEvent, string, *domain.MatchUnderdogBonus) (domain.MatchResult, error)
 	upsertStanding func(context.Context, domain.StandingPrediction) (domain.StandingPrediction, error)
 	listStandings  func(context.Context, string, string) ([]domain.StandingPrediction, error)
 	groupStandings func(context.Context, string, string) ([]domain.StandingPrediction, error)
@@ -117,6 +119,20 @@ func (s predictionRepositoryStub) ListMatchResultAuditLogs(ctx context.Context, 
 		return []domain.MatchResultAuditLog{}, nil
 	}
 	return s.auditLogs(ctx, poolID, matchID)
+}
+
+func (s predictionRepositoryStub) ListMatchUnderdogBonuses(ctx context.Context, poolID string) ([]domain.MatchUnderdogBonus, error) {
+	if s.listBonuses == nil {
+		return []domain.MatchUnderdogBonus{}, nil
+	}
+	return s.listBonuses(ctx, poolID)
+}
+
+func (s predictionRepositoryStub) UpsertMatchUnderdogBonus(ctx context.Context, bonus domain.MatchUnderdogBonus) (domain.MatchUnderdogBonus, error) {
+	if s.upsertBonus == nil {
+		return domain.MatchUnderdogBonus{}, errors.New("unexpected upsert match underdog bonus")
+	}
+	return s.upsertBonus(ctx, bonus)
 }
 
 func (s predictionRepositoryStub) EnsurePredictionSnapshot(ctx context.Context, poolID string, matchID string, closesAt time.Time, generatedAt time.Time, checksum string, entries []domain.PredictionSnapshotEntry) (domain.PredictionSnapshot, error) {
@@ -168,11 +184,11 @@ func (s predictionRepositoryStub) ListPointEventDetailsByPoolUser(ctx context.Co
 	return s.pointDetails(ctx, poolID, userID)
 }
 
-func (s predictionRepositoryStub) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent, standingGroupID string) (domain.MatchResult, error) {
+func (s predictionRepositoryStub) SaveMatchResultWithPointEvents(ctx context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent, standingGroupID string, underdogBonus *domain.MatchUnderdogBonus) (domain.MatchResult, error) {
 	if s.saveResult == nil {
 		return domain.MatchResult{}, errors.New("unexpected save match result")
 	}
-	return s.saveResult(ctx, poolID, result, recordedBy, events, standingGroupID)
+	return s.saveResult(ctx, poolID, result, recordedBy, events, standingGroupID, underdogBonus)
 }
 
 func (s predictionRepositoryStub) UpsertStanding(ctx context.Context, prediction domain.StandingPrediction) (domain.StandingPrediction, error) {
@@ -418,6 +434,223 @@ func TestPredictionServiceSaveMatchPredictionPropagatesErrors(t *testing.T) {
 	}
 }
 
+func TestPredictionServiceSaveMatchUnderdogBonus(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	matchStartsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
+	homeProbability := 70.5
+	drawProbability := 20.0
+	awayProbability := 9.5
+	var gotBonus domain.MatchUnderdogBonus
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "admin-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/admin-id", id, userID)
+			}
+			return domain.Pool{
+				ID:                         id,
+				TournamentID:               "tournament-id",
+				CurrentUserRole:            domain.PoolParticipantRoleAdmin,
+				PredictionCloseHoursBefore: 6,
+			}, nil
+		},
+	}, predictionRepositoryStub{
+		getMatch: func(_ context.Context, tournamentID string, matchID string) (domain.Match, error) {
+			if tournamentID != "tournament-id" || matchID != "match-id" {
+				t.Fatalf("GetMatch = %q/%q, want tournament-id/match-id", tournamentID, matchID)
+			}
+			return domain.Match{ID: matchID, TournamentID: tournamentID, StartsAt: matchStartsAt}, nil
+		},
+		upsertBonus: func(_ context.Context, bonus domain.MatchUnderdogBonus) (domain.MatchUnderdogBonus, error) {
+			gotBonus = bonus
+			bonus.ID = "bonus-id"
+			return bonus, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	bonus, err := service.SaveMatchUnderdogBonus(context.Background(), ports.SaveMatchUnderdogBonusInput{
+		PoolID:          " pool-id ",
+		UserID:          " admin-id ",
+		MatchID:         " match-id ",
+		Enabled:         true,
+		Outcome:         " away ",
+		HomeProbability: &homeProbability,
+		DrawProbability: &drawProbability,
+		AwayProbability: &awayProbability,
+	})
+	if err != nil {
+		t.Fatalf("SaveMatchUnderdogBonus returned error: %v", err)
+	}
+
+	if bonus.ID != "bonus-id" || !bonus.Enabled || bonus.Outcome != domain.MatchOutcomeAway || bonus.Source != "manual" {
+		t.Fatalf("unexpected bonus: %#v", bonus)
+	}
+	if gotBonus.PoolID != "pool-id" || gotBonus.MatchID != "match-id" {
+		t.Fatalf("upsert bonus not normalized: %#v", gotBonus)
+	}
+	if !gotBonus.CreatedAt.Equal(now) || !gotBonus.UpdatedAt.Equal(now) {
+		t.Fatalf("upsert timestamps = %v/%v, want %v", gotBonus.CreatedAt, gotBonus.UpdatedAt, now)
+	}
+	if gotBonus.HomeProbability == nil || gotBonus.DrawProbability == nil || gotBonus.AwayProbability == nil ||
+		*gotBonus.HomeProbability != homeProbability ||
+		*gotBonus.DrawProbability != drawProbability ||
+		*gotBonus.AwayProbability != awayProbability {
+		t.Fatalf("upsert probabilities = %#v", gotBonus)
+	}
+	if gotBonus.HomeProbability == &homeProbability || gotBonus.DrawProbability == &drawProbability || gotBonus.AwayProbability == &awayProbability {
+		t.Fatalf("upsert probabilities should be cloned, got %#v", gotBonus)
+	}
+}
+
+func TestPredictionServiceSaveMatchUnderdogBonusErrors(t *testing.T) {
+	repositoryErr := errors.New("repository failed")
+	now := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	matchStartsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
+	invalidProbability := 101.0
+	adminPool := predictionPoolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{
+				ID:                         "pool-id",
+				TournamentID:               "tournament-id",
+				CurrentUserRole:            domain.PoolParticipantRoleAdmin,
+				PredictionCloseHoursBefore: 6,
+			}, nil
+		},
+	}
+	openMatch := predictionRepositoryStub{
+		getMatch: func(context.Context, string, string) (domain.Match, error) {
+			return domain.Match{ID: "match-id", TournamentID: "tournament-id", StartsAt: matchStartsAt}, nil
+		},
+	}
+	validInput := ports.SaveMatchUnderdogBonusInput{
+		PoolID:  "pool-id",
+		UserID:  "admin-id",
+		MatchID: "match-id",
+		Enabled: true,
+		Outcome: string(domain.MatchOutcomeAway),
+	}
+	tests := []struct {
+		name        string
+		input       ports.SaveMatchUnderdogBonusInput
+		pools       ports.PoolRepository
+		predictions ports.PredictionRepository
+		now         time.Time
+		wantErr     error
+	}{
+		{
+			name:    "missing user",
+			input:   ports.SaveMatchUnderdogBonusInput{PoolID: "pool-id", MatchID: "match-id"},
+			wantErr: domain.ErrUnauthorized,
+		},
+		{
+			name:    "missing match",
+			input:   ports.SaveMatchUnderdogBonusInput{PoolID: "pool-id", UserID: "admin-id"},
+			wantErr: domain.ErrInvalidInput,
+		},
+		{
+			name:  "pool error",
+			input: validInput,
+			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
+				return domain.Pool{}, domain.ErrPoolNotFound
+			}},
+			predictions: predictionRepositoryStub{},
+			wantErr:     domain.ErrPoolNotFound,
+		},
+		{
+			name:  "not admin",
+			input: validInput,
+			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
+				return domain.Pool{ID: "pool-id", TournamentID: "tournament-id", CurrentUserRole: domain.PoolParticipantRoleParticipant}, nil
+			}},
+			predictions: predictionRepositoryStub{},
+			wantErr:     domain.ErrForbidden,
+		},
+		{
+			name:  "invalid closure rule",
+			input: validInput,
+			pools: predictionPoolRepositoryStub{get: func(context.Context, string, string) (domain.Pool, error) {
+				return domain.Pool{
+					ID:                         "pool-id",
+					TournamentID:               "tournament-id",
+					CurrentUserRole:            domain.PoolParticipantRoleAdmin,
+					PredictionCloseHoursBefore: -1,
+				}, nil
+			}},
+			predictions: predictionRepositoryStub{},
+			wantErr:     domain.ErrInvalidInput,
+		},
+		{
+			name:  "match error",
+			input: validInput,
+			pools: adminPool,
+			predictions: predictionRepositoryStub{getMatch: func(context.Context, string, string) (domain.Match, error) {
+				return domain.Match{}, domain.ErrMatchNotFound
+			}},
+			wantErr: domain.ErrMatchNotFound,
+		},
+		{
+			name:  "zero match start",
+			input: validInput,
+			pools: adminPool,
+			predictions: predictionRepositoryStub{getMatch: func(context.Context, string, string) (domain.Match, error) {
+				return domain.Match{ID: "match-id", TournamentID: "tournament-id"}, nil
+			}},
+			wantErr: domain.ErrInvalidInput,
+		},
+		{
+			name:  "closed match",
+			input: validInput,
+			pools: adminPool,
+			predictions: predictionRepositoryStub{getMatch: func(context.Context, string, string) (domain.Match, error) {
+				return domain.Match{ID: "match-id", TournamentID: "tournament-id", StartsAt: now.Add(6 * time.Hour)}, nil
+			}},
+			wantErr: domain.ErrPredictionClosed,
+		},
+		{
+			name:        "invalid outcome",
+			input:       ports.SaveMatchUnderdogBonusInput{PoolID: "pool-id", UserID: "admin-id", MatchID: "match-id", Enabled: true, Outcome: "neutral"},
+			pools:       adminPool,
+			predictions: openMatch,
+			wantErr:     domain.ErrInvalidInput,
+		},
+		{
+			name:        "probability out of range",
+			input:       ports.SaveMatchUnderdogBonusInput{PoolID: "pool-id", UserID: "admin-id", MatchID: "match-id", Enabled: true, Outcome: string(domain.MatchOutcomeAway), HomeProbability: &invalidProbability},
+			pools:       adminPool,
+			predictions: openMatch,
+			wantErr:     domain.ErrInvalidInput,
+		},
+		{
+			name:  "upsert error",
+			input: validInput,
+			pools: adminPool,
+			predictions: predictionRepositoryStub{
+				getMatch: openMatch.getMatch,
+				upsertBonus: func(context.Context, domain.MatchUnderdogBonus) (domain.MatchUnderdogBonus, error) {
+					return domain.MatchUnderdogBonus{}, repositoryErr
+				},
+			},
+			wantErr: repositoryErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			service := NewPredictionService(tt.pools, tt.predictions)
+			currentTime := tt.now
+			if currentTime.IsZero() {
+				currentTime = now
+			}
+			service.now = func() time.Time { return currentTime }
+
+			_, err := service.SaveMatchUnderdogBonus(context.Background(), tt.input)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestPredictionServiceSaveMatchResultCalculatesPointEvents(t *testing.T) {
 	now := time.Date(2026, time.June, 11, 22, 0, 0, 0, time.UTC)
 	matchStartsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
@@ -471,12 +704,15 @@ func TestPredictionServiceSaveMatchResultCalculatesPointEvents(t *testing.T) {
 			snapshotEntries = entries
 			return domain.PredictionSnapshot{ID: "snapshot-id", PoolID: poolID, MatchID: matchID, GeneratedAt: generatedAt, RowCount: len(entries), Checksum: checksum, Entries: entries}, nil
 		},
-		saveResult: func(_ context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent, standingGroupID string) (domain.MatchResult, error) {
+		saveResult: func(_ context.Context, poolID string, result domain.MatchResult, recordedBy string, events []domain.PointEvent, standingGroupID string, underdogBonus *domain.MatchUnderdogBonus) (domain.MatchResult, error) {
 			if poolID != "pool-id" || recordedBy != "admin-id" {
 				t.Fatalf("SaveMatchResultWithPointEvents pool/recordedBy = %q/%q", poolID, recordedBy)
 			}
 			if standingGroupID != "prediction-group-stage-pending-general" {
 				t.Fatalf("SaveMatchResultWithPointEvents standing group = %q", standingGroupID)
+			}
+			if underdogBonus != nil {
+				t.Fatalf("SaveMatchResultWithPointEvents underdog bonus = %#v, want nil", underdogBonus)
 			}
 			savedResult = result
 			savedEvents = events
@@ -541,7 +777,7 @@ func TestScoreMatchPredictionsSupportsOutcomeOnlyAndCumulativeMode(t *testing.T)
 			UserID:  "user-wrong",
 			Outcome: domain.MatchOutcomeDraw,
 		},
-	}, domain.MatchResult{PoolID: "pool-id", MatchID: "match-id", HomeScore: 2, AwayScore: 1}, domain.DefaultScoringRules(), now)
+	}, domain.MatchResult{PoolID: "pool-id", MatchID: "match-id", HomeScore: 2, AwayScore: 1}, domain.DefaultScoringRules(), nil, now)
 
 	if len(events) != 3 {
 		t.Fatalf("scoreMatchPredictions events = %#v, want exact, cumulative result and outcome result", events)
@@ -554,6 +790,61 @@ func TestScoreMatchPredictionsSupportsOutcomeOnlyAndCumulativeMode(t *testing.T)
 	}
 	if events[2].PredictionID != "prediction-outcome" || events[2].RuleCode != domain.ScoringRuleMatchResult {
 		t.Fatalf("third event = %#v, want outcome-only match result", events[2])
+	}
+}
+
+func TestScoreMatchPredictionsAddsUnderdogBonus(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 22, 0, 0, 0, time.UTC)
+	pool := domain.Pool{
+		ID:                     "pool-id",
+		MatchResultScoringMode: domain.MatchResultScoringModeExclusive,
+	}
+	rules := []domain.ScoringRule{
+		{Code: domain.ScoringRuleExactScore, Points: 5, Enabled: true},
+		{Code: domain.ScoringRuleMatchResult, Points: 3, Enabled: true},
+		{Code: domain.ScoringRuleUnderdogBonus, Points: 2, Enabled: true},
+	}
+	events := scoreMatchPredictions(pool, []domain.Prediction{
+		{
+			ID:        "prediction-exact",
+			UserID:    "user-exact",
+			HasScore:  true,
+			HomeScore: 0,
+			AwayScore: 1,
+			Outcome:   domain.MatchOutcomeAway,
+		},
+		{
+			ID:      "prediction-outcome",
+			UserID:  "user-outcome",
+			Outcome: domain.MatchOutcomeAway,
+		},
+		{
+			ID:      "prediction-favorite",
+			UserID:  "user-favorite",
+			Outcome: domain.MatchOutcomeHome,
+		},
+	}, domain.MatchResult{PoolID: "pool-id", MatchID: "match-id", HomeScore: 0, AwayScore: 1}, rules, &domain.MatchUnderdogBonus{
+		PoolID:  "pool-id",
+		MatchID: "match-id",
+		Enabled: true,
+		Outcome: domain.MatchOutcomeAway,
+		Source:  "manual",
+	}, now)
+
+	if len(events) != 4 {
+		t.Fatalf("scoreMatchPredictions events = %#v, want exact, two underdog bonuses and outcome result", events)
+	}
+	if events[0].PredictionID != "prediction-exact" || events[0].RuleCode != domain.ScoringRuleExactScore {
+		t.Fatalf("first event = %#v, want exact score", events[0])
+	}
+	if events[1].PredictionID != "prediction-exact" || events[1].RuleCode != domain.ScoringRuleUnderdogBonus || events[1].Points != 2 {
+		t.Fatalf("second event = %#v, want underdog bonus for exact prediction", events[1])
+	}
+	if events[2].PredictionID != "prediction-outcome" || events[2].RuleCode != domain.ScoringRuleMatchResult {
+		t.Fatalf("third event = %#v, want match result for outcome prediction", events[2])
+	}
+	if events[3].PredictionID != "prediction-outcome" || events[3].RuleCode != domain.ScoringRuleUnderdogBonus || events[3].Explanation != "Bonus sorpresa: visitante" {
+		t.Fatalf("fourth event = %#v, want underdog bonus for outcome prediction", events[3])
 	}
 }
 
@@ -633,7 +924,7 @@ func TestPredictionServiceSaveMatchResultCalculatesStandingPointEvents(t *testin
 				{PoolID: "pool-id", MatchID: "match-2", HomeScore: 1, AwayScore: 1, ResultStatus: "final", RecordedAt: now.Add(-24 * time.Hour)},
 			}, nil
 		},
-		saveResult: func(_ context.Context, _ string, result domain.MatchResult, _ string, events []domain.PointEvent, standingGroupID string) (domain.MatchResult, error) {
+		saveResult: func(_ context.Context, _ string, result domain.MatchResult, _ string, events []domain.PointEvent, standingGroupID string, _ *domain.MatchUnderdogBonus) (domain.MatchResult, error) {
 			savedEvents = events
 			savedStandingGroupID = standingGroupID
 			return result, nil
@@ -717,7 +1008,7 @@ func TestPredictionServiceSaveMatchResultSkipsStandingPointEventsWhenTieIsUnreso
 		matchResults: func(context.Context, string) ([]domain.MatchResult, error) {
 			return []domain.MatchResult{}, nil
 		},
-		saveResult: func(_ context.Context, _ string, result domain.MatchResult, _ string, events []domain.PointEvent, _ string) (domain.MatchResult, error) {
+		saveResult: func(_ context.Context, _ string, result domain.MatchResult, _ string, events []domain.PointEvent, _ string, _ *domain.MatchUnderdogBonus) (domain.MatchResult, error) {
 			savedEvents = events
 			return result, nil
 		},
@@ -880,7 +1171,7 @@ func TestPredictionServiceSaveMatchResultErrors(t *testing.T) {
 				listByMatch: func(context.Context, string, string) ([]domain.Prediction, error) {
 					return []domain.Prediction{}, nil
 				},
-				saveResult: func(context.Context, string, domain.MatchResult, string, []domain.PointEvent, string) (domain.MatchResult, error) {
+				saveResult: func(context.Context, string, domain.MatchResult, string, []domain.PointEvent, string, *domain.MatchUnderdogBonus) (domain.MatchResult, error) {
 					return domain.MatchResult{}, repositoryErr
 				},
 			},

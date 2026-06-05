@@ -138,6 +138,120 @@ func TestPredictionRepositoryUpsertAndListByPoolUser(t *testing.T) {
 	}
 }
 
+func TestPredictionRepositoryUpsertAndListMatchUnderdogBonuses(t *testing.T) {
+	repository := NewPredictionRepository()
+	createdAt := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	updatedAt := createdAt.Add(time.Hour)
+	homeProbability := 70.5
+	drawProbability := 20.0
+	awayProbability := 9.5
+
+	created, err := repository.UpsertMatchUnderdogBonus(context.Background(), domain.MatchUnderdogBonus{
+		PoolID:          " pool-id ",
+		MatchID:         " fifa-world-cup-2026-match-002 ",
+		Enabled:         true,
+		Outcome:         domain.MatchOutcomeAway,
+		Source:          " manual ",
+		HomeProbability: &homeProbability,
+		DrawProbability: &drawProbability,
+		AwayProbability: &awayProbability,
+		CreatedAt:       createdAt,
+		UpdatedAt:       createdAt,
+	})
+	if err != nil {
+		t.Fatalf("UpsertMatchUnderdogBonus create returned error: %v", err)
+	}
+	if created.ID == "" || created.PoolID != "pool-id" || created.MatchID != "fifa-world-cup-2026-match-002" || created.Source != "manual" {
+		t.Fatalf("UpsertMatchUnderdogBonus create returned unexpected bonus: %#v", created)
+	}
+	if created.HomeProbability == nil || created.DrawProbability == nil || created.AwayProbability == nil ||
+		*created.HomeProbability != homeProbability ||
+		*created.DrawProbability != drawProbability ||
+		*created.AwayProbability != awayProbability {
+		t.Fatalf("UpsertMatchUnderdogBonus create probabilities = %#v", created)
+	}
+
+	*created.HomeProbability = 1
+	listedAfterMutation, err := repository.ListMatchUnderdogBonuses(context.Background(), " pool-id ")
+	if err != nil {
+		t.Fatalf("ListMatchUnderdogBonuses after mutation returned error: %v", err)
+	}
+	if len(listedAfterMutation) != 1 || listedAfterMutation[0].HomeProbability == nil || *listedAfterMutation[0].HomeProbability != homeProbability {
+		t.Fatalf("ListMatchUnderdogBonuses should return clones, got %#v", listedAfterMutation)
+	}
+
+	updated, err := repository.UpsertMatchUnderdogBonus(context.Background(), domain.MatchUnderdogBonus{
+		PoolID:    " pool-id ",
+		MatchID:   " fifa-world-cup-2026-match-002 ",
+		Enabled:   false,
+		CreatedAt: updatedAt,
+		UpdatedAt: updatedAt,
+	})
+	if err != nil {
+		t.Fatalf("UpsertMatchUnderdogBonus update returned error: %v", err)
+	}
+	if updated.ID != created.ID || !updated.CreatedAt.Equal(createdAt) || !updated.UpdatedAt.Equal(updatedAt) || updated.Enabled || updated.Outcome != "" {
+		t.Fatalf("UpsertMatchUnderdogBonus update should preserve identity and disable bonus, got %#v", updated)
+	}
+
+	_, err = repository.UpsertMatchUnderdogBonus(context.Background(), domain.MatchUnderdogBonus{
+		PoolID:    "other-pool",
+		MatchID:   "fifa-world-cup-2026-match-001",
+		Enabled:   true,
+		Outcome:   domain.MatchOutcomeHome,
+		CreatedAt: createdAt,
+		UpdatedAt: createdAt,
+	})
+	if err != nil {
+		t.Fatalf("UpsertMatchUnderdogBonus other pool returned error: %v", err)
+	}
+
+	bonuses, err := repository.ListMatchUnderdogBonuses(context.Background(), " pool-id ")
+	if err != nil {
+		t.Fatalf("ListMatchUnderdogBonuses returned error: %v", err)
+	}
+	if len(bonuses) != 1 || bonuses[0].ID != created.ID || bonuses[0].Enabled || bonuses[0].HomeProbability != nil {
+		t.Fatalf("ListMatchUnderdogBonuses returned unexpected bonuses: %#v", bonuses)
+	}
+}
+
+func TestPredictionRepositoryLocksMatchUnderdogBonusWithResult(t *testing.T) {
+	repository := NewPredictionRepository()
+	now := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	lockedAt := now.Add(time.Hour)
+	_, err := repository.UpsertMatchUnderdogBonus(context.Background(), domain.MatchUnderdogBonus{
+		PoolID:    "pool-id",
+		MatchID:   "fifa-world-cup-2026-match-001",
+		Enabled:   true,
+		Outcome:   domain.MatchOutcomeAway,
+		Source:    "manual",
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("UpsertMatchUnderdogBonus returned error: %v", err)
+	}
+
+	_, err = repository.SaveMatchResultWithPointEvents(context.Background(), " pool-id ", domain.MatchResult{
+		MatchID:      " fifa-world-cup-2026-match-001 ",
+		HomeScore:    0,
+		AwayScore:    1,
+		ResultStatus: "final",
+		RecordedAt:   lockedAt,
+	}, "admin-id", nil, "", &domain.MatchUnderdogBonus{LockedAt: &lockedAt})
+	if err != nil {
+		t.Fatalf("SaveMatchResultWithPointEvents returned error: %v", err)
+	}
+
+	bonuses, err := repository.ListMatchUnderdogBonuses(context.Background(), "pool-id")
+	if err != nil {
+		t.Fatalf("ListMatchUnderdogBonuses returned error: %v", err)
+	}
+	if len(bonuses) != 1 || bonuses[0].LockedAt == nil || !bonuses[0].LockedAt.Equal(lockedAt) || !bonuses[0].UpdatedAt.Equal(lockedAt) {
+		t.Fatalf("SaveMatchResultWithPointEvents should lock underdog bonus, got %#v", bonuses)
+	}
+}
+
 func TestPredictionRepositoryHasPoolPredictionActivity(t *testing.T) {
 	now := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
 	tests := []struct {
@@ -186,7 +300,7 @@ func TestPredictionRepositoryHasPoolPredictionActivity(t *testing.T) {
 					AwayScore:    0,
 					ResultStatus: "final",
 					RecordedAt:   now,
-				}, "admin-id", nil, "")
+				}, "admin-id", nil, "", nil)
 				return err
 			},
 			want: true,
@@ -255,8 +369,17 @@ func TestPredictionRepositoryUpsertAndListErrors(t *testing.T) {
 	if _, err := repository.ListMatchResultAuditLogs(ctx, "pool-id", "match-id"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ListMatchResultAuditLogs context error = %v", err)
 	}
+	if _, err := repository.ListMatchUnderdogBonuses(ctx, "pool-id"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ListMatchUnderdogBonuses context error = %v", err)
+	}
+	if _, err := repository.UpsertMatchUnderdogBonus(ctx, domain.MatchUnderdogBonus{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("UpsertMatchUnderdogBonus context error = %v", err)
+	}
 	if _, err := repository.EnsurePredictionSnapshot(ctx, "pool-id", "match-id", time.Now(), time.Now(), "checksum", nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("EnsurePredictionSnapshot context error = %v", err)
+	}
+	if _, err := repository.UpsertMatchUnderdogBonus(context.Background(), domain.MatchUnderdogBonus{PoolID: "pool-id", MatchID: "match-id", Enabled: true}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("UpsertMatchUnderdogBonus invalid error = %v", err)
 	}
 
 	previousReader := randomReader
@@ -341,7 +464,7 @@ func TestPredictionRepositorySaveMatchResultWithPointEvents(t *testing.T) {
 		RecordedAt:   now,
 	}, "admin-id", []domain.PointEvent{
 		{PoolID: "pool-id", UserID: "user-id", PredictionID: prediction.ID, RuleCode: domain.ScoringRuleExactScore, Points: 5, Explanation: "Marcador exacto", CreatedAt: now},
-	}, "")
+	}, "", nil)
 	if err != nil {
 		t.Fatalf("SaveMatchResultWithPointEvents returned error: %v", err)
 	}
@@ -355,7 +478,7 @@ func TestPredictionRepositorySaveMatchResultWithPointEvents(t *testing.T) {
 		AwayScore:    3,
 		ResultStatus: "final",
 		RecordedAt:   now,
-	}, "admin-id", nil, "")
+	}, "admin-id", nil, "", nil)
 	if err != nil {
 		t.Fatalf("SaveMatchResultWithPointEvents other pool returned error: %v", err)
 	}
@@ -408,7 +531,7 @@ func TestPredictionRepositorySaveMatchResultWithPointEvents(t *testing.T) {
 		AwayScore:    0,
 		ResultStatus: "final",
 		RecordedAt:   now.Add(time.Hour),
-	}, "admin-id", nil, "")
+	}, "admin-id", nil, "", nil)
 	if err != nil {
 		t.Fatalf("SaveMatchResultWithPointEvents update returned error: %v", err)
 	}
@@ -524,7 +647,7 @@ func TestPredictionRepositorySaveMatchResultWithPointEventsReplacesStandingEvent
 		RecordedAt:   now,
 	}, "admin-id", []domain.PointEvent{
 		{PoolID: "pool-id", UserID: "user-a", StandingPredictionID: standingA.ID, RuleCode: domain.ScoringRuleGroupPositionExact, Points: 4, Explanation: "nuevo", CreatedAt: now},
-	}, "group-a")
+	}, "group-a", nil)
 	if err != nil {
 		t.Fatalf("SaveMatchResultWithPointEvents returned error: %v", err)
 	}
@@ -543,10 +666,10 @@ func TestPredictionRepositorySaveMatchResultWithPointEventsErrors(t *testing.T) 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if _, err := repository.SaveMatchResultWithPointEvents(ctx, "pool-id", domain.MatchResult{MatchID: "match-id"}, "admin-id", nil, ""); !errors.Is(err, context.Canceled) {
+	if _, err := repository.SaveMatchResultWithPointEvents(ctx, "pool-id", domain.MatchResult{MatchID: "match-id"}, "admin-id", nil, "", nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("SaveMatchResultWithPointEvents context error = %v", err)
 	}
-	if _, err := repository.SaveMatchResultWithPointEvents(context.Background(), "", domain.MatchResult{MatchID: "match-id"}, "admin-id", nil, ""); !errors.Is(err, domain.ErrInvalidInput) {
+	if _, err := repository.SaveMatchResultWithPointEvents(context.Background(), "", domain.MatchResult{MatchID: "match-id"}, "admin-id", nil, "", nil); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("SaveMatchResultWithPointEvents invalid pool error = %v", err)
 	}
 }

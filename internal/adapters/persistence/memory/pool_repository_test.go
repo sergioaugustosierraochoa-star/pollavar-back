@@ -175,7 +175,12 @@ func TestPoolRepositoryScoringRules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListScoringRules returned error: %v", err)
 	}
-	if len(rules) != 3 || rules[0].Code != domain.ScoringRuleExactScore || rules[1].Code != domain.ScoringRuleMatchResult || rules[2].Code != domain.ScoringRuleGroupPositionExact {
+	if len(rules) != 4 ||
+		rules[0].Code != domain.ScoringRuleExactScore ||
+		rules[1].Code != domain.ScoringRuleMatchResult ||
+		rules[2].Code != domain.ScoringRuleGroupPositionExact ||
+		rules[3].Code != domain.ScoringRuleUnderdogBonus ||
+		rules[3].Enabled {
 		t.Fatalf("ListScoringRules returned unexpected rules: %#v", rules)
 	}
 

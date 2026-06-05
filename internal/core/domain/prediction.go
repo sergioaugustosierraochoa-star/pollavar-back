@@ -175,3 +175,18 @@ type PredictionSnapshotEntry struct {
 	PredictedAt     *time.Time
 	UpdatedAt       *time.Time
 }
+
+type MatchUnderdogBonus struct {
+	ID              string
+	PoolID          string
+	MatchID         string
+	Enabled         bool
+	Outcome         MatchOutcome
+	Source          string
+	HomeProbability *float64
+	DrawProbability *float64
+	AwayProbability *float64
+	LockedAt        *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}

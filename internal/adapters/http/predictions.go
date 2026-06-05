@@ -25,6 +25,14 @@ type saveStandingPredictionRequest struct {
 	TeamIDs []string `json:"team_ids"`
 }
 
+type saveMatchUnderdogBonusRequest struct {
+	Enabled         bool     `json:"enabled"`
+	Outcome         string   `json:"outcome"`
+	HomeProbability *float64 `json:"home_probability"`
+	DrawProbability *float64 `json:"draw_probability"`
+	AwayProbability *float64 `json:"away_probability"`
+}
+
 func (a *API) savePrediction(w http.ResponseWriter, req *http.Request) {
 	user, ok := a.authenticatedUser(w, req)
 	if !ok {
@@ -176,6 +184,55 @@ func (a *API) listMatchResultAuditLogs(w http.ResponseWriter, req *http.Request)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"data": mapMatchResultAuditLogs(logs),
+	})
+}
+
+func (a *API) listMatchUnderdogBonuses(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	bonuses, err := a.predictions.ListMatchUnderdogBonuses(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapMatchUnderdogBonuses(bonuses),
+	})
+}
+
+func (a *API) saveMatchUnderdogBonus(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload saveMatchUnderdogBonusRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	bonus, err := a.predictions.SaveMatchUnderdogBonus(req.Context(), ports.SaveMatchUnderdogBonusInput{
+		PoolID:          req.PathValue("id"),
+		UserID:          user.ID,
+		MatchID:         req.PathValue("match_id"),
+		Enabled:         payload.Enabled,
+		Outcome:         payload.Outcome,
+		HomeProbability: payload.HomeProbability,
+		DrawProbability: payload.DrawProbability,
+		AwayProbability: payload.AwayProbability,
+	})
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapMatchUnderdogBonus(bonus),
 	})
 }
 
