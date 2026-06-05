@@ -55,6 +55,9 @@ func TestTournamentRepositoryGetBySlug(t *testing.T) {
 	if tournament.ID != "fifa-world-cup-2026" || len(tournament.Groups) != 12 {
 		t.Fatalf("GetBySlug returned unexpected tournament: %#v", tournament)
 	}
+	if tournament.ThemeTemplate.PrimaryColor != "#007A3D" || tournament.ThemeTemplate.AccentColor != "#C8A45D" {
+		t.Fatalf("GetBySlug returned unexpected theme template: %#v", tournament.ThemeTemplate)
+	}
 	if len(tournament.Matches) != 72 {
 		t.Fatalf("len(tournament.Matches) = %d, want 72", len(tournament.Matches))
 	}

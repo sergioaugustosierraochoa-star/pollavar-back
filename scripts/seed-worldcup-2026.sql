@@ -1,13 +1,39 @@
-INSERT INTO tournaments (name, slug, sport, format_code, starts_at, ends_at)
+INSERT INTO tournaments (
+    name,
+    slug,
+    sport,
+    format_code,
+    starts_at,
+    ends_at,
+    theme_logo_url,
+    theme_banner_url,
+    theme_mascot_url,
+    theme_primary_color,
+    theme_secondary_color,
+    theme_accent_color
+)
 VALUES (
     'FIFA World Cup 2026',
     'fifa-world-cup-2026',
     'football',
     'groups_plus_knockout_48_12x4_best8_thirds',
     '2026-06-11 00:00:00+00',
-    '2026-07-19 23:59:59+00'
+    '2026-07-19 23:59:59+00',
+    '',
+    '',
+    '',
+    '#007A3D',
+    '#111827',
+    '#C8A45D'
 )
-ON CONFLICT (slug) DO NOTHING;
+ON CONFLICT (slug) DO UPDATE SET
+    theme_logo_url = EXCLUDED.theme_logo_url,
+    theme_banner_url = EXCLUDED.theme_banner_url,
+    theme_mascot_url = EXCLUDED.theme_mascot_url,
+    theme_primary_color = EXCLUDED.theme_primary_color,
+    theme_secondary_color = EXCLUDED.theme_secondary_color,
+    theme_accent_color = EXCLUDED.theme_accent_color,
+    updated_at = now();
 
 WITH tournament AS (
     SELECT id FROM tournaments WHERE slug = 'fifa-world-cup-2026'

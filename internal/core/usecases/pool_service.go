@@ -91,7 +91,7 @@ func (s PoolService) CreatePool(ctx context.Context, input ports.CreatePoolInput
 			UpdatedAt:                   now,
 			ScoringRules:                domain.DefaultScoringRules(),
 		}
-		theme, err := buildPoolTheme(input.Theme, name, now)
+		theme, err := buildPoolTheme(poolThemeInputWithTemplate(input.Theme, tournament.ThemeTemplate), name, now)
 		if err != nil {
 			return domain.Pool{}, err
 		}
@@ -115,6 +115,41 @@ func (s PoolService) CreatePool(ctx context.Context, input ports.CreatePoolInput
 	}
 
 	return domain.Pool{}, domain.ErrPoolInviteCodeAlreadyExists
+}
+
+func (s PoolService) UpdatePoolTheme(ctx context.Context, input ports.UpdatePoolThemeInput) (domain.Pool, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	if poolID == "" || userID == "" {
+		return domain.Pool{}, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return domain.Pool{}, err
+	}
+	if !pool.CanManageTheme() {
+		return domain.Pool{}, domain.ErrForbidden
+	}
+
+	now := s.now().UTC()
+	theme, err := buildPoolTheme(input.Theme, pool.Name, now)
+	if err != nil {
+		return domain.Pool{}, err
+	}
+	theme.ID = pool.Theme.ID
+	theme.PoolID = pool.ID
+	theme.CreatedAt = pool.Theme.CreatedAt
+	if theme.CreatedAt.IsZero() {
+		theme.CreatedAt = now
+	}
+	theme.UpdatedAt = now
+
+	if err := s.pools.UpdateTheme(ctx, pool.ID, theme); err != nil {
+		return domain.Pool{}, err
+	}
+
+	return s.pools.GetByIDForUser(ctx, pool.ID, userID)
 }
 
 func (s PoolService) ListUserPools(ctx context.Context, userID string) ([]domain.Pool, error) {
@@ -668,6 +703,17 @@ func buildPoolTheme(input ports.PoolThemeInput, poolName string, now time.Time) 
 	return theme, nil
 }
 
+func poolThemeInputWithTemplate(input ports.PoolThemeInput, template domain.TournamentTheme) ports.PoolThemeInput {
+	input.LogoURL = defaultString(strings.TrimSpace(input.LogoURL), strings.TrimSpace(template.LogoURL))
+	input.BannerURL = defaultString(strings.TrimSpace(input.BannerURL), strings.TrimSpace(template.BannerURL))
+	input.MascotURL = defaultString(strings.TrimSpace(input.MascotURL), strings.TrimSpace(template.MascotURL))
+	input.PrimaryColor = defaultString(strings.TrimSpace(input.PrimaryColor), strings.TrimSpace(template.PrimaryColor))
+	input.SecondaryColor = defaultString(strings.TrimSpace(input.SecondaryColor), strings.TrimSpace(template.SecondaryColor))
+	input.AccentColor = defaultString(strings.TrimSpace(input.AccentColor), strings.TrimSpace(template.AccentColor))
+
+	return input
+}
+
 func normalizeThemeColor(value string, fallback string) string {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
@@ -707,6 +753,14 @@ func isValidThemeAssetURL(value string) bool {
 	}
 
 	return (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != ""
+}
+
+func defaultString(value string, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+
+	return value
 }
 
 func newInviteCode() (string, error) {

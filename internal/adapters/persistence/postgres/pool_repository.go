@@ -180,6 +180,37 @@ func (r PoolRepository) UpdatePredictionSettings(ctx context.Context, poolID str
 	return nil
 }
 
+func (r PoolRepository) UpdateTheme(ctx context.Context, poolID string, theme domain.PoolTheme) error {
+	normalizedTheme := normalizedPoolTheme(domain.Pool{
+		ID:        strings.TrimSpace(poolID),
+		Name:      theme.DisplayName,
+		CreatedAt: theme.CreatedAt,
+		UpdatedAt: theme.UpdatedAt,
+		Theme:     theme,
+	})
+	var updatedID string
+	err := r.db.QueryRow(ctx, updateThemeQuery,
+		strings.TrimSpace(poolID),
+		normalizedTheme.DisplayName,
+		nullableString(normalizedTheme.LogoURL),
+		nullableString(normalizedTheme.BannerURL),
+		nullableString(normalizedTheme.MascotURL),
+		normalizedTheme.PrimaryColor,
+		normalizedTheme.SecondaryColor,
+		normalizedTheme.AccentColor,
+		normalizedTheme.CreatedAt,
+		normalizedTheme.UpdatedAt,
+	).Scan(&updatedID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrPoolNotFound
+		}
+		return err
+	}
+
+	return nil
+}
+
 func (r PoolRepository) ListPrizeRules(ctx context.Context, poolID string) ([]domain.PrizeRule, error) {
 	rows, err := r.db.Query(ctx, listPrizeRulesQuery, strings.TrimSpace(poolID))
 	if err != nil {
@@ -691,6 +722,48 @@ SET
     updated_at = $4
 WHERE id = $1
 RETURNING id::text
+`
+
+const updateThemeQuery = `
+WITH target_pool AS (
+    SELECT id
+    FROM pools
+    WHERE id = $1
+),
+upserted_theme AS (
+    INSERT INTO pool_themes (
+        pool_id,
+        display_name,
+        logo_url,
+        banner_url,
+        mascot_url,
+        primary_color,
+        secondary_color,
+        accent_color,
+        created_at,
+        updated_at
+    )
+    SELECT id, $2, $3, $4, $5, $6, $7, $8, $9, $10
+    FROM target_pool
+    ON CONFLICT (pool_id) DO UPDATE SET
+        display_name = EXCLUDED.display_name,
+        logo_url = EXCLUDED.logo_url,
+        banner_url = EXCLUDED.banner_url,
+        mascot_url = EXCLUDED.mascot_url,
+        primary_color = EXCLUDED.primary_color,
+        secondary_color = EXCLUDED.secondary_color,
+        accent_color = EXCLUDED.accent_color,
+        updated_at = EXCLUDED.updated_at
+    RETURNING pool_id::text
+),
+updated_pool AS (
+    UPDATE pools p
+    SET updated_at = $10
+    FROM upserted_theme ut
+    WHERE p.id = ut.pool_id
+)
+SELECT pool_id
+FROM upserted_theme
 `
 
 const listPrizeRulesQuery = `

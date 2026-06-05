@@ -6,6 +6,15 @@ CREATE TABLE tournaments (
     format_code TEXT NOT NULL,
     starts_at TIMESTAMPTZ,
     ends_at TIMESTAMPTZ,
+    theme_logo_url TEXT,
+    theme_banner_url TEXT,
+    theme_mascot_url TEXT,
+    theme_primary_color TEXT NOT NULL DEFAULT '#0F766E',
+    theme_secondary_color TEXT NOT NULL DEFAULT '#111827',
+    theme_accent_color TEXT NOT NULL DEFAULT '#F59E0B',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (theme_primary_color ~ '^#[0-9A-Fa-f]{3}([0-9A-Fa-f]{3})?$'),
+    CHECK (theme_secondary_color ~ '^#[0-9A-Fa-f]{3}([0-9A-Fa-f]{3})?$'),
+    CHECK (theme_accent_color ~ '^#[0-9A-Fa-f]{3}([0-9A-Fa-f]{3})?$')
 );

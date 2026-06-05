@@ -69,6 +69,7 @@ type poolUseCaseStub struct {
 	listScoring    func(context.Context, string, string) ([]domain.ScoringRule, error)
 	updateScoring  func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error)
 	updateSettings func(context.Context, ports.UpdatePredictionSettingsInput) (domain.Pool, error)
+	updateTheme    func(context.Context, ports.UpdatePoolThemeInput) (domain.Pool, error)
 	listPrizes     func(context.Context, string, string) ([]domain.PrizeRule, error)
 	updatePrizes   func(context.Context, ports.UpdatePrizeRulesInput) ([]domain.PrizeRule, error)
 	prizePreview   func(context.Context, string, string) (domain.PrizePreview, error)
@@ -123,6 +124,13 @@ func (s poolUseCaseStub) UpdatePoolPredictionSettings(ctx context.Context, input
 		return domain.Pool{}, errors.New("unexpected update prediction settings")
 	}
 	return s.updateSettings(ctx, input)
+}
+
+func (s poolUseCaseStub) UpdatePoolTheme(ctx context.Context, input ports.UpdatePoolThemeInput) (domain.Pool, error) {
+	if s.updateTheme == nil {
+		return domain.Pool{}, errors.New("unexpected update pool theme")
+	}
+	return s.updateTheme(ctx, input)
 }
 
 func (s poolUseCaseStub) ListPoolPrizeRules(ctx context.Context, poolID string, userID string) ([]domain.PrizeRule, error) {
@@ -273,6 +281,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var listScoringUserID string
 	var updateScoringInput ports.UpdateScoringRulesInput
 	var updatePredictionSettingsInput ports.UpdatePredictionSettingsInput
+	var updateThemeInput ports.UpdatePoolThemeInput
 	var listPrizesPoolID string
 	var listPrizesUserID string
 	var updatePrizesInput ports.UpdatePrizeRulesInput
@@ -362,6 +371,18 @@ func TestAPISuccessRoutes(t *testing.T) {
 			pool := testPool(now)
 			pool.PredictionMode = domain.PredictionModeOutcome
 			pool.MatchResultScoringMode = domain.MatchResultScoringModeCumulative
+			return pool, nil
+		},
+		updateTheme: func(_ context.Context, input ports.UpdatePoolThemeInput) (domain.Pool, error) {
+			updateThemeInput = input
+			pool := testPool(now)
+			pool.Theme.DisplayName = input.Theme.DisplayName
+			pool.Theme.LogoURL = input.Theme.LogoURL
+			pool.Theme.BannerURL = input.Theme.BannerURL
+			pool.Theme.MascotURL = input.Theme.MascotURL
+			pool.Theme.PrimaryColor = input.Theme.PrimaryColor
+			pool.Theme.SecondaryColor = input.Theme.SecondaryColor
+			pool.Theme.AccentColor = input.Theme.AccentColor
 			return pool, nil
 		},
 		listPrizes: func(_ context.Context, poolID string, userID string) ([]domain.PrizeRule, error) {
@@ -470,6 +491,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/scoring-rules", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/scoring-rules", `{"rules":[{"code":"exact_score","points":7,"enabled":true},{"code":"match_result","points":2,"enabled":false}]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/prediction-settings", `{"prediction_mode":"outcome","match_result_scoring_mode":"cumulative"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/theme", `{"display_name":"Mundialistas","logo_url":"https://cdn.example.com/logo.png","banner_url":"/assets/banner.png","mascot_url":"","primary_color":"#007A3D","secondary_color":"#101828","accent_color":"#C8A45D"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertCSVStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot.csv", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -525,6 +547,16 @@ func TestAPISuccessRoutes(t *testing.T) {
 		updatePredictionSettingsInput.PredictionMode != "outcome" ||
 		updatePredictionSettingsInput.MatchResultScoringMode != "cumulative" {
 		t.Fatalf("update prediction settings input not forwarded: %#v", updatePredictionSettingsInput)
+	}
+	if updateThemeInput.PoolID != "pool-id" ||
+		updateThemeInput.UserID != "user-id" ||
+		updateThemeInput.Theme.DisplayName != "Mundialistas" ||
+		updateThemeInput.Theme.LogoURL != "https://cdn.example.com/logo.png" ||
+		updateThemeInput.Theme.BannerURL != "/assets/banner.png" ||
+		updateThemeInput.Theme.PrimaryColor != "#007A3D" ||
+		updateThemeInput.Theme.SecondaryColor != "#101828" ||
+		updateThemeInput.Theme.AccentColor != "#C8A45D" {
+		t.Fatalf("update theme input not forwarded: %#v", updateThemeInput)
 	}
 	if listPrizesPoolID != "pool-id" || listPrizesUserID != "user-id" {
 		t.Fatalf("list prize rules input = %q/%q, want pool-id/user-id", listPrizesPoolID, listPrizesUserID)

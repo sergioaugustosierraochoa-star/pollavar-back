@@ -19,6 +19,7 @@ type poolRepositoryStub struct {
 	listScoring    func(context.Context, string) ([]domain.ScoringRule, error)
 	replaceScoring func(context.Context, string, []domain.ScoringRule) ([]domain.ScoringRule, error)
 	updateSettings func(context.Context, string, domain.PredictionMode, domain.MatchResultScoringMode, time.Time) error
+	updateTheme    func(context.Context, string, domain.PoolTheme) error
 	listPrizes     func(context.Context, string) ([]domain.PrizeRule, error)
 	replacePrizes  func(context.Context, string, []domain.PrizeRule) ([]domain.PrizeRule, error)
 	listPayments   func(context.Context, string) ([]domain.Payment, error)
@@ -65,6 +66,10 @@ func (s poolRepositoryStub) ReplaceScoringRules(ctx context.Context, poolID stri
 
 func (s poolRepositoryStub) UpdatePredictionSettings(ctx context.Context, poolID string, predictionMode domain.PredictionMode, matchResultScoringMode domain.MatchResultScoringMode, updatedAt time.Time) error {
 	return s.updateSettings(ctx, poolID, predictionMode, matchResultScoringMode, updatedAt)
+}
+
+func (s poolRepositoryStub) UpdateTheme(ctx context.Context, poolID string, theme domain.PoolTheme) error {
+	return s.updateTheme(ctx, poolID, theme)
 }
 
 func (s poolRepositoryStub) ListPrizeRules(ctx context.Context, poolID string) ([]domain.PrizeRule, error) {
@@ -206,6 +211,58 @@ func TestPoolServiceCreatePoolUsesProvidedCurrencyAndCollector(t *testing.T) {
 	}
 	if pool.Theme.DisplayName != "Pool" || pool.Theme.PrimaryColor != "#0F766E" || pool.Theme.AccentColor != "#F59E0B" {
 		t.Fatalf("CreatePool returned unexpected default theme: %#v", pool.Theme)
+	}
+}
+
+func TestPoolServiceCreatePoolInheritsTournamentThemeTemplate(t *testing.T) {
+	var createdPool domain.Pool
+	service := NewPoolService(poolRepositoryStub{
+		create: func(_ context.Context, pool domain.Pool, participant domain.PoolParticipant) (domain.Pool, error) {
+			createdPool = pool
+			pool.ID = "pool-id"
+			pool.Theme.ID = "theme-id"
+			pool.Theme.PoolID = pool.ID
+			pool.Participants = []domain.PoolParticipant{participant}
+			return pool, nil
+		},
+	}, tournamentRepositoryStub{
+		get: func(context.Context, string) (domain.Tournament, error) {
+			return domain.Tournament{
+				ID: "tournament-id",
+				ThemeTemplate: domain.TournamentTheme{
+					LogoURL:        "https://cdn.example.com/world-cup-logo.png",
+					BannerURL:      "/assets/world-cup-banner.png",
+					MascotURL:      "https://cdn.example.com/mascot.png",
+					PrimaryColor:   "#007A3D",
+					SecondaryColor: "#101828",
+					AccentColor:    "#C8A45D",
+				},
+			}, nil
+		},
+	})
+	service.inviteCode = func() (string, error) { return "abc123", nil }
+
+	pool, err := service.CreatePool(context.Background(), ports.CreatePoolInput{
+		TournamentSlug:             "fifa-world-cup-2026",
+		Name:                       "Oficina",
+		EntryFeeCents:              0,
+		PredictionCloseHoursBefore: 6,
+		CreatedByUserID:            "user-id",
+	})
+	if err != nil {
+		t.Fatalf("CreatePool returned error: %v", err)
+	}
+
+	if pool.Theme.DisplayName != "Oficina" || createdPool.Theme.DisplayName != "Oficina" {
+		t.Fatalf("CreatePool should keep pool name as display name, got %#v", createdPool.Theme)
+	}
+	if createdPool.Theme.LogoURL != "https://cdn.example.com/world-cup-logo.png" ||
+		createdPool.Theme.BannerURL != "/assets/world-cup-banner.png" ||
+		createdPool.Theme.MascotURL != "https://cdn.example.com/mascot.png" ||
+		createdPool.Theme.PrimaryColor != "#007A3D" ||
+		createdPool.Theme.SecondaryColor != "#101828" ||
+		createdPool.Theme.AccentColor != "#C8A45D" {
+		t.Fatalf("CreatePool did not inherit tournament theme template: %#v", createdPool.Theme)
 	}
 }
 
@@ -388,6 +445,160 @@ func TestPoolServiceCreatePoolErrors(t *testing.T) {
 			_, err := tt.service.CreatePool(context.Background(), tt.input)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("CreatePool error = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPoolServiceUpdatePoolTheme(t *testing.T) {
+	now := time.Date(2026, time.June, 5, 10, 0, 0, 0, time.UTC)
+	createdAt := now.Add(-time.Hour)
+	getCalls := 0
+	var updatedTheme domain.PoolTheme
+	service := NewPoolService(poolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "admin-id" {
+				t.Fatalf("UpdatePoolTheme did not trim inputs: %q %q", id, userID)
+			}
+			getCalls++
+			return domain.Pool{
+				ID:              "pool-id",
+				Name:            "Oficina",
+				CurrentUserRole: domain.PoolParticipantRoleAdmin,
+				Theme: domain.PoolTheme{
+					ID:             "theme-id",
+					PoolID:         "pool-id",
+					DisplayName:    "Viejo",
+					PrimaryColor:   "#0F766E",
+					SecondaryColor: "#111827",
+					AccentColor:    "#F59E0B",
+					CreatedAt:      createdAt,
+					UpdatedAt:      createdAt,
+				},
+			}, nil
+		},
+		updateTheme: func(_ context.Context, poolID string, theme domain.PoolTheme) error {
+			if poolID != "pool-id" {
+				t.Fatalf("UpdateTheme poolID = %q, want pool-id", poolID)
+			}
+			updatedTheme = theme
+			return nil
+		},
+	}, tournamentRepositoryStub{})
+	service.now = func() time.Time { return now }
+
+	pool, err := service.UpdatePoolTheme(context.Background(), ports.UpdatePoolThemeInput{
+		PoolID: " pool-id ",
+		UserID: " admin-id ",
+		Theme: ports.PoolThemeInput{
+			DisplayName:    " Mundialistas ",
+			LogoURL:        " https://cdn.example.com/logo.png ",
+			BannerURL:      " /assets/banner.png ",
+			MascotURL:      "",
+			PrimaryColor:   "#007a3d",
+			SecondaryColor: "#101828",
+			AccentColor:    "#c8a45d",
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpdatePoolTheme returned error: %v", err)
+	}
+
+	if updatedTheme.ID != "theme-id" || updatedTheme.PoolID != "pool-id" {
+		t.Fatalf("UpdatePoolTheme did not preserve theme identity: %#v", updatedTheme)
+	}
+	if updatedTheme.DisplayName != "Mundialistas" ||
+		updatedTheme.LogoURL != "https://cdn.example.com/logo.png" ||
+		updatedTheme.BannerURL != "/assets/banner.png" ||
+		updatedTheme.PrimaryColor != "#007A3D" ||
+		updatedTheme.SecondaryColor != "#101828" ||
+		updatedTheme.AccentColor != "#C8A45D" {
+		t.Fatalf("UpdatePoolTheme normalized unexpected theme: %#v", updatedTheme)
+	}
+	if !updatedTheme.CreatedAt.Equal(createdAt) || !updatedTheme.UpdatedAt.Equal(now) {
+		t.Fatalf("UpdatePoolTheme timestamps = %v/%v, want %v/%v", updatedTheme.CreatedAt, updatedTheme.UpdatedAt, createdAt, now)
+	}
+	if getCalls != 2 {
+		t.Fatalf("GetByIDForUser calls = %d, want 2", getCalls)
+	}
+	if pool.ID != "pool-id" {
+		t.Fatalf("UpdatePoolTheme returned unexpected pool: %#v", pool)
+	}
+}
+
+func TestPoolServiceUpdatePoolThemeErrors(t *testing.T) {
+	repositoryErr := errors.New("repository failed")
+	validInput := ports.UpdatePoolThemeInput{
+		PoolID: "pool-id",
+		UserID: "admin-id",
+		Theme:  ports.PoolThemeInput{DisplayName: "Tema"},
+	}
+	tests := []struct {
+		name    string
+		service PoolService
+		input   ports.UpdatePoolThemeInput
+		wantErr error
+	}{
+		{
+			name:    "blank input",
+			service: NewPoolService(poolRepositoryStub{}, tournamentRepositoryStub{}),
+			input:   ports.UpdatePoolThemeInput{},
+			wantErr: domain.ErrUnauthorized,
+		},
+		{
+			name: "repository get",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{}, repositoryErr
+				},
+			}, tournamentRepositoryStub{}),
+			input:   validInput,
+			wantErr: repositoryErr,
+		},
+		{
+			name: "not admin",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleParticipant}, nil
+				},
+			}, tournamentRepositoryStub{}),
+			input:   validInput,
+			wantErr: domain.ErrForbidden,
+		},
+		{
+			name: "invalid theme",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+				},
+			}, tournamentRepositoryStub{}),
+			input: ports.UpdatePoolThemeInput{
+				PoolID: "pool-id",
+				UserID: "admin-id",
+				Theme:  ports.PoolThemeInput{LogoURL: "javascript:alert(1)"},
+			},
+			wantErr: domain.ErrInvalidInput,
+		},
+		{
+			name: "repository update",
+			service: NewPoolService(poolRepositoryStub{
+				get: func(context.Context, string, string) (domain.Pool, error) {
+					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+				},
+				updateTheme: func(context.Context, string, domain.PoolTheme) error {
+					return repositoryErr
+				},
+			}, tournamentRepositoryStub{}),
+			input:   validInput,
+			wantErr: repositoryErr,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.service.UpdatePoolTheme(context.Background(), tt.input)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("UpdatePoolTheme error = %v, want %v", err, tt.wantErr)
 			}
 		})
 	}

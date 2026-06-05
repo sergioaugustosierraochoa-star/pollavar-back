@@ -7,27 +7,38 @@ import (
 )
 
 type tournamentSummaryResponse struct {
-	ID         string    `json:"id"`
-	Name       string    `json:"name"`
-	Slug       string    `json:"slug"`
-	Sport      string    `json:"sport"`
-	FormatCode string    `json:"format_code"`
-	StartsAt   time.Time `json:"starts_at"`
-	EndsAt     time.Time `json:"ends_at"`
-	GroupCount int       `json:"group_count"`
-	TeamCount  int       `json:"team_count"`
+	ID            string                  `json:"id"`
+	Name          string                  `json:"name"`
+	Slug          string                  `json:"slug"`
+	Sport         string                  `json:"sport"`
+	FormatCode    string                  `json:"format_code"`
+	StartsAt      time.Time               `json:"starts_at"`
+	EndsAt        time.Time               `json:"ends_at"`
+	ThemeTemplate tournamentThemeResponse `json:"theme_template"`
+	GroupCount    int                     `json:"group_count"`
+	TeamCount     int                     `json:"team_count"`
 }
 
 type tournamentResponse struct {
-	ID         string          `json:"id"`
-	Name       string          `json:"name"`
-	Slug       string          `json:"slug"`
-	Sport      string          `json:"sport"`
-	FormatCode string          `json:"format_code"`
-	StartsAt   time.Time       `json:"starts_at"`
-	EndsAt     time.Time       `json:"ends_at"`
-	Groups     []groupResponse `json:"groups"`
-	Matches    []matchResponse `json:"matches"`
+	ID            string                  `json:"id"`
+	Name          string                  `json:"name"`
+	Slug          string                  `json:"slug"`
+	Sport         string                  `json:"sport"`
+	FormatCode    string                  `json:"format_code"`
+	StartsAt      time.Time               `json:"starts_at"`
+	EndsAt        time.Time               `json:"ends_at"`
+	ThemeTemplate tournamentThemeResponse `json:"theme_template"`
+	Groups        []groupResponse         `json:"groups"`
+	Matches       []matchResponse         `json:"matches"`
+}
+
+type tournamentThemeResponse struct {
+	LogoURL        string `json:"logo_url"`
+	BannerURL      string `json:"banner_url"`
+	MascotURL      string `json:"mascot_url"`
+	PrimaryColor   string `json:"primary_color"`
+	SecondaryColor string `json:"secondary_color"`
+	AccentColor    string `json:"accent_color"`
 }
 
 type groupResponse struct {
@@ -70,15 +81,16 @@ func mapTournamentSummaries(tournaments []domain.Tournament) []tournamentSummary
 
 func mapTournamentSummary(tournament domain.Tournament) tournamentSummaryResponse {
 	return tournamentSummaryResponse{
-		ID:         tournament.ID,
-		Name:       tournament.Name,
-		Slug:       tournament.Slug,
-		Sport:      tournament.Sport,
-		FormatCode: tournament.FormatCode,
-		StartsAt:   tournament.StartsAt,
-		EndsAt:     tournament.EndsAt,
-		GroupCount: len(tournament.Groups),
-		TeamCount:  teamCount(tournament.Groups),
+		ID:            tournament.ID,
+		Name:          tournament.Name,
+		Slug:          tournament.Slug,
+		Sport:         tournament.Sport,
+		FormatCode:    tournament.FormatCode,
+		StartsAt:      tournament.StartsAt,
+		EndsAt:        tournament.EndsAt,
+		ThemeTemplate: mapTournamentTheme(tournament.ThemeTemplate),
+		GroupCount:    len(tournament.Groups),
+		TeamCount:     teamCount(tournament.Groups),
 	}
 }
 
@@ -93,15 +105,27 @@ func mapTournament(tournament domain.Tournament) tournamentResponse {
 	}
 
 	return tournamentResponse{
-		ID:         tournament.ID,
-		Name:       tournament.Name,
-		Slug:       tournament.Slug,
-		Sport:      tournament.Sport,
-		FormatCode: tournament.FormatCode,
-		StartsAt:   tournament.StartsAt,
-		EndsAt:     tournament.EndsAt,
-		Groups:     groups,
-		Matches:    matches,
+		ID:            tournament.ID,
+		Name:          tournament.Name,
+		Slug:          tournament.Slug,
+		Sport:         tournament.Sport,
+		FormatCode:    tournament.FormatCode,
+		StartsAt:      tournament.StartsAt,
+		EndsAt:        tournament.EndsAt,
+		ThemeTemplate: mapTournamentTheme(tournament.ThemeTemplate),
+		Groups:        groups,
+		Matches:       matches,
+	}
+}
+
+func mapTournamentTheme(theme domain.TournamentTheme) tournamentThemeResponse {
+	return tournamentThemeResponse{
+		LogoURL:        theme.LogoURL,
+		BannerURL:      theme.BannerURL,
+		MascotURL:      theme.MascotURL,
+		PrimaryColor:   theme.PrimaryColor,
+		SecondaryColor: theme.SecondaryColor,
+		AccentColor:    theme.AccentColor,
 	}
 }
 

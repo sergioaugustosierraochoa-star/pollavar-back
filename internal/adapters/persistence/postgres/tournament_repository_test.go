@@ -45,6 +45,9 @@ func TestTournamentRepositoryListMapsRows(t *testing.T) {
 	if !worldCup.StartsAt.Equal(startsAt) || !worldCup.EndsAt.Equal(endsAt) {
 		t.Fatalf("unexpected world cup dates: %#v", worldCup)
 	}
+	if worldCup.ThemeTemplate.PrimaryColor != "#0F766E" || worldCup.ThemeTemplate.AccentColor != "#F59E0B" {
+		t.Fatalf("unexpected world cup theme template: %#v", worldCup.ThemeTemplate)
+	}
 	if len(worldCup.Groups) != 2 {
 		t.Fatalf("len(worldCup.Groups) = %d, want 2", len(worldCup.Groups))
 	}
@@ -327,6 +330,14 @@ func (f *fakeRows) Scan(dest ...any) error {
 }
 
 func row(values ...any) []any {
+	if len(values) == 15 {
+		expanded := make([]any, 0, 21)
+		expanded = append(expanded, values[:7]...)
+		expanded = append(expanded, "", "", "", "#0F766E", "#111827", "#F59E0B")
+		expanded = append(expanded, values[7:]...)
+		return expanded
+	}
+
 	return values
 }
 

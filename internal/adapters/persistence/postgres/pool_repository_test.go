@@ -304,6 +304,74 @@ func TestPoolRepositoryUpdatePredictionSettingsErrors(t *testing.T) {
 	}
 }
 
+func TestPoolRepositoryUpdateTheme(t *testing.T) {
+	createdAt := time.Date(2026, time.June, 5, 9, 0, 0, 0, time.UTC)
+	updatedAt := createdAt.Add(time.Hour)
+	db := &fakePoolQueryer{row: fakePoolRow{values: []any{"pool-id"}}}
+
+	err := NewPoolRepository(db).UpdateTheme(context.Background(), " pool-id ", domain.PoolTheme{
+		DisplayName:    " Mundialistas ",
+		LogoURL:        " https://cdn.example.com/logo.png ",
+		BannerURL:      " /assets/banner.png ",
+		MascotURL:      "",
+		PrimaryColor:   "#007A3D",
+		SecondaryColor: "#101828",
+		AccentColor:    "#C8A45D",
+		CreatedAt:      createdAt,
+		UpdatedAt:      updatedAt,
+	})
+	if err != nil {
+		t.Fatalf("UpdateTheme returned error: %v", err)
+	}
+
+	if !strings.Contains(db.queryRow, "INSERT INTO pool_themes") || !strings.Contains(db.queryRow, "ON CONFLICT (pool_id)") {
+		t.Fatalf("UpdateTheme query = %q, want theme upsert", db.queryRow)
+	}
+	if len(db.queryRowArgs) != 10 ||
+		db.queryRowArgs[0] != "pool-id" ||
+		db.queryRowArgs[1] != "Mundialistas" ||
+		db.queryRowArgs[2] != "https://cdn.example.com/logo.png" ||
+		db.queryRowArgs[3] != "/assets/banner.png" ||
+		db.queryRowArgs[4] != nil ||
+		db.queryRowArgs[5] != "#007A3D" ||
+		db.queryRowArgs[6] != "#101828" ||
+		db.queryRowArgs[7] != "#C8A45D" ||
+		db.queryRowArgs[8] != createdAt ||
+		db.queryRowArgs[9] != updatedAt {
+		t.Fatalf("UpdateTheme args = %#v", db.queryRowArgs)
+	}
+}
+
+func TestPoolRepositoryUpdateThemeErrors(t *testing.T) {
+	queryErr := errors.New("query failed")
+	tests := []struct {
+		name    string
+		rowErr  error
+		wantErr error
+	}{
+		{name: "not found", rowErr: pgx.ErrNoRows, wantErr: domain.ErrPoolNotFound},
+		{name: "query", rowErr: queryErr, wantErr: queryErr},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := &fakePoolQueryer{row: fakePoolRow{err: tt.rowErr}}
+
+			err := NewPoolRepository(db).UpdateTheme(context.Background(), "pool-id", domain.PoolTheme{
+				DisplayName:    "Tema",
+				PrimaryColor:   "#0F766E",
+				SecondaryColor: "#111827",
+				AccentColor:    "#F59E0B",
+				CreatedAt:      time.Now(),
+				UpdatedAt:      time.Now(),
+			})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("UpdateTheme error = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestPoolRepositoryListPrizeRulesMapsRules(t *testing.T) {
 	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
 	db := &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{

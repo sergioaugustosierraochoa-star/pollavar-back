@@ -761,6 +761,69 @@ paths:
                 code: prediction_settings_locked
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/theme:
+    put:
+      tags:
+        - Pools
+      summary: Actualiza la identidad visual de una polla.
+      operationId: updatePoolTheme
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PoolThemeInput"
+      responses:
+        "200":
+          description: Polla con identidad visual actualizada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PoolEnvelope"
+        "400":
+          description: Solicitud invalida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: invalid_input
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "403":
+          description: Usuario autenticado sin permisos de administracion sobre la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: forbidden
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/matches/{match_id}/prediction-snapshot:
     get:
       tags:
@@ -1699,6 +1762,7 @@ components:
         - format_code
         - starts_at
         - ends_at
+        - theme_template
         - group_count
         - team_count
       properties:
@@ -1723,6 +1787,8 @@ components:
         ends_at:
           type: string
           format: date-time
+        theme_template:
+          $ref: "#/components/schemas/TournamentThemeTemplate"
         group_count:
           type: integer
           format: int32
@@ -1750,6 +1816,7 @@ components:
         - format_code
         - starts_at
         - ends_at
+        - theme_template
         - groups
         - matches
       properties:
@@ -1774,6 +1841,8 @@ components:
         ends_at:
           type: string
           format: date-time
+        theme_template:
+          $ref: "#/components/schemas/TournamentThemeTemplate"
         groups:
           type: array
           items:
@@ -1782,6 +1851,38 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Match"
+    TournamentThemeTemplate:
+      type: object
+      additionalProperties: false
+      required:
+        - logo_url
+        - banner_url
+        - mascot_url
+        - primary_color
+        - secondary_color
+        - accent_color
+      properties:
+        logo_url:
+          type: string
+          example: ""
+        banner_url:
+          type: string
+          example: ""
+        mascot_url:
+          type: string
+          example: ""
+        primary_color:
+          type: string
+          pattern: "^#[0-9A-Fa-f]{3}([0-9A-Fa-f]{3})?$"
+          example: "#007A3D"
+        secondary_color:
+          type: string
+          pattern: "^#[0-9A-Fa-f]{3}([0-9A-Fa-f]{3})?$"
+          example: "#111827"
+        accent_color:
+          type: string
+          pattern: "^#[0-9A-Fa-f]{3}([0-9A-Fa-f]{3})?$"
+          example: "#C8A45D"
     Group:
       type: object
       additionalProperties: false

@@ -49,6 +49,10 @@ func (s predictionPoolRepositoryStub) UpdatePredictionSettings(context.Context, 
 	return errors.New("unexpected update prediction settings")
 }
 
+func (s predictionPoolRepositoryStub) UpdateTheme(context.Context, string, domain.PoolTheme) error {
+	return errors.New("unexpected update theme")
+}
+
 func (s predictionPoolRepositoryStub) ListPrizeRules(context.Context, string) ([]domain.PrizeRule, error) {
 	return nil, errors.New("unexpected list prize rules")
 }

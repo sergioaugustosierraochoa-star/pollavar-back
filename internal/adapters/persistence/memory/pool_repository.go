@@ -209,6 +209,32 @@ func (r *PoolRepository) UpdatePredictionSettings(ctx context.Context, poolID st
 	return nil
 }
 
+func (r *PoolRepository) UpdateTheme(ctx context.Context, poolID string, theme domain.PoolTheme) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	pool, exists := r.pools[normalizedPoolID]
+	if !exists {
+		return domain.ErrPoolNotFound
+	}
+
+	theme.ID = pool.Theme.ID
+	theme.PoolID = pool.ID
+	if theme.CreatedAt.IsZero() {
+		theme.CreatedAt = pool.Theme.CreatedAt
+	}
+	pool.Theme = clonePoolTheme(theme)
+	pool.UpdatedAt = theme.UpdatedAt
+	r.pools[normalizedPoolID] = clonePool(pool)
+
+	return nil
+}
+
 func (r *PoolRepository) ListPrizeRules(ctx context.Context, poolID string) ([]domain.PrizeRule, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -353,6 +379,10 @@ func clonePool(pool domain.Pool) domain.Pool {
 	pool.PrizeRules = slices.Clone(pool.PrizeRules)
 	pool.ScoringRules = slices.Clone(pool.ScoringRules)
 	return pool
+}
+
+func clonePoolTheme(theme domain.PoolTheme) domain.PoolTheme {
+	return theme
 }
 
 func clonePayment(payment domain.Payment) domain.Payment {

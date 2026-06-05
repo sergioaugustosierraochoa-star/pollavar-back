@@ -74,6 +74,11 @@ func worldCup2026() domain.Tournament {
 		FormatCode: "groups_plus_knockout_48_12x4_best8_thirds",
 		StartsAt:   time.Date(2026, time.June, 11, 0, 0, 0, 0, time.UTC),
 		EndsAt:     time.Date(2026, time.July, 19, 23, 59, 59, 0, time.UTC),
+		ThemeTemplate: domain.TournamentTheme{
+			PrimaryColor:   "#007A3D",
+			SecondaryColor: "#111827",
+			AccentColor:    "#C8A45D",
+		},
 		Groups: []domain.Group{
 			group("A", team("Mexico", "MEX", "MEX"), team("South Africa", "RSA", "ZAF"), team("Korea Republic", "KOR", "KOR"), team("Czechia", "CZE", "CZE")),
 			group("B", team("Canada", "CAN", "CAN"), team("Bosnia and Herzegovina", "BIH", "BIH"), team("Qatar", "QAT", "QAT"), team("Switzerland", "SUI", "CHE")),

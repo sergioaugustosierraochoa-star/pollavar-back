@@ -3,15 +3,25 @@ package domain
 import "time"
 
 type Tournament struct {
-	ID         string
-	Name       string
-	Slug       string
-	Sport      string
-	FormatCode string
-	StartsAt   time.Time
-	EndsAt     time.Time
-	Groups     []Group
-	Matches    []Match
+	ID            string
+	Name          string
+	Slug          string
+	Sport         string
+	FormatCode    string
+	StartsAt      time.Time
+	EndsAt        time.Time
+	ThemeTemplate TournamentTheme
+	Groups        []Group
+	Matches       []Match
+}
+
+type TournamentTheme struct {
+	LogoURL        string
+	BannerURL      string
+	MascotURL      string
+	PrimaryColor   string
+	SecondaryColor string
+	AccentColor    string
 }
 
 type Group struct {

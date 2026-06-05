@@ -107,6 +107,56 @@ func TestPoolRepositoryCreateAndRead(t *testing.T) {
 	}
 }
 
+func TestPoolRepositoryUpdateTheme(t *testing.T) {
+	repository := NewPoolRepository()
+	createdAt := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	updatedAt := createdAt.Add(time.Hour)
+	pool, err := repository.Create(context.Background(), domain.Pool{
+		TournamentID: "tournament-id",
+		Name:         "Pool",
+		InviteCode:   "theme",
+		Currency:     "COP",
+		CreatedAt:    createdAt,
+		UpdatedAt:    createdAt,
+		Theme: domain.PoolTheme{
+			DisplayName:    "Viejo",
+			PrimaryColor:   "#0F766E",
+			SecondaryColor: "#111827",
+			AccentColor:    "#F59E0B",
+			CreatedAt:      createdAt,
+			UpdatedAt:      createdAt,
+		},
+	}, domain.PoolParticipant{UserID: "user-id", Role: domain.PoolParticipantRoleAdmin})
+	if err != nil {
+		t.Fatalf("Create returned error: %v", err)
+	}
+
+	err = repository.UpdateTheme(context.Background(), pool.ID, domain.PoolTheme{
+		DisplayName:    "Nuevo",
+		LogoURL:        "https://cdn.example.com/logo.png",
+		BannerURL:      "/assets/banner.png",
+		PrimaryColor:   "#007A3D",
+		SecondaryColor: "#101828",
+		AccentColor:    "#C8A45D",
+		CreatedAt:      pool.Theme.CreatedAt,
+		UpdatedAt:      updatedAt,
+	})
+	if err != nil {
+		t.Fatalf("UpdateTheme returned error: %v", err)
+	}
+
+	found, err := repository.GetByIDForUser(context.Background(), pool.ID, "user-id")
+	if err != nil {
+		t.Fatalf("GetByIDForUser returned error: %v", err)
+	}
+	if found.Theme.ID != pool.Theme.ID || found.Theme.PoolID != pool.ID || found.Theme.DisplayName != "Nuevo" || found.Theme.LogoURL != "https://cdn.example.com/logo.png" {
+		t.Fatalf("UpdateTheme saved unexpected theme: %#v", found.Theme)
+	}
+	if !found.Theme.UpdatedAt.Equal(updatedAt) {
+		t.Fatalf("UpdateTheme updatedAt = %v, want %v", found.Theme.UpdatedAt, updatedAt)
+	}
+}
+
 func TestPoolRepositoryScoringRules(t *testing.T) {
 	repository := NewPoolRepository()
 	pool, err := repository.Create(context.Background(), domain.Pool{

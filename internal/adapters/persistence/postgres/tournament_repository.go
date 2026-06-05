@@ -88,6 +88,12 @@ func scanTournaments(resultRows Rows) ([]domain.Tournament, error) {
 		var formatCode string
 		var startsAt sql.NullTime
 		var endsAt sql.NullTime
+		var themeLogoURL sql.NullString
+		var themeBannerURL sql.NullString
+		var themeMascotURL sql.NullString
+		var themePrimaryColor string
+		var themeSecondaryColor string
+		var themeAccentColor string
 		var groupID sql.NullString
 		var groupName sql.NullString
 		var groupSortOrder sql.NullInt64
@@ -105,6 +111,12 @@ func scanTournaments(resultRows Rows) ([]domain.Tournament, error) {
 			&formatCode,
 			&startsAt,
 			&endsAt,
+			&themeLogoURL,
+			&themeBannerURL,
+			&themeMascotURL,
+			&themePrimaryColor,
+			&themeSecondaryColor,
+			&themeAccentColor,
 			&groupID,
 			&groupName,
 			&groupSortOrder,
@@ -127,7 +139,15 @@ func scanTournaments(resultRows Rows) ([]domain.Tournament, error) {
 				FormatCode: formatCode,
 				StartsAt:   timeValue(startsAt),
 				EndsAt:     timeValue(endsAt),
-				Groups:     []domain.Group{},
+				ThemeTemplate: domain.TournamentTheme{
+					LogoURL:        stringValue(themeLogoURL),
+					BannerURL:      stringValue(themeBannerURL),
+					MascotURL:      stringValue(themeMascotURL),
+					PrimaryColor:   themePrimaryColor,
+					SecondaryColor: themeSecondaryColor,
+					AccentColor:    themeAccentColor,
+				},
+				Groups: []domain.Group{},
 			})
 			tournamentIndex = len(tournaments) - 1
 			tournamentIndexes[tournamentID] = tournamentIndex
@@ -299,6 +319,12 @@ SELECT
     t.format_code,
     t.starts_at,
     t.ends_at,
+    COALESCE(t.theme_logo_url, ''),
+    COALESCE(t.theme_banner_url, ''),
+    COALESCE(t.theme_mascot_url, ''),
+    COALESCE(t.theme_primary_color, '#0F766E'),
+    COALESCE(t.theme_secondary_color, '#111827'),
+    COALESCE(t.theme_accent_color, '#F59E0B'),
     g.id::text,
     g.name,
     g.sort_order,

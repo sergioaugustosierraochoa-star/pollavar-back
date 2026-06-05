@@ -298,6 +298,41 @@ func (a *API) updatePredictionSettings(w http.ResponseWriter, req *http.Request)
 	})
 }
 
+func (a *API) updatePoolTheme(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload poolThemeRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	pool, err := a.pools.UpdatePoolTheme(req.Context(), ports.UpdatePoolThemeInput{
+		PoolID: req.PathValue("id"),
+		UserID: user.ID,
+		Theme: ports.PoolThemeInput{
+			DisplayName:    payload.DisplayName,
+			LogoURL:        payload.LogoURL,
+			BannerURL:      payload.BannerURL,
+			MascotURL:      payload.MascotURL,
+			PrimaryColor:   payload.PrimaryColor,
+			SecondaryColor: payload.SecondaryColor,
+			AccentColor:    payload.AccentColor,
+		},
+	})
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapPool(pool),
+	})
+}
+
 func (a *API) listPrizeRules(w http.ResponseWriter, req *http.Request) {
 	user, ok := a.authenticatedUser(w, req)
 	if !ok {

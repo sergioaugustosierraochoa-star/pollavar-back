@@ -52,6 +52,12 @@ type UpdatePredictionSettingsInput struct {
 	MatchResultScoringMode string
 }
 
+type UpdatePoolThemeInput struct {
+	PoolID string
+	UserID string
+	Theme  PoolThemeInput
+}
+
 type PrizeRuleInput struct {
 	Position    int
 	Percentage  float64
@@ -83,6 +89,7 @@ type PoolUseCase interface {
 	ListPoolScoringRules(ctx context.Context, poolID string, userID string) ([]domain.ScoringRule, error)
 	UpdatePoolScoringRules(ctx context.Context, input UpdateScoringRulesInput) ([]domain.ScoringRule, error)
 	UpdatePoolPredictionSettings(ctx context.Context, input UpdatePredictionSettingsInput) (domain.Pool, error)
+	UpdatePoolTheme(ctx context.Context, input UpdatePoolThemeInput) (domain.Pool, error)
 	ListPoolPrizeRules(ctx context.Context, poolID string, userID string) ([]domain.PrizeRule, error)
 	UpdatePoolPrizeRules(ctx context.Context, input UpdatePrizeRulesInput) ([]domain.PrizeRule, error)
 	GetPoolPrizePreview(ctx context.Context, poolID string, userID string) (domain.PrizePreview, error)
