@@ -205,19 +205,23 @@ type MatchUnderdogBonus struct {
 }
 
 type GlobalPredictionDefinition struct {
-	ID            string
-	PoolID        string
-	Code          string
-	Label         string
-	ValueType     GlobalPredictionValueType
-	Enabled       bool
-	PointsEnabled bool
-	PrizeEnabled  bool
-	Points        int
-	SortOrder     int
-	ClosesAt      *time.Time
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ID                    string
+	PoolID                string
+	Code                  string
+	Label                 string
+	ValueType             GlobalPredictionValueType
+	Enabled               bool
+	PointsEnabled         bool
+	PrizeEnabled          bool
+	PrizeType             string
+	PrizeFixedAmountCents int64
+	PrizePercentage       float64
+	PrizeSharePolicy      string
+	Points                int
+	SortOrder             int
+	ClosesAt              *time.Time
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
 }
 
 type GlobalPredictionTemplate struct {
@@ -296,17 +300,19 @@ func DefaultGlobalPredictionDefinitionsForSport(poolID string, sport string, now
 
 func GlobalPredictionDefinitionFromTemplate(poolID string, template GlobalPredictionTemplate, now time.Time) GlobalPredictionDefinition {
 	return GlobalPredictionDefinition{
-		PoolID:        poolID,
-		Code:          template.Code,
-		Label:         template.Label,
-		ValueType:     template.ValueType,
-		Enabled:       true,
-		PointsEnabled: template.PointsEnabled,
-		PrizeEnabled:  template.PrizeEnabled,
-		Points:        template.Points,
-		SortOrder:     template.SortOrder,
-		CreatedAt:     now,
-		UpdatedAt:     now,
+		PoolID:           poolID,
+		Code:             template.Code,
+		Label:            template.Label,
+		ValueType:        template.ValueType,
+		Enabled:          true,
+		PointsEnabled:    template.PointsEnabled,
+		PrizeEnabled:     false,
+		PrizeType:        GlobalPredictionPrizeTypeNone,
+		PrizeSharePolicy: GlobalPredictionPrizeShareSplitEqual,
+		Points:           template.Points,
+		SortOrder:        template.SortOrder,
+		CreatedAt:        now,
+		UpdatedAt:        now,
 	}
 }
 

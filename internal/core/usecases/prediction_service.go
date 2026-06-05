@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -448,6 +449,69 @@ func (s PredictionService) SaveGlobalPredictionResult(ctx context.Context, input
 	events := scoreGlobalPredictions(definition, predictions, result, recordedAt)
 
 	return s.predictions.SaveGlobalPredictionResultWithPointEvents(ctx, pool.ID, result, userID, events)
+}
+
+func (s PredictionService) GetGlobalPredictionPrizePreview(ctx context.Context, poolID string, userID string) (domain.GlobalPredictionPrizePreview, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return domain.GlobalPredictionPrizePreview{}, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return domain.GlobalPredictionPrizePreview{}, err
+	}
+	resolvedID := resolvedPoolID(pool, normalizedPoolID)
+	pool.ID = resolvedID
+
+	definitions, err := s.globalPredictionDefinitions(ctx, pool, false)
+	if err != nil {
+		return domain.GlobalPredictionPrizePreview{}, err
+	}
+	results, err := s.predictions.ListGlobalPredictionResults(ctx, resolvedID)
+	if err != nil {
+		return domain.GlobalPredictionPrizePreview{}, err
+	}
+	payments, err := s.pools.ListPayments(ctx, resolvedID)
+	if err != nil {
+		return domain.GlobalPredictionPrizePreview{}, err
+	}
+
+	preview := domain.GlobalPredictionPrizePreview{
+		PoolID:              resolvedID,
+		Currency:            normalizePoolCurrency(pool.Currency),
+		ConfirmedTotalCents: confirmedPaymentTotalCents(payments),
+	}
+	resultsByCode := globalPredictionResultsByCode(results)
+	participantsByUserID := poolParticipantsByUserID(pool.Participants)
+	for _, definition := range definitions {
+		if !definition.Enabled || !definition.PrizeEnabled {
+			continue
+		}
+		prize := domain.GlobalPredictionPrize{
+			DefinitionID:          definition.ID,
+			Code:                  definition.Code,
+			Label:                 definition.Label,
+			PrizeType:             definition.PrizeType,
+			PrizeFixedAmountCents: definition.PrizeFixedAmountCents,
+			PrizePercentage:       definition.PrizePercentage,
+			PrizeSharePolicy:      definition.PrizeSharePolicy,
+			EstimatedTotalCents:   globalPredictionPrizeTotalCents(definition, preview.ConfirmedTotalCents),
+		}
+		result, resultRecorded := resultsByCode[definition.Code]
+		prize.ResultRecorded = resultRecorded
+		if resultRecorded {
+			predictions, err := s.predictions.ListGlobalPredictionsByPoolDefinition(ctx, resolvedID, definition.ID)
+			if err != nil {
+				return domain.GlobalPredictionPrizePreview{}, err
+			}
+			prize.Winners = globalPredictionPrizeWinners(predictions, result, participantsByUserID, prize.EstimatedTotalCents)
+		}
+		preview.Prizes = append(preview.Prizes, prize)
+	}
+
+	return preview, nil
 }
 
 func (s PredictionService) GeneratePredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error) {
@@ -1078,6 +1142,10 @@ func normalizeGlobalPredictionDefinitionInputs(poolID string, inputs []ports.Glo
 		if code == "" || label == "" || valueType == "" || input.Points < 0 || input.Points > domain.MaxScoringRulePoints {
 			return nil, domain.ErrInvalidInput
 		}
+		prizeType, prizeFixedAmountCents, prizePercentage, prizeSharePolicy, err := normalizeGlobalPredictionPrizeConfig(input)
+		if err != nil {
+			return nil, err
+		}
 		if _, exists := seen[code]; exists {
 			return nil, domain.ErrInvalidInput
 		}
@@ -1087,18 +1155,22 @@ func normalizeGlobalPredictionDefinitionInputs(poolID string, inputs []ports.Glo
 			sortOrder = (index + 1) * 10
 		}
 		definition := domain.GlobalPredictionDefinition{
-			PoolID:        poolID,
-			Code:          code,
-			Label:         label,
-			ValueType:     valueType,
-			Enabled:       input.Enabled,
-			PointsEnabled: input.PointsEnabled,
-			PrizeEnabled:  input.PrizeEnabled,
-			Points:        input.Points,
-			SortOrder:     sortOrder,
-			ClosesAt:      cloneTimePointer(input.ClosesAt),
-			CreatedAt:     now,
-			UpdatedAt:     now,
+			PoolID:                poolID,
+			Code:                  code,
+			Label:                 label,
+			ValueType:             valueType,
+			Enabled:               input.Enabled,
+			PointsEnabled:         input.PointsEnabled,
+			PrizeEnabled:          input.PrizeEnabled,
+			PrizeType:             prizeType,
+			PrizeFixedAmountCents: prizeFixedAmountCents,
+			PrizePercentage:       prizePercentage,
+			PrizeSharePolicy:      prizeSharePolicy,
+			Points:                input.Points,
+			SortOrder:             sortOrder,
+			ClosesAt:              cloneTimePointer(input.ClosesAt),
+			CreatedAt:             now,
+			UpdatedAt:             now,
 		}
 		definitions = append(definitions, definition)
 	}
@@ -1135,6 +1207,43 @@ func normalizeGlobalPredictionTemplateInput(input ports.GlobalPredictionTemplate
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}, nil
+}
+
+func normalizeGlobalPredictionPrizeConfig(input ports.GlobalPredictionDefinitionInput) (string, int64, float64, string, error) {
+	sharePolicy := strings.ToLower(strings.TrimSpace(input.PrizeSharePolicy))
+	if sharePolicy == "" {
+		sharePolicy = domain.GlobalPredictionPrizeShareSplitEqual
+	}
+	if sharePolicy != domain.GlobalPredictionPrizeShareSplitEqual {
+		return "", 0, 0, "", domain.ErrInvalidInput
+	}
+	if !input.PrizeEnabled {
+		return domain.GlobalPredictionPrizeTypeNone, 0, 0, sharePolicy, nil
+	}
+
+	prizeType := strings.ToLower(strings.TrimSpace(input.PrizeType))
+	if prizeType == "" {
+		if input.PrizeFixedAmountCents > 0 {
+			prizeType = domain.GlobalPredictionPrizeTypeFixed
+		} else {
+			prizeType = domain.GlobalPredictionPrizeTypePercentage
+		}
+	}
+	switch prizeType {
+	case domain.GlobalPredictionPrizeTypeFixed:
+		if input.PrizeFixedAmountCents <= 0 || input.PrizePercentage != 0 {
+			return "", 0, 0, "", domain.ErrInvalidInput
+		}
+		return prizeType, input.PrizeFixedAmountCents, 0, sharePolicy, nil
+	case domain.GlobalPredictionPrizeTypePercentage:
+		percentage, _, ok := normalizePrizePercentage(input.PrizePercentage)
+		if !ok || input.PrizeFixedAmountCents != 0 {
+			return "", 0, 0, "", domain.ErrInvalidInput
+		}
+		return prizeType, 0, percentage, sharePolicy, nil
+	default:
+		return "", 0, 0, "", domain.ErrInvalidInput
+	}
 }
 
 func globalPredictionDefinitionsFromTemplates(poolID string, templates []domain.GlobalPredictionTemplate, now time.Time) []domain.GlobalPredictionDefinition {
@@ -1334,6 +1443,105 @@ func globalPredictionMatches(prediction domain.GlobalPrediction, result domain.G
 	default:
 		return false
 	}
+}
+
+func confirmedPaymentTotalCents(payments []domain.Payment) int64 {
+	total := int64(0)
+	for _, payment := range payments {
+		if payment.Status == domain.PaymentStatusConfirmed {
+			total += payment.AmountCents
+		}
+	}
+	return total
+}
+
+func globalPredictionResultsByCode(results []domain.GlobalPredictionResult) map[string]domain.GlobalPredictionResult {
+	resultsByCode := make(map[string]domain.GlobalPredictionResult, len(results))
+	for _, result := range results {
+		resultsByCode[normalizeGlobalPredictionCode(result.Code)] = result
+	}
+	return resultsByCode
+}
+
+func poolParticipantsByUserID(participants []domain.PoolParticipant) map[string]domain.PoolParticipant {
+	participantsByUserID := make(map[string]domain.PoolParticipant, len(participants))
+	for _, participant := range participants {
+		participantsByUserID[strings.TrimSpace(participant.UserID)] = participant
+	}
+	return participantsByUserID
+}
+
+func globalPredictionPrizeTotalCents(definition domain.GlobalPredictionDefinition, confirmedTotalCents int64) int64 {
+	switch definition.PrizeType {
+	case domain.GlobalPredictionPrizeTypeFixed:
+		if definition.PrizeFixedAmountCents > 0 {
+			return definition.PrizeFixedAmountCents
+		}
+	case domain.GlobalPredictionPrizeTypePercentage:
+		if definition.PrizePercentage > 0 {
+			return int64(math.Round(float64(confirmedTotalCents) * definition.PrizePercentage / 100))
+		}
+	}
+	return 0
+}
+
+func globalPredictionPrizeWinners(predictions []domain.GlobalPrediction, result domain.GlobalPredictionResult, participantsByUserID map[string]domain.PoolParticipant, totalCents int64) []domain.GlobalPredictionPrizeWinner {
+	winners := make([]domain.GlobalPredictionPrizeWinner, 0)
+	for _, prediction := range predictions {
+		if !globalPredictionMatches(prediction, result) {
+			continue
+		}
+		participant, exists := participantsByUserID[prediction.UserID]
+		if !exists || !participant.PrizeEligible {
+			continue
+		}
+		winners = append(winners, domain.GlobalPredictionPrizeWinner{
+			UserID:       prediction.UserID,
+			UserName:     participantDisplayName(participant),
+			Username:     participantUsername(participant),
+			PredictionID: prediction.ID,
+		})
+	}
+	sort.Slice(winners, func(i int, j int) bool {
+		if winners[i].UserName != winners[j].UserName {
+			return winners[i].UserName < winners[j].UserName
+		}
+		if winners[i].Username != winners[j].Username {
+			return winners[i].Username < winners[j].Username
+		}
+		return winners[i].UserID < winners[j].UserID
+	})
+
+	return splitGlobalPredictionPrize(totalCents, winners)
+}
+
+func splitGlobalPredictionPrize(totalCents int64, winners []domain.GlobalPredictionPrizeWinner) []domain.GlobalPredictionPrizeWinner {
+	if totalCents <= 0 || len(winners) == 0 {
+		return winners
+	}
+	baseAmount := totalCents / int64(len(winners))
+	remainder := totalCents % int64(len(winners))
+	for index := range winners {
+		winners[index].EstimatedAmountCents = baseAmount
+		if int64(index) < remainder {
+			winners[index].EstimatedAmountCents++
+		}
+	}
+	return winners
+}
+
+func participantDisplayName(participant domain.PoolParticipant) string {
+	if strings.TrimSpace(participant.UserName) != "" {
+		return strings.TrimSpace(participant.UserName)
+	}
+	return participantUsername(participant)
+}
+
+func participantUsername(participant domain.PoolParticipant) string {
+	if strings.TrimSpace(participant.Username) != "" {
+		return strings.TrimSpace(participant.Username)
+	}
+	return strings.TrimSpace(participant.UserID)
 }
 
 func comparableGlobalText(value string) string {

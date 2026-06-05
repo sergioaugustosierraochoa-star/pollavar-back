@@ -11,8 +11,9 @@ import (
 )
 
 type predictionPoolRepositoryStub struct {
-	get         func(context.Context, string, string) (domain.Pool, error)
-	listScoring func(context.Context, string) ([]domain.ScoringRule, error)
+	get          func(context.Context, string, string) (domain.Pool, error)
+	listScoring  func(context.Context, string) ([]domain.ScoringRule, error)
+	listPayments func(context.Context, string) ([]domain.Payment, error)
 }
 
 type predictionTournamentRepositoryStub struct {
@@ -76,8 +77,11 @@ func (s predictionPoolRepositoryStub) ReplacePrizeRules(context.Context, string,
 	return nil, errors.New("unexpected replace prize rules")
 }
 
-func (s predictionPoolRepositoryStub) ListPayments(context.Context, string) ([]domain.Payment, error) {
-	return nil, errors.New("unexpected list payments")
+func (s predictionPoolRepositoryStub) ListPayments(ctx context.Context, poolID string) ([]domain.Payment, error) {
+	if s.listPayments == nil {
+		return nil, errors.New("unexpected list payments")
+	}
+	return s.listPayments(ctx, poolID)
 }
 
 func (s predictionPoolRepositoryStub) UpsertPayment(context.Context, domain.Payment) (domain.Payment, error) {
@@ -1013,6 +1017,110 @@ func TestPredictionServiceUpdateGlobalPredictionDefinitionsRejectsTypeChangeWith
 				t.Fatalf("err = %v, want ErrPredictionSettingsLocked", err)
 			}
 		})
+	}
+}
+
+func TestPredictionServiceGetGlobalPredictionPrizePreviewSplitsEligibleWinners(t *testing.T) {
+	now := time.Date(2026, time.July, 20, 23, 0, 0, 0, time.UTC)
+	var listedDefinitionID string
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "viewer-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/viewer-id", id, userID)
+			}
+			return domain.Pool{
+				ID:              "pool-id",
+				Currency:        "cop",
+				CurrentUserRole: domain.PoolParticipantRoleParticipant,
+				Participants: []domain.PoolParticipant{
+					{UserID: "user-a", UserName: "Ana", Username: "ana", PrizeEligible: true},
+					{UserID: "user-b", UserName: "Beto", Username: "beto", PrizeEligible: true},
+					{UserID: "user-c", UserName: "Carla", Username: "carla", PrizeEligible: false},
+					{UserID: "user-d", UserName: "Dani", Username: "dani", PrizeEligible: true},
+				},
+			}, nil
+		},
+		listPayments: func(_ context.Context, poolID string) ([]domain.Payment, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListPayments pool = %q, want pool-id", poolID)
+			}
+			return []domain.Payment{
+				{PoolID: "pool-id", UserID: "user-a", AmountCents: 1000, Status: domain.PaymentStatusConfirmed},
+				{PoolID: "pool-id", UserID: "user-b", AmountCents: 500, Status: domain.PaymentStatusPending},
+			}, nil
+		},
+	}, predictionRepositoryStub{
+		listGlobalDefs: func(_ context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListGlobalPredictionDefinitions pool = %q, want pool-id", poolID)
+			}
+			return []domain.GlobalPredictionDefinition{
+				{
+					ID:                    "definition-id",
+					PoolID:                "pool-id",
+					Code:                  domain.ScoringRuleGlobalChampion,
+					Label:                 "Campeon",
+					ValueType:             domain.GlobalPredictionValueTypeTeam,
+					Enabled:               true,
+					PrizeEnabled:          true,
+					PrizeType:             domain.GlobalPredictionPrizeTypeFixed,
+					PrizeFixedAmountCents: 1001,
+					PrizeSharePolicy:      domain.GlobalPredictionPrizeShareSplitEqual,
+					SortOrder:             1,
+				},
+			}, nil
+		},
+		listGlobalResults: func(_ context.Context, poolID string) ([]domain.GlobalPredictionResult, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListGlobalPredictionResults pool = %q, want pool-id", poolID)
+			}
+			return []domain.GlobalPredictionResult{
+				{
+					ID:           "result-id",
+					PoolID:       "pool-id",
+					DefinitionID: "definition-id",
+					Code:         domain.ScoringRuleGlobalChampion,
+					ValueType:    domain.GlobalPredictionValueTypeTeam,
+					ValueText:    "team-colombia",
+					RecordedAt:   now,
+				},
+			}, nil
+		},
+		listGlobalPredictionsByDefinition: func(_ context.Context, poolID string, definitionID string) ([]domain.GlobalPrediction, error) {
+			if poolID != "pool-id" || definitionID != "definition-id" {
+				t.Fatalf("ListGlobalPredictionsByPoolDefinition = %q/%q, want pool-id/definition-id", poolID, definitionID)
+			}
+			listedDefinitionID = definitionID
+			return []domain.GlobalPrediction{
+				{ID: "prediction-a", PoolID: "pool-id", UserID: "user-a", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalChampion, ValueType: domain.GlobalPredictionValueTypeTeam, ValueText: "team-colombia"},
+				{ID: "prediction-b", PoolID: "pool-id", UserID: "user-b", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalChampion, ValueType: domain.GlobalPredictionValueTypeTeam, ValueText: " Team Colombia "},
+				{ID: "prediction-c", PoolID: "pool-id", UserID: "user-c", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalChampion, ValueType: domain.GlobalPredictionValueTypeTeam, ValueText: "team-colombia"},
+				{ID: "prediction-d", PoolID: "pool-id", UserID: "user-d", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalChampion, ValueType: domain.GlobalPredictionValueTypeTeam, ValueText: "team-mexico"},
+			}, nil
+		},
+	})
+
+	preview, err := service.GetGlobalPredictionPrizePreview(context.Background(), " pool-id ", " viewer-id ")
+	if err != nil {
+		t.Fatalf("GetGlobalPredictionPrizePreview returned error: %v", err)
+	}
+
+	if listedDefinitionID != "definition-id" {
+		t.Fatalf("winner predictions were not loaded, definition = %q", listedDefinitionID)
+	}
+	if preview.PoolID != "pool-id" || preview.Currency != "COP" || preview.ConfirmedTotalCents != 1000 {
+		t.Fatalf("unexpected preview header: %#v", preview)
+	}
+	if len(preview.Prizes) != 1 {
+		t.Fatalf("preview prizes = %#v, want one", preview.Prizes)
+	}
+	prize := preview.Prizes[0]
+	if prize.EstimatedTotalCents != 1001 || !prize.ResultRecorded || len(prize.Winners) != 2 {
+		t.Fatalf("unexpected prize: %#v", prize)
+	}
+	if prize.Winners[0].UserID != "user-a" || prize.Winners[0].EstimatedAmountCents != 501 ||
+		prize.Winners[1].UserID != "user-b" || prize.Winners[1].EstimatedAmountCents != 500 {
+		t.Fatalf("unexpected split winners: %#v", prize.Winners)
 	}
 }
 

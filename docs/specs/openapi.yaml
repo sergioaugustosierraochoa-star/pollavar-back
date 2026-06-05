@@ -595,6 +595,47 @@ paths:
                 code: pool_not_found
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/global-prizes/preview:
+    get:
+      tags:
+        - Predictions
+      summary: Calcula premios especiales por predicciones globales.
+      operationId: getGlobalPredictionPrizePreview
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Premios especiales configurados y ganadores estimados.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GlobalPredictionPrizePreviewEnvelope"
+        "401":
+          description: Usuario no autenticado o fuera de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/scoring-rules:
     get:
       tags:
@@ -2891,6 +2932,33 @@ components:
           type: boolean
           default: false
           example: false
+        prize_type:
+          type: string
+          enum:
+            - none
+            - fixed
+            - percentage
+          default: none
+          example: percentage
+        prize_fixed_amount_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          default: 0
+          example: 0
+        prize_percentage:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+          default: 0
+          example: 10
+        prize_share_policy:
+          type: string
+          enum:
+            - split_equal
+          default: split_equal
+          example: split_equal
         points:
           type: integer
           format: int32
@@ -3085,6 +3153,14 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/GlobalPredictionDefinition"
+    GlobalPredictionPrizePreviewEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/GlobalPredictionPrizePreview"
     GlobalPredictionListEnvelope:
       type: object
       additionalProperties: false
@@ -3684,6 +3760,121 @@ components:
         description:
           type: string
           example: Primero
+    GlobalPredictionPrizePreview:
+      type: object
+      additionalProperties: false
+      required:
+        - pool_id
+        - currency
+        - confirmed_total_cents
+        - prizes
+      properties:
+        pool_id:
+          type: string
+          example: pool-id
+        currency:
+          type: string
+          example: COP
+        confirmed_total_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 10000000
+        prizes:
+          type: array
+          items:
+            $ref: "#/components/schemas/GlobalPredictionPrize"
+    GlobalPredictionPrize:
+      type: object
+      additionalProperties: false
+      required:
+        - definition_id
+        - code
+        - label
+        - prize_type
+        - prize_fixed_amount_cents
+        - prize_percentage
+        - prize_share_policy
+        - estimated_total_cents
+        - result_recorded
+        - winner_count
+        - winners
+      properties:
+        definition_id:
+          type: string
+          example: definition-id
+        code:
+          type: string
+          example: global_champion
+        label:
+          type: string
+          example: Campeon
+        prize_type:
+          type: string
+          enum:
+            - fixed
+            - percentage
+          example: percentage
+        prize_fixed_amount_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 0
+        prize_percentage:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+          example: 10
+        prize_share_policy:
+          type: string
+          enum:
+            - split_equal
+          example: split_equal
+        estimated_total_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 1000000
+        result_recorded:
+          type: boolean
+          example: true
+        winner_count:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 1
+        winners:
+          type: array
+          items:
+            $ref: "#/components/schemas/GlobalPredictionPrizeWinner"
+    GlobalPredictionPrizeWinner:
+      type: object
+      additionalProperties: false
+      required:
+        - user_id
+        - user_name
+        - username
+        - prediction_id
+        - estimated_amount_cents
+      properties:
+        user_id:
+          type: string
+          example: user-id
+        user_name:
+          type: string
+          example: Ana Perez
+        username:
+          type: string
+          example: anap
+        prediction_id:
+          type: string
+          example: global-prediction-id
+        estimated_amount_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 500000
     PredictionMatchStatus:
       type: object
       additionalProperties: false
@@ -3965,6 +4156,10 @@ components:
         - enabled
         - points_enabled
         - prize_enabled
+        - prize_type
+        - prize_fixed_amount_cents
+        - prize_percentage
+        - prize_share_policy
         - points
         - sort_order
         - closes_at
@@ -4001,6 +4196,29 @@ components:
         prize_enabled:
           type: boolean
           example: false
+        prize_type:
+          type: string
+          enum:
+            - none
+            - fixed
+            - percentage
+          example: none
+        prize_fixed_amount_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 0
+        prize_percentage:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+          example: 0
+        prize_share_policy:
+          type: string
+          enum:
+            - split_equal
+          example: split_equal
         points:
           type: integer
           format: int32

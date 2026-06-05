@@ -35,15 +35,19 @@ type saveMatchUnderdogBonusRequest struct {
 }
 
 type globalPredictionDefinitionRequest struct {
-	Code          string     `json:"code"`
-	Label         string     `json:"label"`
-	ValueType     string     `json:"value_type"`
-	Enabled       bool       `json:"enabled"`
-	PointsEnabled bool       `json:"points_enabled"`
-	PrizeEnabled  bool       `json:"prize_enabled"`
-	Points        int        `json:"points"`
-	SortOrder     int        `json:"sort_order"`
-	ClosesAt      *time.Time `json:"closes_at"`
+	Code                  string     `json:"code"`
+	Label                 string     `json:"label"`
+	ValueType             string     `json:"value_type"`
+	Enabled               bool       `json:"enabled"`
+	PointsEnabled         bool       `json:"points_enabled"`
+	PrizeEnabled          bool       `json:"prize_enabled"`
+	PrizeType             string     `json:"prize_type"`
+	PrizeFixedAmountCents int64      `json:"prize_fixed_amount_cents"`
+	PrizePercentage       float64    `json:"prize_percentage"`
+	PrizeSharePolicy      string     `json:"prize_share_policy"`
+	Points                int        `json:"points"`
+	SortOrder             int        `json:"sort_order"`
+	ClosesAt              *time.Time `json:"closes_at"`
 }
 
 type globalPredictionTemplateRequest struct {
@@ -478,6 +482,23 @@ func (a *API) saveGlobalPredictionResult(w http.ResponseWriter, req *http.Reques
 	})
 }
 
+func (a *API) getGlobalPredictionPrizePreview(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	preview, err := a.predictions.GetGlobalPredictionPrizePreview(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapGlobalPredictionPrizePreview(preview),
+	})
+}
+
 func (a *API) saveStandingPrediction(w http.ResponseWriter, req *http.Request) {
 	user, ok := a.authenticatedUser(w, req)
 	if !ok {
@@ -510,15 +531,19 @@ func mapGlobalPredictionDefinitionInputs(definitions []globalPredictionDefinitio
 	inputs := make([]ports.GlobalPredictionDefinitionInput, 0, len(definitions))
 	for _, definition := range definitions {
 		inputs = append(inputs, ports.GlobalPredictionDefinitionInput{
-			Code:          definition.Code,
-			Label:         definition.Label,
-			ValueType:     definition.ValueType,
-			Enabled:       definition.Enabled,
-			PointsEnabled: definition.PointsEnabled,
-			PrizeEnabled:  definition.PrizeEnabled,
-			Points:        definition.Points,
-			SortOrder:     definition.SortOrder,
-			ClosesAt:      definition.ClosesAt,
+			Code:                  definition.Code,
+			Label:                 definition.Label,
+			ValueType:             definition.ValueType,
+			Enabled:               definition.Enabled,
+			PointsEnabled:         definition.PointsEnabled,
+			PrizeEnabled:          definition.PrizeEnabled,
+			PrizeType:             definition.PrizeType,
+			PrizeFixedAmountCents: definition.PrizeFixedAmountCents,
+			PrizePercentage:       definition.PrizePercentage,
+			PrizeSharePolicy:      definition.PrizeSharePolicy,
+			Points:                definition.Points,
+			SortOrder:             definition.SortOrder,
+			ClosesAt:              definition.ClosesAt,
 		})
 	}
 

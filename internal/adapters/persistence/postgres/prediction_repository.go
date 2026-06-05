@@ -214,7 +214,7 @@ func (r PredictionRepository) ListGlobalPredictionDefinitions(ctx context.Contex
 }
 
 func (r PredictionRepository) ReplaceGlobalPredictionDefinitions(ctx context.Context, poolID string, definitions []domain.GlobalPredictionDefinition) ([]domain.GlobalPredictionDefinition, error) {
-	codes, labels, valueTypes, enabledFlags, pointsEnabledFlags, prizeEnabledFlags, points, sortOrders, closesAtValues, createdAtValues, updatedAtValues := splitGlobalPredictionDefinitions(definitions)
+	codes, labels, valueTypes, enabledFlags, pointsEnabledFlags, prizeEnabledFlags, prizeTypes, prizeFixedAmounts, prizePercentages, prizeSharePolicies, points, sortOrders, closesAtValues, createdAtValues, updatedAtValues := splitGlobalPredictionDefinitions(definitions)
 	rows, err := r.db.Query(ctx, replaceGlobalPredictionDefinitionsQuery,
 		strings.TrimSpace(poolID),
 		codes,
@@ -223,6 +223,10 @@ func (r PredictionRepository) ReplaceGlobalPredictionDefinitions(ctx context.Con
 		enabledFlags,
 		pointsEnabledFlags,
 		prizeEnabledFlags,
+		prizeTypes,
+		prizeFixedAmounts,
+		prizePercentages,
+		prizeSharePolicies,
 		points,
 		sortOrders,
 		closesAtValues,
@@ -1053,6 +1057,10 @@ func scanGlobalPredictionDefinition(row Row) (domain.GlobalPredictionDefinition,
 		&definition.Enabled,
 		&definition.PointsEnabled,
 		&definition.PrizeEnabled,
+		&definition.PrizeType,
+		&definition.PrizeFixedAmountCents,
+		&definition.PrizePercentage,
+		&definition.PrizeSharePolicy,
 		&definition.Points,
 		&definition.SortOrder,
 		&closesAt,
@@ -1451,13 +1459,17 @@ func splitGlobalPointEvents(events []domain.PointEvent) ([]string, []string, []s
 	return userIDs, predictionIDs, ruleCodes, points, explanations
 }
 
-func splitGlobalPredictionDefinitions(definitions []domain.GlobalPredictionDefinition) ([]string, []string, []string, []bool, []bool, []bool, []int, []int, []*time.Time, []time.Time, []time.Time) {
+func splitGlobalPredictionDefinitions(definitions []domain.GlobalPredictionDefinition) ([]string, []string, []string, []bool, []bool, []bool, []string, []int64, []float64, []string, []int, []int, []*time.Time, []time.Time, []time.Time) {
 	codes := make([]string, 0, len(definitions))
 	labels := make([]string, 0, len(definitions))
 	valueTypes := make([]string, 0, len(definitions))
 	enabled := make([]bool, 0, len(definitions))
 	pointsEnabled := make([]bool, 0, len(definitions))
 	prizeEnabled := make([]bool, 0, len(definitions))
+	prizeTypes := make([]string, 0, len(definitions))
+	prizeFixedAmounts := make([]int64, 0, len(definitions))
+	prizePercentages := make([]float64, 0, len(definitions))
+	prizeSharePolicies := make([]string, 0, len(definitions))
 	points := make([]int, 0, len(definitions))
 	sortOrders := make([]int, 0, len(definitions))
 	closesAt := make([]*time.Time, 0, len(definitions))
@@ -1470,6 +1482,18 @@ func splitGlobalPredictionDefinitions(definitions []domain.GlobalPredictionDefin
 		enabled = append(enabled, definition.Enabled)
 		pointsEnabled = append(pointsEnabled, definition.PointsEnabled)
 		prizeEnabled = append(prizeEnabled, definition.PrizeEnabled)
+		prizeType := strings.TrimSpace(definition.PrizeType)
+		if prizeType == "" {
+			prizeType = domain.GlobalPredictionPrizeTypeNone
+		}
+		prizeSharePolicy := strings.TrimSpace(definition.PrizeSharePolicy)
+		if prizeSharePolicy == "" {
+			prizeSharePolicy = domain.GlobalPredictionPrizeShareSplitEqual
+		}
+		prizeTypes = append(prizeTypes, prizeType)
+		prizeFixedAmounts = append(prizeFixedAmounts, definition.PrizeFixedAmountCents)
+		prizePercentages = append(prizePercentages, definition.PrizePercentage)
+		prizeSharePolicies = append(prizeSharePolicies, prizeSharePolicy)
 		points = append(points, definition.Points)
 		sortOrders = append(sortOrders, definition.SortOrder)
 		closesAt = append(closesAt, utcTimePointer(definition.ClosesAt))
@@ -1477,7 +1501,7 @@ func splitGlobalPredictionDefinitions(definitions []domain.GlobalPredictionDefin
 		updatedAt = append(updatedAt, definition.UpdatedAt)
 	}
 
-	return codes, labels, valueTypes, enabled, pointsEnabled, prizeEnabled, points, sortOrders, closesAt, createdAt, updatedAt
+	return codes, labels, valueTypes, enabled, pointsEnabled, prizeEnabled, prizeTypes, prizeFixedAmounts, prizePercentages, prizeSharePolicies, points, sortOrders, closesAt, createdAt, updatedAt
 }
 
 func matchResultAuditAction(previous *domain.MatchResult) domain.MatchResultAuditAction {
@@ -1631,10 +1655,14 @@ const globalPredictionDefinitionRowFields = `
     code,
     label,
     value_type,
-    enabled,
-    points_enabled,
-    prize_enabled,
-    points,
+	    enabled,
+	    points_enabled,
+	    prize_enabled,
+	    prize_type,
+	    prize_fixed_amount_cents,
+	    prize_percentage::float8,
+	    prize_share_policy,
+	    points,
     sort_order,
     closes_at,
     created_at,
@@ -1896,15 +1924,19 @@ WITH incoming AS (
         $2::text[],
         $3::text[],
         $4::text[],
-        $5::boolean[],
-        $6::boolean[],
-        $7::boolean[],
-        $8::integer[],
-        $9::integer[],
-        $10::timestamptz[],
-        $11::timestamptz[],
-        $12::timestamptz[]
-    ) AS definition(code, label, value_type, enabled, points_enabled, prize_enabled, points, sort_order, closes_at, created_at, updated_at)
+	        $5::boolean[],
+	        $6::boolean[],
+	        $7::boolean[],
+	        $8::text[],
+	        $9::bigint[],
+	        $10::double precision[],
+	        $11::text[],
+	        $12::integer[],
+	        $13::integer[],
+	        $14::timestamptz[],
+	        $15::timestamptz[],
+	        $16::timestamptz[]
+	    ) AS definition(code, label, value_type, enabled, points_enabled, prize_enabled, prize_type, prize_fixed_amount_cents, prize_percentage, prize_share_policy, points, sort_order, closes_at, created_at, updated_at)
 ),
 disabled AS (
     UPDATE global_prediction_definitions
@@ -1918,10 +1950,14 @@ upserted AS (
         code,
         label,
         value_type,
-        enabled,
-        points_enabled,
-        prize_enabled,
-        points,
+	        enabled,
+	        points_enabled,
+	        prize_enabled,
+	        prize_type,
+	        prize_fixed_amount_cents,
+	        prize_percentage,
+	        prize_share_policy,
+	        points,
         sort_order,
         closes_at,
         created_at,
@@ -1932,10 +1968,14 @@ upserted AS (
         code,
         label,
         value_type,
-        enabled,
-        points_enabled,
-        prize_enabled,
-        points,
+	        enabled,
+	        points_enabled,
+	        prize_enabled,
+	        prize_type,
+	        prize_fixed_amount_cents,
+	        prize_percentage,
+	        prize_share_policy,
+	        points,
         sort_order,
         closes_at,
         created_at,
@@ -1944,10 +1984,14 @@ upserted AS (
     ON CONFLICT (pool_id, code) DO UPDATE SET
         label = EXCLUDED.label,
         value_type = EXCLUDED.value_type,
-        enabled = EXCLUDED.enabled,
-        points_enabled = EXCLUDED.points_enabled,
-        prize_enabled = EXCLUDED.prize_enabled,
-        points = EXCLUDED.points,
+	        enabled = EXCLUDED.enabled,
+	        points_enabled = EXCLUDED.points_enabled,
+	        prize_enabled = EXCLUDED.prize_enabled,
+	        prize_type = EXCLUDED.prize_type,
+	        prize_fixed_amount_cents = EXCLUDED.prize_fixed_amount_cents,
+	        prize_percentage = EXCLUDED.prize_percentage,
+	        prize_share_policy = EXCLUDED.prize_share_policy,
+	        points = EXCLUDED.points,
         sort_order = EXCLUDED.sort_order,
         closes_at = EXCLUDED.closes_at,
         updated_at = EXCLUDED.updated_at

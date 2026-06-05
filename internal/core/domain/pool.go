@@ -28,7 +28,15 @@ const (
 	ScoringRuleGlobalBestDefense  = "global_best_defense"
 )
 
-const PrizeRuleRanking = "ranking"
+const (
+	PrizeRuleRanking = "ranking"
+
+	GlobalPredictionPrizeTypeNone       = "none"
+	GlobalPredictionPrizeTypeFixed      = "fixed"
+	GlobalPredictionPrizeTypePercentage = "percentage"
+
+	GlobalPredictionPrizeShareSplitEqual = "split_equal"
+)
 
 type PredictionMode string
 type MatchResultScoringMode string
@@ -190,6 +198,34 @@ type PrizePreview struct {
 	ConfirmedTotalCents int64
 	Rules               []PrizeRule
 	Payouts             []PrizePayout
+}
+
+type GlobalPredictionPrizePreview struct {
+	PoolID              string
+	Currency            string
+	ConfirmedTotalCents int64
+	Prizes              []GlobalPredictionPrize
+}
+
+type GlobalPredictionPrize struct {
+	DefinitionID          string
+	Code                  string
+	Label                 string
+	PrizeType             string
+	PrizeFixedAmountCents int64
+	PrizePercentage       float64
+	PrizeSharePolicy      string
+	EstimatedTotalCents   int64
+	ResultRecorded        bool
+	Winners               []GlobalPredictionPrizeWinner
+}
+
+type GlobalPredictionPrizeWinner struct {
+	UserID               string
+	UserName             string
+	Username             string
+	PredictionID         string
+	EstimatedAmountCents int64
 }
 
 type Payment struct {

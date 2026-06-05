@@ -45,15 +45,19 @@ type SaveMatchUnderdogBonusInput struct {
 }
 
 type GlobalPredictionDefinitionInput struct {
-	Code          string
-	Label         string
-	ValueType     string
-	Enabled       bool
-	PointsEnabled bool
-	PrizeEnabled  bool
-	Points        int
-	SortOrder     int
-	ClosesAt      *time.Time
+	Code                  string
+	Label                 string
+	ValueType             string
+	Enabled               bool
+	PointsEnabled         bool
+	PrizeEnabled          bool
+	PrizeType             string
+	PrizeFixedAmountCents int64
+	PrizePercentage       float64
+	PrizeSharePolicy      string
+	Points                int
+	SortOrder             int
+	ClosesAt              *time.Time
 }
 
 type GlobalPredictionTemplateInput struct {
@@ -112,6 +116,7 @@ type PredictionUseCase interface {
 	SaveGlobalPrediction(ctx context.Context, input SaveGlobalPredictionInput) (domain.GlobalPrediction, error)
 	ListGlobalPredictionResults(ctx context.Context, poolID string, userID string) ([]domain.GlobalPredictionResult, error)
 	SaveGlobalPredictionResult(ctx context.Context, input SaveGlobalPredictionResultInput) (domain.GlobalPredictionResult, error)
+	GetGlobalPredictionPrizePreview(ctx context.Context, poolID string, userID string) (domain.GlobalPredictionPrizePreview, error)
 	GeneratePredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error)
 	GetPredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error)
 	ListMatchResultAuditLogs(ctx context.Context, poolID string, userID string, matchID string) ([]domain.MatchResultAuditLog, error)

@@ -104,19 +104,23 @@ type matchUnderdogBonusResponse struct {
 }
 
 type globalPredictionDefinitionResponse struct {
-	ID            string     `json:"id"`
-	PoolID        string     `json:"pool_id"`
-	Code          string     `json:"code"`
-	Label         string     `json:"label"`
-	ValueType     string     `json:"value_type"`
-	Enabled       bool       `json:"enabled"`
-	PointsEnabled bool       `json:"points_enabled"`
-	PrizeEnabled  bool       `json:"prize_enabled"`
-	Points        int        `json:"points"`
-	SortOrder     int        `json:"sort_order"`
-	ClosesAt      *time.Time `json:"closes_at"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+	ID                    string     `json:"id"`
+	PoolID                string     `json:"pool_id"`
+	Code                  string     `json:"code"`
+	Label                 string     `json:"label"`
+	ValueType             string     `json:"value_type"`
+	Enabled               bool       `json:"enabled"`
+	PointsEnabled         bool       `json:"points_enabled"`
+	PrizeEnabled          bool       `json:"prize_enabled"`
+	PrizeType             string     `json:"prize_type"`
+	PrizeFixedAmountCents int64      `json:"prize_fixed_amount_cents"`
+	PrizePercentage       float64    `json:"prize_percentage"`
+	PrizeSharePolicy      string     `json:"prize_share_policy"`
+	Points                int        `json:"points"`
+	SortOrder             int        `json:"sort_order"`
+	ClosesAt              *time.Time `json:"closes_at"`
+	CreatedAt             time.Time  `json:"created_at"`
+	UpdatedAt             time.Time  `json:"updated_at"`
 }
 
 type globalPredictionTemplateResponse struct {
@@ -166,6 +170,35 @@ type globalPredictionResultResponse struct {
 	RecordedAt   time.Time `json:"recorded_at"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type globalPredictionPrizePreviewResponse struct {
+	PoolID              string                          `json:"pool_id"`
+	Currency            string                          `json:"currency"`
+	ConfirmedTotalCents int64                           `json:"confirmed_total_cents"`
+	Prizes              []globalPredictionPrizeResponse `json:"prizes"`
+}
+
+type globalPredictionPrizeResponse struct {
+	DefinitionID          string                                `json:"definition_id"`
+	Code                  string                                `json:"code"`
+	Label                 string                                `json:"label"`
+	PrizeType             string                                `json:"prize_type"`
+	PrizeFixedAmountCents int64                                 `json:"prize_fixed_amount_cents"`
+	PrizePercentage       float64                               `json:"prize_percentage"`
+	PrizeSharePolicy      string                                `json:"prize_share_policy"`
+	EstimatedTotalCents   int64                                 `json:"estimated_total_cents"`
+	ResultRecorded        bool                                  `json:"result_recorded"`
+	WinnerCount           int                                   `json:"winner_count"`
+	Winners               []globalPredictionPrizeWinnerResponse `json:"winners"`
+}
+
+type globalPredictionPrizeWinnerResponse struct {
+	UserID               string `json:"user_id"`
+	UserName             string `json:"user_name"`
+	Username             string `json:"username"`
+	PredictionID         string `json:"prediction_id"`
+	EstimatedAmountCents int64  `json:"estimated_amount_cents"`
 }
 
 type predictionMatchStatusResponse struct {
@@ -430,19 +463,23 @@ func nullableTime(value time.Time) *time.Time {
 
 func mapGlobalPredictionDefinition(definition domain.GlobalPredictionDefinition) globalPredictionDefinitionResponse {
 	return globalPredictionDefinitionResponse{
-		ID:            definition.ID,
-		PoolID:        definition.PoolID,
-		Code:          definition.Code,
-		Label:         definition.Label,
-		ValueType:     string(definition.ValueType),
-		Enabled:       definition.Enabled,
-		PointsEnabled: definition.PointsEnabled,
-		PrizeEnabled:  definition.PrizeEnabled,
-		Points:        definition.Points,
-		SortOrder:     definition.SortOrder,
-		ClosesAt:      definition.ClosesAt,
-		CreatedAt:     definition.CreatedAt,
-		UpdatedAt:     definition.UpdatedAt,
+		ID:                    definition.ID,
+		PoolID:                definition.PoolID,
+		Code:                  definition.Code,
+		Label:                 definition.Label,
+		ValueType:             string(definition.ValueType),
+		Enabled:               definition.Enabled,
+		PointsEnabled:         definition.PointsEnabled,
+		PrizeEnabled:          definition.PrizeEnabled,
+		PrizeType:             definition.PrizeType,
+		PrizeFixedAmountCents: definition.PrizeFixedAmountCents,
+		PrizePercentage:       definition.PrizePercentage,
+		PrizeSharePolicy:      definition.PrizeSharePolicy,
+		Points:                definition.Points,
+		SortOrder:             definition.SortOrder,
+		ClosesAt:              definition.ClosesAt,
+		CreatedAt:             definition.CreatedAt,
+		UpdatedAt:             definition.UpdatedAt,
 	}
 }
 
@@ -478,6 +515,42 @@ func mapGlobalPredictionResult(result domain.GlobalPredictionResult) globalPredi
 		RecordedAt:   result.RecordedAt,
 		CreatedAt:    result.CreatedAt,
 		UpdatedAt:    result.UpdatedAt,
+	}
+}
+
+func mapGlobalPredictionPrizePreview(preview domain.GlobalPredictionPrizePreview) globalPredictionPrizePreviewResponse {
+	prizes := make([]globalPredictionPrizeResponse, 0, len(preview.Prizes))
+	for _, prize := range preview.Prizes {
+		winners := make([]globalPredictionPrizeWinnerResponse, 0, len(prize.Winners))
+		for _, winner := range prize.Winners {
+			winners = append(winners, globalPredictionPrizeWinnerResponse{
+				UserID:               winner.UserID,
+				UserName:             winner.UserName,
+				Username:             winner.Username,
+				PredictionID:         winner.PredictionID,
+				EstimatedAmountCents: winner.EstimatedAmountCents,
+			})
+		}
+		prizes = append(prizes, globalPredictionPrizeResponse{
+			DefinitionID:          prize.DefinitionID,
+			Code:                  prize.Code,
+			Label:                 prize.Label,
+			PrizeType:             prize.PrizeType,
+			PrizeFixedAmountCents: prize.PrizeFixedAmountCents,
+			PrizePercentage:       prize.PrizePercentage,
+			PrizeSharePolicy:      prize.PrizeSharePolicy,
+			EstimatedTotalCents:   prize.EstimatedTotalCents,
+			ResultRecorded:        prize.ResultRecorded,
+			WinnerCount:           len(prize.Winners),
+			Winners:               winners,
+		})
+	}
+
+	return globalPredictionPrizePreviewResponse{
+		PoolID:              preview.PoolID,
+		Currency:            preview.Currency,
+		ConfirmedTotalCents: preview.ConfirmedTotalCents,
+		Prizes:              prizes,
 	}
 }
 

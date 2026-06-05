@@ -181,6 +181,7 @@ type predictionUseCaseStub struct {
 	saveGlobalPrediction  func(context.Context, ports.SaveGlobalPredictionInput) (domain.GlobalPrediction, error)
 	listGlobalResults     func(context.Context, string, string) ([]domain.GlobalPredictionResult, error)
 	saveGlobalResult      func(context.Context, ports.SaveGlobalPredictionResultInput) (domain.GlobalPredictionResult, error)
+	globalPrizePreview    func(context.Context, string, string) (domain.GlobalPredictionPrizePreview, error)
 	snapshot              func(context.Context, string, string, string) (domain.PredictionSnapshot, error)
 	getSnapshot           func(context.Context, string, string, string) (domain.PredictionSnapshot, error)
 	auditLogs             func(context.Context, string, string, string) ([]domain.MatchResultAuditLog, error)
@@ -275,6 +276,13 @@ func (s predictionUseCaseStub) SaveGlobalPredictionResult(ctx context.Context, i
 		return domain.GlobalPredictionResult{}, errors.New("unexpected save global prediction result")
 	}
 	return s.saveGlobalResult(ctx, input)
+}
+
+func (s predictionUseCaseStub) GetGlobalPredictionPrizePreview(ctx context.Context, poolID string, userID string) (domain.GlobalPredictionPrizePreview, error) {
+	if s.globalPrizePreview == nil {
+		return domain.GlobalPredictionPrizePreview{}, errors.New("unexpected global prize preview")
+	}
+	return s.globalPrizePreview(ctx, poolID, userID)
 }
 
 func (s predictionUseCaseStub) GeneratePredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error) {
@@ -396,6 +404,8 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var listGlobalResultsPoolID string
 	var listGlobalResultsUserID string
 	var saveGlobalResultInput ports.SaveGlobalPredictionResultInput
+	var globalPrizePreviewPoolID string
+	var globalPrizePreviewUserID string
 	var listPredictionsPoolID string
 	var listPredictionsUserID string
 	var summaryPoolID string
@@ -575,6 +585,11 @@ func TestAPISuccessRoutes(t *testing.T) {
 			saveGlobalResultInput = input
 			return testGlobalPredictionResult(now), nil
 		},
+		globalPrizePreview: func(_ context.Context, poolID string, userID string) (domain.GlobalPredictionPrizePreview, error) {
+			globalPrizePreviewPoolID = poolID
+			globalPrizePreviewUserID = userID
+			return testGlobalPredictionPrizePreview(), nil
+		},
 		list: func(_ context.Context, poolID string, userID string) ([]domain.Prediction, error) {
 			listPredictionsPoolID = poolID
 			listPredictionsUserID = userID
@@ -646,6 +661,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/global-predictions/global_champion", `{"value_text":"team-colombia"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/global-results", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/global-results/global_champion", `{"value_text":"team-colombia"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/global-prizes/preview", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/match-results/match-id", `{"home_score":2,"away_score":1,"result_status":"final"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/match-results/match-id/audit-logs", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/predictions/match-id", `{"home_score":2,"away_score":1}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -819,6 +835,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 		saveGlobalResultInput.DefinitionCode != "global_champion" ||
 		saveGlobalResultInput.ValueText != "team-colombia" {
 		t.Fatalf("save global result input not forwarded: %#v", saveGlobalResultInput)
+	}
+	if globalPrizePreviewPoolID != "pool-id" || globalPrizePreviewUserID != "user-id" {
+		t.Fatalf("global prize preview input = %q/%q, want pool-id/user-id", globalPrizePreviewPoolID, globalPrizePreviewUserID)
 	}
 	if listPredictionsPoolID != "pool-id" || listPredictionsUserID != "user-id" {
 		t.Fatalf("list predictions input = %q/%q, want pool-id/user-id", listPredictionsPoolID, listPredictionsUserID)
@@ -1810,17 +1829,48 @@ func testMatchUnderdogBonus(now time.Time) domain.MatchUnderdogBonus {
 
 func testGlobalPredictionDefinition(now time.Time) domain.GlobalPredictionDefinition {
 	return domain.GlobalPredictionDefinition{
-		ID:            "definition-id",
-		PoolID:        "pool-id",
-		Code:          domain.ScoringRuleGlobalChampion,
-		Label:         "Campeon",
-		ValueType:     domain.GlobalPredictionValueTypeTeam,
-		Enabled:       true,
-		PointsEnabled: true,
-		Points:        10,
-		SortOrder:     1,
-		CreatedAt:     now,
-		UpdatedAt:     now,
+		ID:               "definition-id",
+		PoolID:           "pool-id",
+		Code:             domain.ScoringRuleGlobalChampion,
+		Label:            "Campeon",
+		ValueType:        domain.GlobalPredictionValueTypeTeam,
+		Enabled:          true,
+		PointsEnabled:    true,
+		PrizeType:        domain.GlobalPredictionPrizeTypeNone,
+		PrizeSharePolicy: domain.GlobalPredictionPrizeShareSplitEqual,
+		Points:           10,
+		SortOrder:        1,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	}
+}
+
+func testGlobalPredictionPrizePreview() domain.GlobalPredictionPrizePreview {
+	return domain.GlobalPredictionPrizePreview{
+		PoolID:              "pool-id",
+		Currency:            "COP",
+		ConfirmedTotalCents: 100000,
+		Prizes: []domain.GlobalPredictionPrize{
+			{
+				DefinitionID:        "definition-id",
+				Code:                domain.ScoringRuleGlobalChampion,
+				Label:               "Campeon",
+				PrizeType:           domain.GlobalPredictionPrizeTypePercentage,
+				PrizePercentage:     10,
+				PrizeSharePolicy:    domain.GlobalPredictionPrizeShareSplitEqual,
+				EstimatedTotalCents: 10000,
+				ResultRecorded:      true,
+				Winners: []domain.GlobalPredictionPrizeWinner{
+					{
+						UserID:               "user-id",
+						UserName:             "Admin",
+						Username:             "admin",
+						PredictionID:         "global-prediction-id",
+						EstimatedAmountCents: 10000,
+					},
+				},
+			},
+		},
 	}
 }
 
