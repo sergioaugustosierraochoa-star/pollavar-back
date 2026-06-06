@@ -28,6 +28,15 @@ type changePasswordRequest struct {
 	NewPassword     string `json:"new_password"`
 }
 
+type requestPasswordResetRequest struct {
+	Identifier string `json:"identifier"`
+}
+
+type resetPasswordRequest struct {
+	Token       string `json:"token"`
+	NewPassword string `json:"new_password"`
+}
+
 type updateProfileRequest struct {
 	Name     string `json:"name"`
 	Username string `json:"username"`
@@ -139,6 +148,43 @@ func (a *API) changePassword(w http.ResponseWriter, req *http.Request) {
 		Token:           bearerToken(req.Header.Get("Authorization")),
 		CurrentPassword: payload.CurrentPassword,
 		NewPassword:     payload.NewPassword,
+	})
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+
+	writeNoContent(w)
+}
+
+func (a *API) requestPasswordReset(w http.ResponseWriter, req *http.Request) {
+	var payload requestPasswordResetRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	err := a.auth.RequestPasswordReset(req.Context(), ports.RequestPasswordResetInput{
+		Identifier: payload.Identifier,
+	})
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+
+	writeNoContent(w)
+}
+
+func (a *API) resetPassword(w http.ResponseWriter, req *http.Request) {
+	var payload resetPasswordRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	err := a.auth.ResetPassword(req.Context(), ports.ResetPasswordInput{
+		Token:       payload.Token,
+		NewPassword: payload.NewPassword,
 	})
 	if err != nil {
 		writeAuthError(w, err)

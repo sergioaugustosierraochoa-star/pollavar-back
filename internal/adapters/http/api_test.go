@@ -21,6 +21,8 @@ type authUseCaseStub struct {
 	profile        func(context.Context, string) (domain.User, error)
 	updateProfile  func(context.Context, ports.UpdateProfileInput) (domain.User, error)
 	changePassword func(context.Context, ports.ChangePasswordInput) error
+	requestReset   func(context.Context, ports.RequestPasswordResetInput) error
+	resetPassword  func(context.Context, ports.ResetPasswordInput) error
 }
 
 func (s authUseCaseStub) Register(ctx context.Context, input ports.RegisterUserInput) (ports.AuthResult, error) {
@@ -56,6 +58,20 @@ func (s authUseCaseStub) ChangePassword(ctx context.Context, input ports.ChangeP
 		return errors.New("unexpected change password")
 	}
 	return s.changePassword(ctx, input)
+}
+
+func (s authUseCaseStub) RequestPasswordReset(ctx context.Context, input ports.RequestPasswordResetInput) error {
+	if s.requestReset == nil {
+		return errors.New("unexpected request password reset")
+	}
+	return s.requestReset(ctx, input)
+}
+
+func (s authUseCaseStub) ResetPassword(ctx context.Context, input ports.ResetPasswordInput) error {
+	if s.resetPassword == nil {
+		return errors.New("unexpected reset password")
+	}
+	return s.resetPassword(ctx, input)
 }
 
 type tournamentUseCaseStub struct {
@@ -581,6 +597,8 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var summaryUserID string
 	var updateProfileInput ports.UpdateProfileInput
 	var changePasswordInput ports.ChangePasswordInput
+	var requestPasswordResetInput ports.RequestPasswordResetInput
+	var resetPasswordInput ports.ResetPasswordInput
 	var statusesPoolID string
 	var statusesUserID string
 	var rankingPoolID string
@@ -612,6 +630,14 @@ func TestAPISuccessRoutes(t *testing.T) {
 		},
 		changePassword: func(_ context.Context, input ports.ChangePasswordInput) error {
 			changePasswordInput = input
+			return nil
+		},
+		requestReset: func(_ context.Context, input ports.RequestPasswordResetInput) error {
+			requestPasswordResetInput = input
+			return nil
+		},
+		resetPassword: func(_ context.Context, input ports.ResetPasswordInput) error {
+			resetPasswordInput = input
 			return nil
 		},
 	}, tournamentUseCaseStub{
@@ -878,6 +904,8 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/auth/me", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/me", `{"name":"Admin PollaVAR","username":"admin_pollavar","email":"admin.pollavar@example.com"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/password", `{"current_password":"supersecret","new_password":"newsecret"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusNoContent)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/auth/password-reset", `{"identifier":"admin@example.com"}`, nil, http.StatusNoContent)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/password-reset", `{"token":"reset-token","new_password":"newsecret"}`, nil, http.StatusNoContent)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments", "", nil, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments/fifa-world-cup-2026", "", nil, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/tournaments/tournament-id/tiebreakers", `{"tiebreakers":["points","goals_for"]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -941,6 +969,12 @@ func TestAPISuccessRoutes(t *testing.T) {
 	}
 	if changePasswordInput.Token != "token" || changePasswordInput.CurrentPassword != "supersecret" || changePasswordInput.NewPassword != "newsecret" {
 		t.Fatalf("change password input = %#v", changePasswordInput)
+	}
+	if requestPasswordResetInput.Identifier != "admin@example.com" {
+		t.Fatalf("request password reset input = %#v", requestPasswordResetInput)
+	}
+	if resetPasswordInput.Token != "reset-token" || resetPasswordInput.NewPassword != "newsecret" {
+		t.Fatalf("reset password input = %#v", resetPasswordInput)
 	}
 	if generateBracketInput.TournamentID != "tournament-id" || generateBracketInput.StageID != "round-2" || len(generateBracketInput.Slots) != 2 || len(generateBracketInput.SourceMatches) != 2 {
 		t.Fatalf("generate bracket input not forwarded: %#v", generateBracketInput)
@@ -1669,6 +1703,12 @@ func TestAPIErrorRoutes(t *testing.T) {
 		changePassword: func(context.Context, ports.ChangePasswordInput) error {
 			return domain.ErrUnauthorized
 		},
+		requestReset: func(context.Context, ports.RequestPasswordResetInput) error {
+			return domain.ErrInvalidInput
+		},
+		resetPassword: func(context.Context, ports.ResetPasswordInput) error {
+			return domain.ErrInvalidCredentials
+		},
 	}, tournamentUseCaseStub{
 		list: func(context.Context) ([]domain.Tournament, error) {
 			return nil, errors.New("list failed")
@@ -1755,6 +1795,10 @@ func TestAPIErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/me", `{"name":"Admin","username":"admin","email":"admin@example.com"}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/password", "{", nil, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/password", `{"current_password":"wrong","new_password":"newsecret"}`, nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/auth/password-reset", "{", nil, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/auth/password-reset", `{"identifier":" "}`, nil, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/password-reset", "{", nil, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/password-reset", `{"token":"missing","new_password":"newsecret"}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments", "", nil, http.StatusInternalServerError)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments/missing", "", nil, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments/broken", "", nil, http.StatusInternalServerError)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	httpadapter "pollavar-back/internal/adapters/http"
 	"pollavar-back/internal/adapters/persistence/memory"
@@ -12,6 +13,7 @@ import (
 	"pollavar-back/internal/core/ports"
 	"pollavar-back/internal/core/usecases"
 	"pollavar-back/internal/platform/config"
+	"pollavar-back/internal/platform/email"
 	"pollavar-back/internal/platform/security"
 
 	"github.com/jackc/pgx/v5"
@@ -26,12 +28,26 @@ type App struct {
 
 func NewApp(ctx context.Context, cfg config.Config) (App, error) {
 	passwordHasher := security.NewPBKDF2PasswordHasher()
-	userRepository, sessionRepository, tournamentRepository, poolRepository, predictionRepository, closeRepository, err := newRepositories(ctx, cfg)
+	userRepository, sessionRepository, passwordResetRepository, tournamentRepository, poolRepository, predictionRepository, closeRepository, err := newRepositories(ctx, cfg)
 	if err != nil {
 		return App{}, err
 	}
 
-	authService := usecases.NewAuthService(userRepository, sessionRepository, passwordHasher)
+	emailSender, err := newEmailSender(cfg)
+	if err != nil {
+		closeRepository()
+		return App{}, err
+	}
+
+	authService := usecases.NewAuthServiceWithPasswordReset(
+		userRepository,
+		sessionRepository,
+		passwordResetRepository,
+		passwordHasher,
+		emailSender,
+		time.Duration(cfg.PasswordResetTokenTTLMinutes)*time.Minute,
+		cfg.AppPublicURL,
+	)
 	tournamentService := usecases.NewTournamentService(tournamentRepository)
 	poolService := usecases.NewPoolServiceWithPredictionActivity(poolRepository, tournamentRepository, predictionRepository)
 	predictionService := usecases.NewPredictionServiceWithTournaments(poolRepository, predictionRepository, tournamentRepository)
@@ -42,18 +58,29 @@ func NewApp(ctx context.Context, cfg config.Config) (App, error) {
 	}, nil
 }
 
-func newRepositories(ctx context.Context, cfg config.Config) (ports.UserRepository, ports.SessionRepository, ports.TournamentRepository, ports.PoolRepository, ports.PredictionRepository, func(), error) {
+func newEmailSender(cfg config.Config) (ports.EmailSender, error) {
+	switch strings.ToLower(strings.TrimSpace(cfg.EmailProvider)) {
+	case "", "log":
+		return email.NewLogSender(), nil
+	default:
+		return nil, fmt.Errorf("unsupported email provider: %s", cfg.EmailProvider)
+	}
+}
+
+func newRepositories(ctx context.Context, cfg config.Config) (ports.UserRepository, ports.SessionRepository, ports.PasswordResetRepository, ports.TournamentRepository, ports.PoolRepository, ports.PredictionRepository, func(), error) {
 	if strings.TrimSpace(cfg.DatabaseURL) == "" {
-		return memory.NewUserRepository(), memory.NewSessionRepository(), memory.NewTournamentRepository(), memory.NewPoolRepository(), memory.NewPredictionRepository(), func() {}, nil
+		userRepository := memory.NewUserRepository()
+		sessionRepository := memory.NewSessionRepository()
+		return userRepository, sessionRepository, memory.NewPasswordResetRepository(userRepository, sessionRepository), memory.NewTournamentRepository(), memory.NewPoolRepository(), memory.NewPredictionRepository(), func() {}, nil
 	}
 
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, fmt.Errorf("create postgres pool: %w", err)
+		return nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("create postgres pool: %w", err)
 	}
 
 	queryer := pgxPoolQueryer{pool: pool}
-	return postgres.NewUserRepository(queryer), postgres.NewSessionRepository(queryer), postgres.NewTournamentRepository(queryer), postgres.NewPoolRepository(queryer), postgres.NewPredictionRepository(queryer), pool.Close, nil
+	return postgres.NewUserRepository(queryer), postgres.NewSessionRepository(queryer), postgres.NewPasswordResetRepository(queryer), postgres.NewTournamentRepository(queryer), postgres.NewPoolRepository(queryer), postgres.NewPredictionRepository(queryer), pool.Close, nil
 }
 
 type pgxPool interface {

@@ -59,6 +59,41 @@ func (s sessionRepositoryStub) DeleteByUserID(ctx context.Context, userID string
 	return s.deleteByUser(ctx, userID)
 }
 
+type passwordResetRepositoryStub struct {
+	create          func(context.Context, domain.PasswordReset) (domain.PasswordReset, error)
+	getValid        func(context.Context, string, time.Time) (domain.PasswordReset, error)
+	complete        func(context.Context, string, domain.UserCredentials, time.Time) error
+	deletePendingBy func(context.Context, string) error
+}
+
+func (s passwordResetRepositoryStub) Create(ctx context.Context, reset domain.PasswordReset) (domain.PasswordReset, error) {
+	if s.create == nil {
+		return domain.PasswordReset{}, errors.New("unexpected create password reset")
+	}
+	return s.create(ctx, reset)
+}
+
+func (s passwordResetRepositoryStub) GetValidByTokenHash(ctx context.Context, tokenHash string, now time.Time) (domain.PasswordReset, error) {
+	if s.getValid == nil {
+		return domain.PasswordReset{}, errors.New("unexpected get password reset")
+	}
+	return s.getValid(ctx, tokenHash, now)
+}
+
+func (s passwordResetRepositoryStub) CompletePasswordReset(ctx context.Context, resetID string, credentials domain.UserCredentials, usedAt time.Time) error {
+	if s.complete == nil {
+		return errors.New("unexpected complete password reset")
+	}
+	return s.complete(ctx, resetID, credentials, usedAt)
+}
+
+func (s passwordResetRepositoryStub) DeletePendingByUserID(ctx context.Context, userID string) error {
+	if s.deletePendingBy == nil {
+		return errors.New("unexpected delete pending password resets")
+	}
+	return s.deletePendingBy(ctx, userID)
+}
+
 type passwordHasherStub struct {
 	hash        string
 	hashErr     error
@@ -497,5 +532,65 @@ func TestAuthServiceChangePasswordRejectsInvalidCurrentPassword(t *testing.T) {
 	})
 	if !errors.Is(err, domain.ErrInvalidCredentials) {
 		t.Fatalf("ChangePassword error = %v, want %v", err, domain.ErrInvalidCredentials)
+	}
+}
+
+func TestAuthServiceResetPasswordCompletesAtomically(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	var completedResetID string
+	var completedCredentials domain.UserCredentials
+	var completedUsedAt time.Time
+	service := NewAuthServiceWithPasswordReset(userRepositoryStub{
+		get: func(_ context.Context, id string) (domain.User, error) {
+			if id != "user-id" {
+				t.Fatalf("ResetPassword requested unexpected user id: %s", id)
+			}
+			return domain.User{ID: id, Email: "user@example.com"}, nil
+		},
+		find: func(_ context.Context, identifier string) (domain.User, domain.UserCredentials, error) {
+			if identifier != "user@example.com" {
+				t.Fatalf("ResetPassword requested unexpected identifier: %s", identifier)
+			}
+			return domain.User{ID: "user-id"}, domain.UserCredentials{UserID: "user-id", PasswordHash: "old-hash"}, nil
+		},
+		update: func(context.Context, domain.UserCredentials) error {
+			t.Fatal("ResetPassword should complete credentials through password reset repository")
+			return nil
+		},
+	}, sessionRepositoryStub{
+		deleteByUser: func(context.Context, string) error {
+			t.Fatal("ResetPassword should delete sessions through password reset repository")
+			return nil
+		},
+	}, passwordResetRepositoryStub{
+		getValid: func(_ context.Context, tokenHash string, requestedAt time.Time) (domain.PasswordReset, error) {
+			if tokenHash == "" || !requestedAt.Equal(now) {
+				t.Fatalf("GetValidByTokenHash received %q/%s", tokenHash, requestedAt)
+			}
+			return domain.PasswordReset{ID: "reset-id", UserID: "user-id", ExpiresAt: now.Add(time.Minute)}, nil
+		},
+		complete: func(_ context.Context, resetID string, credentials domain.UserCredentials, usedAt time.Time) error {
+			completedResetID = resetID
+			completedCredentials = credentials
+			completedUsedAt = usedAt
+			return nil
+		},
+	}, passwordHasherStub{
+		hash: "new-hash",
+		compare: func(password string, encodedHash string) bool {
+			return password == "old-password" && encodedHash == "old-hash"
+		},
+	}, noopEmailSender{}, time.Minute, "http://localhost:3001")
+	service.now = func() time.Time { return now }
+
+	err := service.ResetPassword(context.Background(), ports.ResetPasswordInput{
+		Token:       "reset-token",
+		NewPassword: "new-password",
+	})
+	if err != nil {
+		t.Fatalf("ResetPassword returned error: %v", err)
+	}
+	if completedResetID != "reset-id" || completedCredentials.UserID != "user-id" || completedCredentials.PasswordHash != "new-hash" || !completedCredentials.UpdatedAt.Equal(now) || !completedUsedAt.Equal(now) {
+		t.Fatalf("ResetPassword completed unexpected state: reset=%q credentials=%#v usedAt=%s", completedResetID, completedCredentials, completedUsedAt)
 	}
 }

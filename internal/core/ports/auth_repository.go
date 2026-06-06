@@ -21,7 +21,18 @@ type SessionRepository interface {
 	DeleteByUserID(ctx context.Context, userID string) error
 }
 
+type PasswordResetRepository interface {
+	Create(ctx context.Context, reset domain.PasswordReset) (domain.PasswordReset, error)
+	GetValidByTokenHash(ctx context.Context, tokenHash string, now time.Time) (domain.PasswordReset, error)
+	CompletePasswordReset(ctx context.Context, resetID string, credentials domain.UserCredentials, usedAt time.Time) error
+	DeletePendingByUserID(ctx context.Context, userID string) error
+}
+
 type PasswordHasher interface {
 	Hash(password string) (string, error)
 	Compare(password string, encodedHash string) bool
+}
+
+type EmailSender interface {
+	SendPasswordReset(ctx context.Context, message PasswordResetEmail) error
 }

@@ -228,6 +228,106 @@ func (r *SessionRepository) DeleteByUserID(ctx context.Context, userID string) e
 	return nil
 }
 
+type PasswordResetRepository struct {
+	mu       sync.RWMutex
+	users    *UserRepository
+	sessions *SessionRepository
+	resets   map[string]domain.PasswordReset
+}
+
+func NewPasswordResetRepository(users *UserRepository, sessions *SessionRepository) *PasswordResetRepository {
+	return &PasswordResetRepository{
+		users:    users,
+		sessions: sessions,
+		resets:   make(map[string]domain.PasswordReset),
+	}
+}
+
+func (r *PasswordResetRepository) Create(ctx context.Context, reset domain.PasswordReset) (domain.PasswordReset, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.PasswordReset{}, err
+	}
+	resetID, err := newID()
+	if err != nil {
+		return domain.PasswordReset{}, err
+	}
+	reset.ID = resetID
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.resets[reset.ID] = reset
+	return reset, nil
+}
+
+func (r *PasswordResetRepository) GetValidByTokenHash(ctx context.Context, tokenHash string, now time.Time) (domain.PasswordReset, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.PasswordReset{}, err
+	}
+	normalizedHash := strings.TrimSpace(tokenHash)
+	if normalizedHash == "" {
+		return domain.PasswordReset{}, domain.ErrInvalidCredentials
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, reset := range r.resets {
+		if reset.TokenHash == normalizedHash && reset.UsedAt == nil && reset.ExpiresAt.After(now) {
+			return reset, nil
+		}
+	}
+	return domain.PasswordReset{}, domain.ErrInvalidCredentials
+}
+
+func (r *PasswordResetRepository) CompletePasswordReset(ctx context.Context, id string, credentials domain.UserCredentials, usedAt time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	normalizedID := strings.TrimSpace(id)
+	normalizedUserID := strings.TrimSpace(credentials.UserID)
+
+	r.users.mu.Lock()
+	defer r.users.mu.Unlock()
+	r.sessions.mu.Lock()
+	defer r.sessions.mu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	reset, exists := r.resets[normalizedID]
+	if !exists || reset.UsedAt != nil || reset.UserID != normalizedUserID {
+		return domain.ErrInvalidCredentials
+	}
+	if _, exists := r.users.users[normalizedUserID]; !exists {
+		return domain.ErrUserNotFound
+	}
+
+	usedAt = usedAt.UTC()
+	reset.UsedAt = &usedAt
+	r.resets[normalizedID] = reset
+	credentials.UserID = normalizedUserID
+	r.users.credentials[normalizedUserID] = credentials
+	for token, session := range r.sessions.sessions {
+		if session.UserID == normalizedUserID {
+			delete(r.sessions.sessions, token)
+		}
+	}
+	return nil
+}
+
+func (r *PasswordResetRepository) DeletePendingByUserID(ctx context.Context, userID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	normalizedUserID := strings.TrimSpace(userID)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, reset := range r.resets {
+		if reset.UserID == normalizedUserID && reset.UsedAt == nil {
+			delete(r.resets, id)
+		}
+	}
+	return nil
+}
+
 func newID() (string, error) {
 	var b [16]byte
 	if _, err := io.ReadFull(randomReader, b[:]); err != nil {

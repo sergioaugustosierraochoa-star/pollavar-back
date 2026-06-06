@@ -2,8 +2,15 @@ package usecases
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"net/mail"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -13,23 +20,43 @@ import (
 )
 
 const sessionTTL = 24 * time.Hour
+const defaultPasswordResetTTL = 30 * time.Minute
 
 var usernamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{2,31}$`)
+var passwordResetRandomReader io.Reader = rand.Reader
 
 type AuthService struct {
-	users    ports.UserRepository
-	sessions ports.SessionRepository
-	hasher   ports.PasswordHasher
-	now      func() time.Time
+	users                  ports.UserRepository
+	sessions               ports.SessionRepository
+	passwordResets         ports.PasswordResetRepository
+	hasher                 ports.PasswordHasher
+	emailSender            ports.EmailSender
+	passwordResetTTL       time.Duration
+	passwordResetPublicURL string
+	now                    func() time.Time
 }
 
 func NewAuthService(users ports.UserRepository, sessions ports.SessionRepository, hasher ports.PasswordHasher) AuthService {
 	return AuthService{
-		users:    users,
-		sessions: sessions,
-		hasher:   hasher,
-		now:      time.Now,
+		users:            users,
+		sessions:         sessions,
+		passwordResets:   noopPasswordResetRepository{},
+		hasher:           hasher,
+		emailSender:      noopEmailSender{},
+		passwordResetTTL: defaultPasswordResetTTL,
+		now:              time.Now,
 	}
+}
+
+func NewAuthServiceWithPasswordReset(users ports.UserRepository, sessions ports.SessionRepository, passwordResets ports.PasswordResetRepository, hasher ports.PasswordHasher, emailSender ports.EmailSender, passwordResetTTL time.Duration, passwordResetPublicURL string) AuthService {
+	service := NewAuthService(users, sessions, hasher)
+	service.passwordResets = passwordResets
+	service.emailSender = emailSender
+	if passwordResetTTL > 0 {
+		service.passwordResetTTL = passwordResetTTL
+	}
+	service.passwordResetPublicURL = strings.TrimRight(strings.TrimSpace(passwordResetPublicURL), "/")
+	return service
 }
 
 func (s AuthService) Register(ctx context.Context, input ports.RegisterUserInput) (ports.AuthResult, error) {
@@ -169,6 +196,89 @@ func (s AuthService) ChangePassword(ctx context.Context, input ports.ChangePassw
 	return s.sessions.DeleteByUserID(ctx, session.UserID)
 }
 
+func (s AuthService) RequestPasswordReset(ctx context.Context, input ports.RequestPasswordResetInput) error {
+	identifier := normalizeIdentifier(input.Identifier)
+	if identifier == "" {
+		return domain.ErrInvalidInput
+	}
+
+	user, _, err := s.users.FindByIdentifier(ctx, identifier)
+	if err != nil {
+		if errors.Is(err, domain.ErrUserNotFound) {
+			return nil
+		}
+		return err
+	}
+
+	token, err := newPasswordResetToken()
+	if err != nil {
+		return err
+	}
+
+	now := s.now().UTC()
+	expiresAt := now.Add(s.passwordResetTTL)
+	if err := s.passwordResets.DeletePendingByUserID(ctx, user.ID); err != nil {
+		return err
+	}
+	reset, err := s.passwordResets.Create(ctx, domain.PasswordReset{
+		UserID:    user.ID,
+		TokenHash: hashPasswordResetToken(token),
+		ExpiresAt: expiresAt,
+		CreatedAt: now,
+	})
+	if err != nil {
+		return err
+	}
+
+	return s.emailSender.SendPasswordReset(ctx, ports.PasswordResetEmail{
+		ToName:    user.Name,
+		ToEmail:   user.Email,
+		ResetURL:  s.passwordResetURL(token),
+		ExpiresAt: reset.ExpiresAt,
+	})
+}
+
+func (s AuthService) ResetPassword(ctx context.Context, input ports.ResetPasswordInput) error {
+	token := strings.TrimSpace(input.Token)
+	if token == "" || !isValidPassword(input.NewPassword) {
+		return domain.ErrInvalidInput
+	}
+
+	now := s.now().UTC()
+	reset, err := s.passwordResets.GetValidByTokenHash(ctx, hashPasswordResetToken(token), now)
+	if err != nil {
+		if errors.Is(err, domain.ErrUserNotFound) {
+			return domain.ErrInvalidCredentials
+		}
+		return err
+	}
+
+	user, err := s.users.GetByID(ctx, reset.UserID)
+	if err != nil {
+		return err
+	}
+	_, credentials, err := s.users.FindByIdentifier(ctx, user.Email)
+	if err != nil {
+		return err
+	}
+	if s.hasher.Compare(input.NewPassword, credentials.PasswordHash) {
+		return domain.ErrInvalidInput
+	}
+
+	passwordHash, err := s.hasher.Hash(input.NewPassword)
+	if err != nil {
+		return err
+	}
+	if err := s.passwordResets.CompletePasswordReset(ctx, reset.ID, domain.UserCredentials{
+		UserID:       reset.UserID,
+		PasswordHash: passwordHash,
+		UpdatedAt:    now,
+	}, now); err != nil {
+		return err
+	}
+	return nil
+}
+
 func (s AuthService) validSession(ctx context.Context, token string) (domain.Session, error) {
 	session, err := s.sessions.Get(ctx, strings.TrimSpace(token))
 	if err != nil {
@@ -224,4 +334,48 @@ func normalizeEmail(value string) (string, error) {
 func isValidPassword(password string) bool {
 	trimmed := strings.TrimSpace(password)
 	return password == trimmed && len(password) >= 8 && len(password) <= 128
+}
+
+func newPasswordResetToken() (string, error) {
+	var b [32]byte
+	if _, err := io.ReadFull(passwordResetRandomReader, b[:]); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b[:]), nil
+}
+
+func hashPasswordResetToken(token string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(token)))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s AuthService) passwordResetURL(token string) string {
+	if s.passwordResetPublicURL == "" {
+		return fmt.Sprintf("/reset-password?token=%s", url.QueryEscape(token))
+	}
+	return fmt.Sprintf("%s/reset-password?token=%s", s.passwordResetPublicURL, url.QueryEscape(token))
+}
+
+type noopEmailSender struct{}
+
+func (noopEmailSender) SendPasswordReset(context.Context, ports.PasswordResetEmail) error {
+	return nil
+}
+
+type noopPasswordResetRepository struct{}
+
+func (noopPasswordResetRepository) Create(context.Context, domain.PasswordReset) (domain.PasswordReset, error) {
+	return domain.PasswordReset{}, nil
+}
+
+func (noopPasswordResetRepository) GetValidByTokenHash(context.Context, string, time.Time) (domain.PasswordReset, error) {
+	return domain.PasswordReset{}, domain.ErrInvalidCredentials
+}
+
+func (noopPasswordResetRepository) CompletePasswordReset(context.Context, string, domain.UserCredentials, time.Time) error {
+	return nil
+}
+
+func (noopPasswordResetRepository) DeletePendingByUserID(context.Context, string) error {
+	return nil
 }

@@ -270,6 +270,78 @@ paths:
                     code: invalid_credentials
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/auth/password-reset:
+    post:
+      tags:
+        - Auth
+      summary: Solicita un enlace temporal para recuperar contrasena.
+      operationId: requestPasswordReset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequestPasswordResetRequest"
+            example:
+              identifier: admin@example.com
+      responses:
+        "204":
+          description: Solicitud procesada con respuesta neutra.
+        "400":
+          description: Request invalido o identificador vacio.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalid_request:
+                  value:
+                    code: invalid_request
+                invalid_input:
+                  value:
+                    code: invalid_input
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags:
+        - Auth
+      summary: Restablece la contrasena usando un token temporal.
+      operationId: resetPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetPasswordRequest"
+            example:
+              token: reset-token
+              new_password: newsecret
+      responses:
+        "204":
+          description: Contrasena restablecida.
+        "400":
+          description: Request invalido o nueva contrasena invalida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalid_request:
+                  value:
+                    code: invalid_request
+                invalid_input:
+                  value:
+                    code: invalid_input
+        "401":
+          description: Token ausente, invalido, expirado o ya utilizado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: invalid_credentials
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/tournaments:
     get:
       tags:
@@ -3182,6 +3254,34 @@ components:
           format: password
           minLength: 1
           example: supersecret
+        new_password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+          example: newsecret
+    RequestPasswordResetRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - identifier
+      properties:
+        identifier:
+          type: string
+          description: Username o email.
+          minLength: 1
+          example: admin@example.com
+    ResetPasswordRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - token
+        - new_password
+      properties:
+        token:
+          type: string
+          minLength: 1
+          example: reset-token
         new_password:
           type: string
           format: password

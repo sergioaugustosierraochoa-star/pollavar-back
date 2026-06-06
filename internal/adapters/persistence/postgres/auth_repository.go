@@ -25,6 +25,11 @@ type AuthQueryer interface {
 	QueryRow(ctx context.Context, sql string, args ...any) Row
 }
 
+type PasswordResetQueryer interface {
+	AuthQueryer
+	Begin(ctx context.Context) (PredictionTransaction, error)
+}
+
 type UserRepository struct {
 	db AuthQueryer
 }
@@ -173,6 +178,77 @@ func (r SessionRepository) DeleteByUserID(ctx context.Context, userID string) er
 	return nil
 }
 
+type PasswordResetRepository struct {
+	db PasswordResetQueryer
+}
+
+func NewPasswordResetRepository(db PasswordResetQueryer) PasswordResetRepository {
+	return PasswordResetRepository{db: db}
+}
+
+func (r PasswordResetRepository) Create(ctx context.Context, reset domain.PasswordReset) (domain.PasswordReset, error) {
+	return scanPasswordReset(r.db.QueryRow(ctx, createPasswordResetQuery,
+		reset.UserID,
+		reset.TokenHash,
+		reset.ExpiresAt,
+		reset.CreatedAt,
+	))
+}
+
+func (r PasswordResetRepository) GetValidByTokenHash(ctx context.Context, tokenHash string, now time.Time) (domain.PasswordReset, error) {
+	reset, err := scanPasswordReset(r.db.QueryRow(ctx, passwordResetByTokenHashQuery, strings.TrimSpace(tokenHash), now))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.PasswordReset{}, domain.ErrInvalidCredentials
+		}
+		return domain.PasswordReset{}, err
+	}
+	return reset, nil
+}
+
+func (r PasswordResetRepository) CompletePasswordReset(ctx context.Context, id string, credentials domain.UserCredentials, usedAt time.Time) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	resetID := strings.TrimSpace(id)
+	userID := strings.TrimSpace(credentials.UserID)
+	if err := tx.QueryRow(ctx, markPasswordResetUsedForUserQuery, resetID, userID, usedAt).Scan(&resetID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrInvalidCredentials
+		}
+		return err
+	}
+	if err := tx.QueryRow(ctx, updateCredentialsQuery, userID, credentials.PasswordHash, credentials.UpdatedAt).Scan(&userID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrUserNotFound
+		}
+		return err
+	}
+	if err := tx.QueryRow(ctx, deleteSessionsByUserIDQuery, userID).Scan(&userID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (r PasswordResetRepository) DeletePendingByUserID(ctx context.Context, userID string) error {
+	err := r.db.QueryRow(ctx, deletePendingPasswordResetsByUserIDQuery, strings.TrimSpace(userID)).Scan(&userID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
 func scanUser(row Row) (domain.User, error) {
 	var user domain.User
 	err := row.Scan(
@@ -189,6 +265,22 @@ func scanUser(row Row) (domain.User, error) {
 	}
 
 	return user, nil
+}
+
+func scanPasswordReset(row Row) (domain.PasswordReset, error) {
+	var reset domain.PasswordReset
+	err := row.Scan(
+		&reset.ID,
+		&reset.UserID,
+		&reset.TokenHash,
+		&reset.ExpiresAt,
+		&reset.UsedAt,
+		&reset.CreatedAt,
+	)
+	if err != nil {
+		return domain.PasswordReset{}, err
+	}
+	return reset, nil
 }
 
 func scanSession(row Row) (domain.Session, error) {
@@ -277,6 +369,37 @@ const deleteSessionsByUserIDQuery = `
 WITH deleted AS (
     DELETE FROM sessions
     WHERE user_id = $1
+    RETURNING user_id::text
+)
+SELECT COALESCE((SELECT user_id FROM deleted LIMIT 1), $1::text)
+`
+
+const createPasswordResetQuery = `
+INSERT INTO password_resets (user_id, token_hash, expires_at, created_at)
+VALUES ($1, $2, $3, $4)
+RETURNING id::text, user_id::text, token_hash, expires_at, used_at, created_at
+`
+
+const passwordResetByTokenHashQuery = `
+SELECT id::text, user_id::text, token_hash, expires_at, used_at, created_at
+FROM password_resets
+WHERE token_hash = $1
+  AND used_at IS NULL
+  AND expires_at > $2
+LIMIT 1
+`
+
+const markPasswordResetUsedForUserQuery = `
+UPDATE password_resets
+SET used_at = $3
+WHERE id = $1 AND user_id = $2 AND used_at IS NULL
+RETURNING id::text
+`
+
+const deletePendingPasswordResetsByUserIDQuery = `
+WITH deleted AS (
+    DELETE FROM password_resets
+    WHERE user_id = $1 AND used_at IS NULL
     RETURNING user_id::text
 )
 SELECT COALESCE((SELECT user_id FROM deleted LIMIT 1), $1::text)
