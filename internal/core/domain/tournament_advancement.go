@@ -7,9 +7,11 @@ const (
 	AdvancementRuleMatchLoser    = "match_loser"
 	AdvancementRuleTopNPerGroup  = "top_n_per_group"
 	AdvancementRuleBestGroupRank = "best_group_rank"
+	AdvancementRuleRankingTopN   = "ranking_top_n"
 	AdvancementRuleBye           = "bye"
 	MatchSlotGroupPosition       = "group_position"
 	MatchSlotBestGroupRank       = "best_group_rank"
+	MatchSlotRankingTopN         = "ranking_top_n"
 	MatchResultStatusFinal       = "final"
 )
 
@@ -29,6 +31,7 @@ func ResolveMatchAdvancementSlots(matches []Match, rules []AdvancementRule, resu
 	}
 	resolveGroupPositionSlots(resolved, rules, resultsByMatch)
 	resolveBestGroupRankSlots(resolved, rules, resultsByMatch)
+	resolveRankingTopNSlots(resolved, rules, resultsByMatch)
 
 	for {
 		changed := false
@@ -141,24 +144,7 @@ func advancementStandingRows(stageID string, groupID string, neededRanks int, ma
 		}
 		groupMatchCount++
 
-		homeRow := advancementStandingRowForTeam(rowsByTeam, match.HomeTeam)
-		awayRow := advancementStandingRowForTeam(rowsByTeam, match.AwayTeam)
-		homeRow.GoalsFor += result.HomeScore
-		homeRow.GoalsAgainst += result.AwayScore
-		awayRow.GoalsFor += result.AwayScore
-		awayRow.GoalsAgainst += result.HomeScore
-		homeRow.GoalDifference = homeRow.GoalsFor - homeRow.GoalsAgainst
-		awayRow.GoalDifference = awayRow.GoalsFor - awayRow.GoalsAgainst
-
-		switch {
-		case result.HomeScore > result.AwayScore:
-			homeRow.Points += 3
-		case result.HomeScore < result.AwayScore:
-			awayRow.Points += 3
-		default:
-			homeRow.Points++
-			awayRow.Points++
-		}
+		applyAdvancementStandingResult(rowsByTeam, match, result)
 	}
 	if groupMatchCount == 0 || len(rowsByTeam) < 2 {
 		return nil, false
@@ -174,6 +160,60 @@ func advancementStandingRows(stageID string, groupID string, neededRanks int, ma
 	}
 
 	return rows, true
+}
+
+func advancementStageStandingRows(stageID string, neededRanks int, matches []Match, resultsByMatch map[string]MatchResult) ([]advancementStandingRow, bool) {
+	rowsByTeam := make(map[string]*advancementStandingRow)
+	stageMatchCount := 0
+	for _, match := range matches {
+		if match.StageID != stageID {
+			continue
+		}
+		if match.HomeTeam.ID == "" || match.AwayTeam.ID == "" {
+			return nil, false
+		}
+		result, ok := resultsByMatch[match.ID]
+		if !ok {
+			return nil, false
+		}
+		stageMatchCount++
+		applyAdvancementStandingResult(rowsByTeam, match, result)
+	}
+	if stageMatchCount == 0 || len(rowsByTeam) < 2 {
+		return nil, false
+	}
+
+	rows := make([]advancementStandingRow, 0, len(rowsByTeam))
+	for _, row := range rowsByTeam {
+		rows = append(rows, *row)
+	}
+	sortAdvancementStandingRows(rows)
+	if hasUnresolvedAdvancementStandingTie(rows, neededRanks) {
+		return nil, false
+	}
+
+	return rows, true
+}
+
+func applyAdvancementStandingResult(rowsByTeam map[string]*advancementStandingRow, match Match, result MatchResult) {
+	homeRow := advancementStandingRowForTeam(rowsByTeam, match.HomeTeam)
+	awayRow := advancementStandingRowForTeam(rowsByTeam, match.AwayTeam)
+	homeRow.GoalsFor += result.HomeScore
+	homeRow.GoalsAgainst += result.AwayScore
+	awayRow.GoalsFor += result.AwayScore
+	awayRow.GoalsAgainst += result.HomeScore
+	homeRow.GoalDifference = homeRow.GoalsFor - homeRow.GoalsAgainst
+	awayRow.GoalDifference = awayRow.GoalsFor - awayRow.GoalsAgainst
+
+	switch {
+	case result.HomeScore > result.AwayScore:
+		homeRow.Points += 3
+	case result.HomeScore < result.AwayScore:
+		awayRow.Points += 3
+	default:
+		homeRow.Points++
+		awayRow.Points++
+	}
 }
 
 func sortAdvancementStandingRows(rows []advancementStandingRow) {
@@ -326,6 +366,62 @@ func assignBestGroupRankSlot(match *Match, targetSlot string, rules []Advancemen
 }
 
 func bestGroupRankRuleMatchesSlot(slot MatchSlot, rule AdvancementRule, ruleCount int) bool {
+	if slot.SourceID != "" {
+		return slot.SourceID == rule.ID
+	}
+	return ruleCount == 1
+}
+
+func resolveRankingTopNSlots(matches []Match, rules []AdvancementRule, resultsByMatch map[string]MatchResult) {
+	rankingRules := make([]AdvancementRule, 0)
+	for _, rule := range rules {
+		if rule.RuleType == AdvancementRuleRankingTopN && rule.Qualifiers > 0 {
+			rankingRules = append(rankingRules, rule)
+		}
+	}
+	if len(rankingRules) == 0 {
+		return
+	}
+
+	rowsByRule := make(map[int][]advancementStandingRow)
+	for ruleIndex, rule := range rankingRules {
+		rows, complete := advancementStageStandingRows(rule.FromStageID, rule.Qualifiers, matches, resultsByMatch)
+		if complete {
+			rowsByRule[ruleIndex] = rows
+		}
+	}
+
+	for index := range matches {
+		assignRankingTopNSlot(&matches[index], "home", rankingRules, rowsByRule)
+		assignRankingTopNSlot(&matches[index], "away", rankingRules, rowsByRule)
+	}
+}
+
+func assignRankingTopNSlot(match *Match, targetSlot string, rules []AdvancementRule, rowsByRule map[int][]advancementStandingRow) bool {
+	slot := match.HomeSlotConfig
+	if targetSlot == "away" {
+		slot = match.AwaySlotConfig
+	}
+	if slot.Type != MatchSlotRankingTopN || slot.Rank <= 0 {
+		return false
+	}
+	for ruleIndex, rule := range rules {
+		if !rankingTopNRuleMatchesSlot(slot, rule, len(rules)) {
+			continue
+		}
+		if slot.Rank > rule.Qualifiers {
+			continue
+		}
+		rows, ok := rowsByRule[ruleIndex]
+		if !ok || slot.Rank > len(rows) {
+			continue
+		}
+		return assignAdvancedTeam(match, targetSlot, rows[slot.Rank-1].Team)
+	}
+	return false
+}
+
+func rankingTopNRuleMatchesSlot(slot MatchSlot, rule AdvancementRule, ruleCount int) bool {
 	if slot.SourceID != "" {
 		return slot.SourceID == rule.ID
 	}

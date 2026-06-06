@@ -383,6 +383,88 @@ func TestResolveMatchAdvancementSlotsUsesBestGroupRankSourceRule(t *testing.T) {
 	}
 }
 
+func TestResolveMatchAdvancementSlotsResolvesRankingTopN(t *testing.T) {
+	matches := []Match{
+		{ID: "league-1", StageID: "league", HomeTeam: Team{ID: "team-a"}, AwayTeam: Team{ID: "team-b"}},
+		{ID: "league-2", StageID: "league", HomeTeam: Team{ID: "team-c"}, AwayTeam: Team{ID: "team-d"}},
+		{ID: "league-3", StageID: "league", HomeTeam: Team{ID: "team-a"}, AwayTeam: Team{ID: "team-c"}},
+		{ID: "league-4", StageID: "league", HomeTeam: Team{ID: "team-b"}, AwayTeam: Team{ID: "team-d"}},
+		{
+			ID:             "semifinal",
+			HomeSlotConfig: MatchSlot{Type: MatchSlotRankingTopN, Rank: 1, Label: "Ranking #1"},
+			AwaySlotConfig: MatchSlot{Type: MatchSlotRankingTopN, Rank: 2, Label: "Ranking #2"},
+		},
+	}
+	rules := []AdvancementRule{{RuleType: AdvancementRuleRankingTopN, FromStageID: "league", Qualifiers: 2}}
+	results := []MatchResult{
+		{MatchID: "league-1", HomeScore: 2, AwayScore: 0, ResultStatus: MatchResultStatusFinal},
+		{MatchID: "league-2", HomeScore: 1, AwayScore: 0, ResultStatus: MatchResultStatusFinal},
+		{MatchID: "league-3", HomeScore: 2, AwayScore: 1, ResultStatus: MatchResultStatusFinal},
+		{MatchID: "league-4", HomeScore: 0, AwayScore: 1, ResultStatus: MatchResultStatusFinal},
+	}
+
+	resolved := ResolveMatchAdvancementSlots(matches, rules, results)
+
+	if resolved[4].HomeTeam.ID != "team-a" {
+		t.Fatalf("ranking top 1 = %#v, want team-a", resolved[4].HomeTeam)
+	}
+	if resolved[4].AwayTeam.ID != "team-c" {
+		t.Fatalf("ranking top 2 = %#v, want team-c", resolved[4].AwayTeam)
+	}
+}
+
+func TestResolveMatchAdvancementSlotsSkipsIncompleteOrTiedRankingTopN(t *testing.T) {
+	matches := []Match{
+		{ID: "league-1", StageID: "league", HomeTeam: Team{ID: "team-a"}, AwayTeam: Team{ID: "team-b"}},
+		{ID: "league-2", StageID: "league", HomeTeam: Team{ID: "team-c"}, AwayTeam: Team{ID: "team-d"}},
+		{
+			ID:             "semifinal",
+			HomeSlotConfig: MatchSlot{Type: MatchSlotRankingTopN, Rank: 1},
+		},
+	}
+	rules := []AdvancementRule{{RuleType: AdvancementRuleRankingTopN, FromStageID: "league", Qualifiers: 1}}
+
+	incomplete := ResolveMatchAdvancementSlots(matches, rules, []MatchResult{
+		{MatchID: "league-1", HomeScore: 2, AwayScore: 0, ResultStatus: MatchResultStatusFinal},
+	})
+	if incomplete[2].HomeTeam.ID != "" {
+		t.Fatalf("incomplete ranking should not resolve slot: %#v", incomplete[2].HomeTeam)
+	}
+
+	tied := ResolveMatchAdvancementSlots(matches, rules, []MatchResult{
+		{MatchID: "league-1", HomeScore: 1, AwayScore: 0, ResultStatus: MatchResultStatusFinal},
+		{MatchID: "league-2", HomeScore: 1, AwayScore: 0, ResultStatus: MatchResultStatusFinal},
+	})
+	if tied[2].HomeTeam.ID != "" {
+		t.Fatalf("tied ranking cutoff should not resolve slot: %#v", tied[2].HomeTeam)
+	}
+}
+
+func TestResolveMatchAdvancementSlotsUsesRankingTopNSourceRule(t *testing.T) {
+	matches := []Match{
+		{ID: "league-1", StageID: "league-a", HomeTeam: Team{ID: "team-a"}, AwayTeam: Team{ID: "team-b"}},
+		{ID: "league-2", StageID: "league-b", HomeTeam: Team{ID: "team-c"}, AwayTeam: Team{ID: "team-d"}},
+		{
+			ID:             "final",
+			HomeSlotConfig: MatchSlot{Type: MatchSlotRankingTopN, SourceID: "league-b-top", Rank: 1},
+		},
+	}
+	rules := []AdvancementRule{
+		{ID: "league-a-top", RuleType: AdvancementRuleRankingTopN, FromStageID: "league-a", Qualifiers: 1},
+		{ID: "league-b-top", RuleType: AdvancementRuleRankingTopN, FromStageID: "league-b", Qualifiers: 1},
+	}
+	results := []MatchResult{
+		{MatchID: "league-1", HomeScore: 4, AwayScore: 0, ResultStatus: MatchResultStatusFinal},
+		{MatchID: "league-2", HomeScore: 2, AwayScore: 0, ResultStatus: MatchResultStatusFinal},
+	}
+
+	resolved := ResolveMatchAdvancementSlots(matches, rules, results)
+
+	if resolved[2].HomeTeam.ID != "team-c" {
+		t.Fatalf("ranking slot should use matching source rule: %#v", resolved[2].HomeTeam)
+	}
+}
+
 func advancementGroupMatches(groupID string, teamIDs []string, scores [][2]int) ([]Match, []MatchResult) {
 	pairIndexes := [][2]int{{0, 1}, {2, 3}, {0, 2}, {1, 3}, {0, 3}, {1, 2}}
 	matches := make([]Match, 0, len(pairIndexes))
