@@ -13,6 +13,7 @@ type tournamentRepositoryStub struct {
 	list                 func(context.Context) ([]domain.Tournament, error)
 	get                  func(context.Context, string) (domain.Tournament, error)
 	saveGeneratedBracket func(context.Context, string, []domain.Match, []domain.AdvancementRule) ([]domain.Match, []domain.AdvancementRule, error)
+	updateTiebreakers    func(context.Context, string, []domain.AdvancementTiebreaker) (domain.Tournament, error)
 }
 
 func (s tournamentRepositoryStub) List(ctx context.Context) ([]domain.Tournament, error) {
@@ -29,6 +30,10 @@ func (s tournamentRepositoryStub) GetBySlug(ctx context.Context, slug string) (d
 
 func (s tournamentRepositoryStub) SaveGeneratedBracket(ctx context.Context, tournamentID string, matches []domain.Match, rules []domain.AdvancementRule) ([]domain.Match, []domain.AdvancementRule, error) {
 	return s.saveGeneratedBracket(ctx, tournamentID, matches, rules)
+}
+
+func (s tournamentRepositoryStub) UpdateTiebreakers(ctx context.Context, tournamentID string, tiebreakers []domain.AdvancementTiebreaker) (domain.Tournament, error) {
+	return s.updateTiebreakers(ctx, tournamentID, tiebreakers)
 }
 
 func TestTournamentServiceListTournaments(t *testing.T) {
@@ -91,6 +96,60 @@ func TestTournamentServiceGetTournamentErrors(t *testing.T) {
 	}
 	if _, err := service.GetTournament(context.Background(), "missing"); !errors.Is(err, domain.ErrTournamentNotFound) {
 		t.Fatalf("GetTournament missing slug error = %v", err)
+	}
+}
+
+func TestTournamentServiceUpdateTournamentTiebreakers(t *testing.T) {
+	service := NewTournamentService(tournamentRepositoryStub{
+		updateTiebreakers: func(_ context.Context, tournamentID string, tiebreakers []domain.AdvancementTiebreaker) (domain.Tournament, error) {
+			if tournamentID != "tournament-1" {
+				t.Fatalf("tournamentID = %q, want tournament-1", tournamentID)
+			}
+			if len(tiebreakers) != 2 || tiebreakers[1] != domain.AdvancementTiebreakerGoalsFor {
+				t.Fatalf("unexpected tiebreakers: %#v", tiebreakers)
+			}
+			return domain.Tournament{ID: tournamentID, Tiebreakers: tiebreakers}, nil
+		},
+	})
+
+	tournament, err := service.UpdateTournamentTiebreakers(context.Background(), ports.UpdateTournamentTiebreakersInput{
+		TournamentID: " tournament-1 ",
+		Tiebreakers: []domain.AdvancementTiebreaker{
+			domain.AdvancementTiebreakerPoints,
+			domain.AdvancementTiebreakerGoalsFor,
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpdateTournamentTiebreakers returned error: %v", err)
+	}
+	if tournament.ID != "tournament-1" || len(tournament.Tiebreakers) != 2 {
+		t.Fatalf("unexpected tournament: %#v", tournament)
+	}
+}
+
+func TestTournamentServiceUpdateTournamentTiebreakersErrors(t *testing.T) {
+	service := NewTournamentService(tournamentRepositoryStub{
+		updateTiebreakers: func(context.Context, string, []domain.AdvancementTiebreaker) (domain.Tournament, error) {
+			t.Fatal("repository should not be called for invalid input")
+			return domain.Tournament{}, nil
+		},
+	})
+
+	cases := []ports.UpdateTournamentTiebreakersInput{
+		{TournamentID: " "},
+		{TournamentID: "tournament-1", Tiebreakers: []domain.AdvancementTiebreaker{"cards"}},
+		{
+			TournamentID: "tournament-1",
+			Tiebreakers: []domain.AdvancementTiebreaker{
+				domain.AdvancementTiebreakerPoints,
+				domain.AdvancementTiebreakerPoints,
+			},
+		},
+	}
+	for _, input := range cases {
+		if _, err := service.UpdateTournamentTiebreakers(context.Background(), input); !errors.Is(err, domain.ErrInvalidInput) {
+			t.Fatalf("UpdateTournamentTiebreakers(%#v) error = %v, want ErrInvalidInput", input, err)
+		}
 	}
 }
 

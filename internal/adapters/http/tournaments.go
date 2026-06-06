@@ -22,6 +22,10 @@ type generateKnockoutBracketRequest struct {
 	SourceMatches     []sourceMatchRequest `json:"source_matches"`
 }
 
+type updateTournamentTiebreakersRequest struct {
+	Tiebreakers []string `json:"tiebreakers"`
+}
+
 type matchSlotRequest struct {
 	Type     string `json:"type"`
 	SourceID string `json:"source_id"`
@@ -81,6 +85,36 @@ func (a *API) generateKnockoutBracket(w http.ResponseWriter, req *http.Request) 
 	})
 }
 
+func (a *API) updateTournamentTiebreakers(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+	if !canManageTournaments(user) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+
+	var payload updateTournamentTiebreakersRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	tournament, err := a.tournaments.UpdateTournamentTiebreakers(req.Context(), ports.UpdateTournamentTiebreakersInput{
+		TournamentID: req.PathValue("id"),
+		Tiebreakers:  mapTiebreakerRequests(payload.Tiebreakers),
+	})
+	if err != nil {
+		writeTournamentError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapTournament(tournament),
+	})
+}
+
 func canManageTournaments(user domain.User) bool {
 	return user.Role == domain.UserRolePoolAdmin || user.Role == domain.UserRoleSuperAdmin
 }
@@ -92,6 +126,14 @@ func mapMatchSlotRequests(slots []matchSlotRequest) []domain.MatchSlot {
 	}
 
 	return mapped
+}
+
+func mapTiebreakerRequests(values []string) []domain.AdvancementTiebreaker {
+	tiebreakers := make([]domain.AdvancementTiebreaker, 0, len(values))
+	for _, value := range values {
+		tiebreakers = append(tiebreakers, domain.AdvancementTiebreaker(value))
+	}
+	return tiebreakers
 }
 
 func mapSourceMatchRequests(matches []sourceMatchRequest) []domain.Match {

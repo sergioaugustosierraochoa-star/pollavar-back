@@ -46,6 +46,7 @@ type tournamentUseCaseStub struct {
 	list            func(context.Context) ([]domain.Tournament, error)
 	get             func(context.Context, string) (domain.Tournament, error)
 	generateBracket func(context.Context, ports.GenerateKnockoutBracketInput) (ports.GeneratedBracket, error)
+	updateTie       func(context.Context, ports.UpdateTournamentTiebreakersInput) (domain.Tournament, error)
 }
 
 func (s tournamentUseCaseStub) ListTournaments(ctx context.Context) ([]domain.Tournament, error) {
@@ -67,6 +68,13 @@ func (s tournamentUseCaseStub) GenerateKnockoutBracket(ctx context.Context, inpu
 		return ports.GeneratedBracket{}, errors.New("unexpected generate bracket")
 	}
 	return s.generateBracket(ctx, input)
+}
+
+func (s tournamentUseCaseStub) UpdateTournamentTiebreakers(ctx context.Context, input ports.UpdateTournamentTiebreakersInput) (domain.Tournament, error) {
+	if s.updateTie == nil {
+		return domain.Tournament{}, errors.New("unexpected update tiebreakers")
+	}
+	return s.updateTie(ctx, input)
 }
 
 type poolUseCaseStub struct {
@@ -530,6 +538,14 @@ func TestAPISuccessRoutes(t *testing.T) {
 			generateBracketInput = input
 			return testGeneratedBracket(), nil
 		},
+		updateTie: func(_ context.Context, input ports.UpdateTournamentTiebreakersInput) (domain.Tournament, error) {
+			if input.TournamentID != "tournament-id" || len(input.Tiebreakers) != 2 {
+				t.Fatalf("unexpected tiebreaker input: %#v", input)
+			}
+			tournament := testTournament(now)
+			tournament.Tiebreakers = input.Tiebreakers
+			return tournament, nil
+		},
 	}, poolUseCaseStub{
 		create: func(_ context.Context, input ports.CreatePoolInput) (domain.Pool, error) {
 			createPoolInput = input
@@ -772,6 +788,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/auth/me", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments", "", nil, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments/fifa-world-cup-2026", "", nil, http.StatusOK)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/tournaments/tournament-id/tiebreakers", `{"tiebreakers":["points","goals_for"]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/tournaments/tournament-id/brackets/generate", `{"stage_id":"round-2","stage_name":"Round 2","match_id_prefix":"round-2-match","match_number_start":3,"slots":[{"type":"match_winner","source_id":"source-1","rank":1,"label":"Winner 1"},{"type":"match_winner","source_id":"source-2","rank":1,"label":"Winner 2"}],"from_stage_id":"round-1","from_stage_name":"Round 1","rule_id_prefix":"round-1-winner","rule_priority_start":7,"source_matches":[{"id":"source-1","match_number":1},{"id":"source-2","match_number":2}]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusCreated)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools", `{"tournament_slug":"fifa-world-cup-2026","name":"Mundial","description":"Oficina","entry_fee_cents":5000000,"currency":"COP","collection_responsible_user_id":"collector-id","prediction_close_hours_before":6,"theme":{"display_name":"Oficina FC","logo_url":"https://cdn.example.com/logo.png","banner_url":"/assets/banner.png","mascot_url":"","primary_color":"#0F766E","secondary_color":"#111827","accent_color":"#F59E0B"}}`, map[string]string{"Authorization": "Bearer token"}, http.StatusCreated)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -1284,6 +1301,46 @@ func TestAPIGenerateKnockoutBracket(t *testing.T) {
 	}
 }
 
+func TestAPIUpdateTournamentTiebreakers(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	handler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(context.Context, string) (domain.User, error) {
+			return testAdminUser(now), nil
+		},
+	}, tournamentUseCaseStub{
+		updateTie: func(_ context.Context, input ports.UpdateTournamentTiebreakersInput) (domain.Tournament, error) {
+			if input.TournamentID != "tournament-id" {
+				t.Fatalf("unexpected tournament id: %s", input.TournamentID)
+			}
+			if len(input.Tiebreakers) != 3 || input.Tiebreakers[1] != domain.AdvancementTiebreakerGoalsFor {
+				t.Fatalf("unexpected tiebreakers: %#v", input.Tiebreakers)
+			}
+			tournament := testTournament(now)
+			tournament.Tiebreakers = input.Tiebreakers
+			return tournament, nil
+		},
+	}, poolUseCaseStub{}, predictionUseCaseStub{})
+
+	request := httptest.NewRequest(http.MethodPut, "/api/v1/tournaments/tournament-id/tiebreakers", strings.NewReader(`{"tiebreakers":["points","goals_for","goal_difference"]}`))
+	request.Header.Set("Authorization", "Bearer token")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d, body=%s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	var payload struct {
+		Data tournamentResponse `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("invalid tournament response json: %v", err)
+	}
+	if len(payload.Data.Tiebreakers) != 3 || payload.Data.Tiebreakers[1] != "goals_for" {
+		t.Fatalf("unexpected tiebreakers response: %#v", payload.Data.Tiebreakers)
+	}
+}
+
 func TestAPIGenerateKnockoutBracketErrors(t *testing.T) {
 	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
 	unauthorizedHandler := NewAPI(config.Config{}, authUseCaseStub{
@@ -1317,6 +1374,41 @@ func TestAPIGenerateKnockoutBracketErrors(t *testing.T) {
 		},
 	}, poolUseCaseStub{}, predictionUseCaseStub{})
 	assertStatus(t, forbiddenHandler, http.MethodPost, "/api/v1/tournaments/tournament-id/brackets/generate", `{"stage_id":"round-2"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusForbidden)
+}
+
+func TestAPIUpdateTournamentTiebreakersErrors(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	unauthorizedHandler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(context.Context, string) (domain.User, error) {
+			return domain.User{}, domain.ErrUnauthorized
+		},
+	}, tournamentUseCaseStub{}, poolUseCaseStub{}, predictionUseCaseStub{})
+	assertStatus(t, unauthorizedHandler, http.MethodPut, "/api/v1/tournaments/tournament-id/tiebreakers", `{"tiebreakers":["points"]}`, nil, http.StatusUnauthorized)
+
+	handler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(context.Context, string) (domain.User, error) {
+			return testAdminUser(now), nil
+		},
+	}, tournamentUseCaseStub{
+		updateTie: func(context.Context, ports.UpdateTournamentTiebreakersInput) (domain.Tournament, error) {
+			return domain.Tournament{}, domain.ErrInvalidInput
+		},
+	}, poolUseCaseStub{}, predictionUseCaseStub{})
+
+	assertStatus(t, handler, http.MethodPut, "/api/v1/tournaments/tournament-id/tiebreakers", `{`, map[string]string{"Authorization": "Bearer token"}, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/tournaments/tournament-id/tiebreakers", `{"tiebreakers":[]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusBadRequest)
+
+	forbiddenHandler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(context.Context, string) (domain.User, error) {
+			return testUser(now), nil
+		},
+	}, tournamentUseCaseStub{
+		updateTie: func(context.Context, ports.UpdateTournamentTiebreakersInput) (domain.Tournament, error) {
+			t.Fatal("UpdateTournamentTiebreakers should not be called for non admin users")
+			return domain.Tournament{}, nil
+		},
+	}, poolUseCaseStub{}, predictionUseCaseStub{})
+	assertStatus(t, forbiddenHandler, http.MethodPut, "/api/v1/tournaments/tournament-id/tiebreakers", `{"tiebreakers":["points"]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusForbidden)
 }
 
 func TestAPIErrorRoutes(t *testing.T) {

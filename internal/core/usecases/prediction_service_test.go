@@ -45,6 +45,10 @@ func (s predictionTournamentRepositoryStub) SaveGeneratedBracket(context.Context
 	return nil, nil, errors.New("unexpected save generated bracket")
 }
 
+func (s predictionTournamentRepositoryStub) UpdateTiebreakers(context.Context, string, []domain.AdvancementTiebreaker) (domain.Tournament, error) {
+	return domain.Tournament{}, errors.New("unexpected update tiebreakers")
+}
+
 func (s predictionPoolRepositoryStub) Create(context.Context, domain.Pool, domain.PoolParticipant) (domain.Pool, error) {
 	return domain.Pool{}, errors.New("unexpected create")
 }

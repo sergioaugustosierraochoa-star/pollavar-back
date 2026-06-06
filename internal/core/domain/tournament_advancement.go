@@ -298,13 +298,20 @@ func NormalizeAdvancementTiebreakers(tiebreakers []AdvancementTiebreaker) ([]Adv
 	}
 
 	normalized := make([]AdvancementTiebreaker, 0, len(tiebreakers))
+	seen := make(map[AdvancementTiebreaker]bool, len(tiebreakers))
 	for _, tiebreaker := range tiebreakers {
 		switch tiebreaker {
 		case AdvancementTiebreakerPoints,
 			AdvancementTiebreakerGoalDifference,
 			AdvancementTiebreakerGoalsFor,
 			AdvancementTiebreakerGoalsAgainst:
+			if seen[tiebreaker] {
+				return nil, false
+			}
+			seen[tiebreaker] = true
 			normalized = append(normalized, tiebreaker)
+		default:
+			return nil, false
 		}
 	}
 	if len(normalized) == 0 {

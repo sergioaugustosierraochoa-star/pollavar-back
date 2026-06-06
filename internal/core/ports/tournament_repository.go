@@ -11,4 +11,5 @@ type TournamentRepository interface {
 	GetByID(ctx context.Context, id string) (domain.Tournament, error)
 	GetBySlug(ctx context.Context, slug string) (domain.Tournament, error)
 	SaveGeneratedBracket(ctx context.Context, tournamentID string, matches []domain.Match, rules []domain.AdvancementRule) ([]domain.Match, []domain.AdvancementRule, error)
+	UpdateTiebreakers(ctx context.Context, tournamentID string, tiebreakers []domain.AdvancementTiebreaker) (domain.Tournament, error)
 }

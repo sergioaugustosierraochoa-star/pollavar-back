@@ -93,7 +93,27 @@ func (r *TournamentRepository) SaveGeneratedBracket(ctx context.Context, tournam
 	return nil, nil, domain.ErrTournamentNotFound
 }
 
+func (r *TournamentRepository) UpdateTiebreakers(ctx context.Context, tournamentID string, tiebreakers []domain.AdvancementTiebreaker) (domain.Tournament, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Tournament{}, err
+	}
+	if tournamentID == "" || len(tiebreakers) == 0 {
+		return domain.Tournament{}, domain.ErrInvalidInput
+	}
+
+	for tournamentIndex := range r.tournaments {
+		if r.tournaments[tournamentIndex].ID != tournamentID {
+			continue
+		}
+		r.tournaments[tournamentIndex].Tiebreakers = slices.Clone(tiebreakers)
+		return cloneTournament(r.tournaments[tournamentIndex]), nil
+	}
+
+	return domain.Tournament{}, domain.ErrTournamentNotFound
+}
+
 func cloneTournament(tournament domain.Tournament) domain.Tournament {
+	tournament.Tiebreakers = slices.Clone(tournament.Tiebreakers)
 	tournament.Groups = cloneGroups(tournament.Groups)
 	tournament.Matches = slices.Clone(tournament.Matches)
 	tournament.AdvancementRules = slices.Clone(tournament.AdvancementRules)

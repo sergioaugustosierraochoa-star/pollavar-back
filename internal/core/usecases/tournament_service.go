@@ -87,3 +87,17 @@ func (s TournamentService) GenerateKnockoutBracket(ctx context.Context, input po
 
 	return ports.GeneratedBracket{Matches: savedMatches, AdvancementRules: savedRules}, nil
 }
+
+func (s TournamentService) UpdateTournamentTiebreakers(ctx context.Context, input ports.UpdateTournamentTiebreakersInput) (domain.Tournament, error) {
+	tournamentID := strings.TrimSpace(input.TournamentID)
+	if tournamentID == "" {
+		return domain.Tournament{}, domain.ErrInvalidInput
+	}
+
+	tiebreakers, valid := domain.NormalizeAdvancementTiebreakers(input.Tiebreakers)
+	if !valid {
+		return domain.Tournament{}, domain.ErrInvalidInput
+	}
+
+	return s.repository.UpdateTiebreakers(ctx, tournamentID, tiebreakers)
+}

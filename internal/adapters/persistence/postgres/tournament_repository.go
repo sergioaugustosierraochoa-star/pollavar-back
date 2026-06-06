@@ -126,6 +126,43 @@ func (r TournamentRepository) SaveGeneratedBracket(ctx context.Context, tourname
 	return savedMatches, savedRules, nil
 }
 
+func (r TournamentRepository) UpdateTiebreakers(ctx context.Context, tournamentID string, tiebreakers []domain.AdvancementTiebreaker) (domain.Tournament, error) {
+	if tournamentID == "" || len(tiebreakers) == 0 {
+		return domain.Tournament{}, domain.ErrInvalidInput
+	}
+
+	values := make([]string, 0, len(tiebreakers))
+	for _, tiebreaker := range tiebreakers {
+		values = append(values, string(tiebreaker))
+	}
+
+	rows, err := r.db.Query(ctx, updateTournamentTiebreakersQuery, tournamentID, values)
+	if err != nil {
+		return domain.Tournament{}, err
+	}
+
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return domain.Tournament{}, err
+		}
+		rows.Close()
+		return domain.Tournament{}, domain.ErrTournamentNotFound
+	}
+	var updatedID string
+	if err := rows.Scan(&updatedID); err != nil {
+		rows.Close()
+		return domain.Tournament{}, err
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return domain.Tournament{}, err
+	}
+	rows.Close()
+
+	return r.GetByID(ctx, updatedID)
+}
+
 func insertGeneratedMatch(ctx context.Context, tx PredictionTransaction, tournamentID string, match domain.Match) (domain.Match, error) {
 	match.Status = normalizedMatchStatus(match.Status)
 	rows, err := tx.Query(ctx, insertGeneratedMatchQuery,
@@ -677,6 +714,13 @@ ORDER BY g.sort_order NULLS LAST, gt.position_label NULLS LAST
 const tournamentByIDQuery = tournamentRowsQuery + `
 WHERE t.id = $1
 ORDER BY g.sort_order NULLS LAST, gt.position_label NULLS LAST
+`
+
+const updateTournamentTiebreakersQuery = `
+UPDATE tournaments
+SET advancement_tiebreakers = $2::TEXT[]
+WHERE id = $1
+RETURNING id::text
 `
 
 const insertGeneratedMatchQuery = `
