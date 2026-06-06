@@ -11,6 +11,7 @@ type Tournament struct {
 	StartsAt         time.Time
 	EndsAt           time.Time
 	ThemeTemplate    TournamentTheme
+	Tiebreakers      []AdvancementTiebreaker
 	Groups           []Group
 	Matches          []Match
 	AdvancementRules []AdvancementRule

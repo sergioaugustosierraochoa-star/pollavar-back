@@ -12,9 +12,12 @@ CREATE TABLE tournaments (
     theme_primary_color TEXT NOT NULL DEFAULT '#0F766E',
     theme_secondary_color TEXT NOT NULL DEFAULT '#111827',
     theme_accent_color TEXT NOT NULL DEFAULT '#F59E0B',
+    advancement_tiebreakers TEXT[] NOT NULL DEFAULT ARRAY['points', 'goal_difference', 'goals_for']::TEXT[],
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK (theme_primary_color ~ '^#[0-9A-Fa-f]{3}([0-9A-Fa-f]{3})?$'),
     CHECK (theme_secondary_color ~ '^#[0-9A-Fa-f]{3}([0-9A-Fa-f]{3})?$'),
-    CHECK (theme_accent_color ~ '^#[0-9A-Fa-f]{3}([0-9A-Fa-f]{3})?$')
+    CHECK (theme_accent_color ~ '^#[0-9A-Fa-f]{3}([0-9A-Fa-f]{3})?$'),
+    CHECK (cardinality(advancement_tiebreakers) > 0),
+    CHECK (advancement_tiebreakers <@ ARRAY['points', 'goal_difference', 'goals_for', 'goals_against']::TEXT[])
 );

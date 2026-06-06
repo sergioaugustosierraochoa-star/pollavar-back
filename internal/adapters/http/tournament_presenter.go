@@ -15,6 +15,7 @@ type tournamentSummaryResponse struct {
 	StartsAt      time.Time               `json:"starts_at"`
 	EndsAt        time.Time               `json:"ends_at"`
 	ThemeTemplate tournamentThemeResponse `json:"theme_template"`
+	Tiebreakers   []string                `json:"tiebreakers"`
 	GroupCount    int                     `json:"group_count"`
 	TeamCount     int                     `json:"team_count"`
 }
@@ -28,6 +29,7 @@ type tournamentResponse struct {
 	StartsAt         time.Time                 `json:"starts_at"`
 	EndsAt           time.Time                 `json:"ends_at"`
 	ThemeTemplate    tournamentThemeResponse   `json:"theme_template"`
+	Tiebreakers      []string                  `json:"tiebreakers"`
 	Groups           []groupResponse           `json:"groups"`
 	Matches          []matchResponse           `json:"matches"`
 	AdvancementRules []advancementRuleResponse `json:"advancement_rules"`
@@ -122,6 +124,7 @@ func mapTournamentSummary(tournament domain.Tournament) tournamentSummaryRespons
 		StartsAt:      tournament.StartsAt,
 		EndsAt:        tournament.EndsAt,
 		ThemeTemplate: mapTournamentTheme(tournament.ThemeTemplate),
+		Tiebreakers:   mapTiebreakers(tournament.Tiebreakers),
 		GroupCount:    len(tournament.Groups),
 		TeamCount:     teamCount(tournament.Groups),
 	}
@@ -150,10 +153,23 @@ func mapTournament(tournament domain.Tournament) tournamentResponse {
 		StartsAt:         tournament.StartsAt,
 		EndsAt:           tournament.EndsAt,
 		ThemeTemplate:    mapTournamentTheme(tournament.ThemeTemplate),
+		Tiebreakers:      mapTiebreakers(tournament.Tiebreakers),
 		Groups:           groups,
 		Matches:          matches,
 		AdvancementRules: advancementRules,
 	}
+}
+
+func mapTiebreakers(tiebreakers []domain.AdvancementTiebreaker) []string {
+	normalized, valid := domain.NormalizeAdvancementTiebreakers(tiebreakers)
+	if !valid {
+		return nil
+	}
+	response := make([]string, 0, len(normalized))
+	for _, tiebreaker := range normalized {
+		response = append(response, string(tiebreaker))
+	}
+	return response
 }
 
 func mapTournamentTheme(theme domain.TournamentTheme) tournamentThemeResponse {

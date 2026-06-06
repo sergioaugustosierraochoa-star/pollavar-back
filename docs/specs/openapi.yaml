@@ -2614,6 +2614,7 @@ components:
         - starts_at
         - ends_at
         - theme_template
+        - tiebreakers
         - group_count
         - team_count
       properties:
@@ -2640,6 +2641,15 @@ components:
           format: date-time
         theme_template:
           $ref: "#/components/schemas/TournamentThemeTemplate"
+        tiebreakers:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/TournamentTiebreaker"
+          example:
+            - points
+            - goal_difference
+            - goals_for
         group_count:
           type: integer
           format: int32
@@ -2766,6 +2776,7 @@ components:
         - starts_at
         - ends_at
         - theme_template
+        - tiebreakers
         - groups
         - matches
         - advancement_rules
@@ -2793,6 +2804,15 @@ components:
           format: date-time
         theme_template:
           $ref: "#/components/schemas/TournamentThemeTemplate"
+        tiebreakers:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/TournamentTiebreaker"
+          example:
+            - points
+            - goal_difference
+            - goals_for
         groups:
           type: array
           items:
@@ -2805,6 +2825,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AdvancementRule"
+    TournamentTiebreaker:
+      type: string
+      enum:
+        - points
+        - goal_difference
+        - goals_for
+        - goals_against
     TournamentThemeTemplate:
       type: object
       additionalProperties: false

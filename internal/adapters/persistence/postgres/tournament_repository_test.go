@@ -50,6 +50,9 @@ func TestTournamentRepositoryListMapsRows(t *testing.T) {
 	if worldCup.ThemeTemplate.PrimaryColor != "#0F766E" || worldCup.ThemeTemplate.AccentColor != "#F59E0B" {
 		t.Fatalf("unexpected world cup theme template: %#v", worldCup.ThemeTemplate)
 	}
+	if len(worldCup.Tiebreakers) != 3 || worldCup.Tiebreakers[2] != domain.AdvancementTiebreakerGoalsFor {
+		t.Fatalf("unexpected world cup tiebreakers: %#v", worldCup.Tiebreakers)
+	}
 	if len(worldCup.Groups) != 2 {
 		t.Fatalf("len(worldCup.Groups) = %d, want 2", len(worldCup.Groups))
 	}
@@ -110,6 +113,9 @@ func TestTournamentRepositoryGetBySlugMapsTournament(t *testing.T) {
 	}
 	if tournament.Slug != "fifa-world-cup-2026" {
 		t.Fatalf("slug = %q, want fifa-world-cup-2026", tournament.Slug)
+	}
+	if len(tournament.Tiebreakers) != 3 || tournament.Tiebreakers[0] != domain.AdvancementTiebreakerPoints {
+		t.Fatalf("unexpected tournament tiebreakers: %#v", tournament.Tiebreakers)
 	}
 	if len(tournament.Matches) != 1 {
 		t.Fatalf("len(tournament.Matches) = %d, want 1", len(tournament.Matches))
@@ -469,9 +475,9 @@ func (f *fakeRows) Scan(dest ...any) error {
 
 func row(values ...any) []any {
 	if len(values) == 15 {
-		expanded := make([]any, 0, 21)
+		expanded := make([]any, 0, 22)
 		expanded = append(expanded, values[:7]...)
-		expanded = append(expanded, "", "", "", "#0F766E", "#111827", "#F59E0B")
+		expanded = append(expanded, "", "", "", "#0F766E", "#111827", "#F59E0B", []string{"points", "goal_difference", "goals_for"})
 		expanded = append(expanded, values[7:]...)
 		return expanded
 	}
@@ -517,6 +523,12 @@ func assign(dest any, value any) {
 			return
 		}
 		*target = sql.NullInt64{Int64: value.(int64), Valid: true}
+	case *[]string:
+		if value == nil {
+			*target = nil
+			return
+		}
+		*target = value.([]string)
 	default:
 		panic("unsupported destination")
 	}

@@ -38,6 +38,11 @@ func TestMapMatchOmitsMissingTeams(t *testing.T) {
 func TestMapTournamentIncludesAdvancementRules(t *testing.T) {
 	response := mapTournament(domain.Tournament{
 		ID: "tournament-1",
+		Tiebreakers: []domain.AdvancementTiebreaker{
+			domain.AdvancementTiebreakerPoints,
+			domain.AdvancementTiebreakerGoalDifference,
+			domain.AdvancementTiebreakerGoalsAgainst,
+		},
 		AdvancementRules: []domain.AdvancementRule{
 			{
 				ID:                "rule-1",
@@ -58,6 +63,9 @@ func TestMapTournamentIncludesAdvancementRules(t *testing.T) {
 
 	if len(response.AdvancementRules) != 1 {
 		t.Fatalf("len(response.AdvancementRules) = %d, want 1", len(response.AdvancementRules))
+	}
+	if len(response.Tiebreakers) != 3 || response.Tiebreakers[2] != string(domain.AdvancementTiebreakerGoalsAgainst) {
+		t.Fatalf("unexpected tiebreakers response: %#v", response.Tiebreakers)
 	}
 	rule := response.AdvancementRules[0]
 	if rule.RuleType != "top_n_per_group" || rule.FromStageName != "Group Stage" || rule.Qualifiers != 2 || rule.SourceMatchNumber != 49 || rule.TargetMatchNumber != 57 || rule.Label != "Clasifican los dos primeros" {

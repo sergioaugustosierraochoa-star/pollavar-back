@@ -39,6 +39,30 @@ func (r TournamentRepository) List(ctx context.Context) ([]domain.Tournament, er
 	return r.queryTournaments(ctx, "")
 }
 
+func (r TournamentRepository) GetByID(ctx context.Context, id string) (domain.Tournament, error) {
+	tournaments, err := r.queryTournamentRows(ctx, tournamentByIDQuery, id)
+	if err != nil {
+		return domain.Tournament{}, err
+	}
+	if len(tournaments) == 0 {
+		return domain.Tournament{}, domain.ErrTournamentNotFound
+	}
+
+	tournament := tournaments[0]
+	matches, err := r.queryMatches(ctx, tournament.ID)
+	if err != nil {
+		return domain.Tournament{}, err
+	}
+	tournament.Matches = matches
+	advancementRules, err := r.queryAdvancementRules(ctx, tournament.ID)
+	if err != nil {
+		return domain.Tournament{}, err
+	}
+	tournament.AdvancementRules = advancementRules
+
+	return tournament, nil
+}
+
 func (r TournamentRepository) GetBySlug(ctx context.Context, slug string) (domain.Tournament, error) {
 	tournaments, err := r.queryTournaments(ctx, slug)
 	if err != nil {
@@ -215,6 +239,10 @@ func (r TournamentRepository) queryTournaments(ctx context.Context, slug string)
 		args = []any{slug}
 	}
 
+	return r.queryTournamentRows(ctx, query, args...)
+}
+
+func (r TournamentRepository) queryTournamentRows(ctx context.Context, query string, args ...any) ([]domain.Tournament, error) {
 	resultRows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -251,6 +279,7 @@ func scanTournaments(resultRows Rows) ([]domain.Tournament, error) {
 		var themePrimaryColor string
 		var themeSecondaryColor string
 		var themeAccentColor string
+		var advancementTiebreakers []string
 		var groupID sql.NullString
 		var groupName sql.NullString
 		var groupSortOrder sql.NullInt64
@@ -274,6 +303,7 @@ func scanTournaments(resultRows Rows) ([]domain.Tournament, error) {
 			&themePrimaryColor,
 			&themeSecondaryColor,
 			&themeAccentColor,
+			&advancementTiebreakers,
 			&groupID,
 			&groupName,
 			&groupSortOrder,
@@ -304,7 +334,8 @@ func scanTournaments(resultRows Rows) ([]domain.Tournament, error) {
 					SecondaryColor: themeSecondaryColor,
 					AccentColor:    themeAccentColor,
 				},
-				Groups: []domain.Group{},
+				Tiebreakers: tiebreakerValues(advancementTiebreakers),
+				Groups:      []domain.Group{},
 			})
 			tournamentIndex = len(tournaments) - 1
 			tournamentIndexes[tournamentID] = tournamentIndex
@@ -563,6 +594,18 @@ func intValue(value sql.NullInt64) int {
 	return 0
 }
 
+func tiebreakerValues(values []string) []domain.AdvancementTiebreaker {
+	tiebreakers := make([]domain.AdvancementTiebreaker, 0, len(values))
+	for _, value := range values {
+		tiebreakers = append(tiebreakers, domain.AdvancementTiebreaker(value))
+	}
+	normalized, valid := domain.NormalizeAdvancementTiebreakers(tiebreakers)
+	if !valid {
+		return nil
+	}
+	return normalized
+}
+
 func nullableInt(value int) any {
 	if value <= 0 {
 		return nil
@@ -607,6 +650,7 @@ SELECT
     COALESCE(t.theme_primary_color, '#0F766E'),
     COALESCE(t.theme_secondary_color, '#111827'),
     COALESCE(t.theme_accent_color, '#F59E0B'),
+    COALESCE(t.advancement_tiebreakers, ARRAY['points', 'goal_difference', 'goals_for']::TEXT[]),
     g.id::text,
     g.name,
     g.sort_order,
@@ -627,6 +671,11 @@ ORDER BY t.starts_at NULLS LAST, t.name, g.sort_order NULLS LAST, gt.position_la
 
 const tournamentBySlugQuery = tournamentRowsQuery + `
 WHERE t.slug = $1
+ORDER BY g.sort_order NULLS LAST, gt.position_label NULLS LAST
+`
+
+const tournamentByIDQuery = tournamentRowsQuery + `
+WHERE t.id = $1
 ORDER BY g.sort_order NULLS LAST, gt.position_label NULLS LAST
 `
 

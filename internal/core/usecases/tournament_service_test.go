@@ -19,6 +19,10 @@ func (s tournamentRepositoryStub) List(ctx context.Context) ([]domain.Tournament
 	return s.list(ctx)
 }
 
+func (s tournamentRepositoryStub) GetByID(ctx context.Context, id string) (domain.Tournament, error) {
+	return s.get(ctx, id)
+}
+
 func (s tournamentRepositoryStub) GetBySlug(ctx context.Context, slug string) (domain.Tournament, error) {
 	return s.get(ctx, slug)
 }

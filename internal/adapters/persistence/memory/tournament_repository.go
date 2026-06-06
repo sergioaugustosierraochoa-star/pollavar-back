@@ -35,6 +35,20 @@ func (r *TournamentRepository) List(ctx context.Context) ([]domain.Tournament, e
 	return tournaments, nil
 }
 
+func (r *TournamentRepository) GetByID(ctx context.Context, id string) (domain.Tournament, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Tournament{}, err
+	}
+
+	for _, tournament := range r.tournaments {
+		if tournament.ID == id {
+			return cloneTournament(tournament), nil
+		}
+	}
+
+	return domain.Tournament{}, domain.ErrTournamentNotFound
+}
+
 func (r *TournamentRepository) GetBySlug(ctx context.Context, slug string) (domain.Tournament, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.Tournament{}, err
@@ -109,13 +123,14 @@ func remapGeneratedRuleMatchIDs(rule domain.AdvancementRule, matchIDs map[string
 
 func worldCup2026() domain.Tournament {
 	return domain.Tournament{
-		ID:         "fifa-world-cup-2026",
-		Name:       "FIFA World Cup 2026",
-		Slug:       "fifa-world-cup-2026",
-		Sport:      "football",
-		FormatCode: "groups_plus_knockout_48_12x4_best8_thirds",
-		StartsAt:   time.Date(2026, time.June, 11, 0, 0, 0, 0, time.UTC),
-		EndsAt:     time.Date(2026, time.July, 19, 23, 59, 59, 0, time.UTC),
+		ID:          "fifa-world-cup-2026",
+		Name:        "FIFA World Cup 2026",
+		Slug:        "fifa-world-cup-2026",
+		Sport:       "football",
+		FormatCode:  "groups_plus_knockout_48_12x4_best8_thirds",
+		StartsAt:    time.Date(2026, time.June, 11, 0, 0, 0, 0, time.UTC),
+		EndsAt:      time.Date(2026, time.July, 19, 23, 59, 59, 0, time.UTC),
+		Tiebreakers: domain.DefaultAdvancementTiebreakers(),
 		ThemeTemplate: domain.TournamentTheme{
 			PrimaryColor:   "#007A3D",
 			SecondaryColor: "#111827",

@@ -33,7 +33,7 @@ func ResolveMatchAdvancementSlots(matches []Match, rules []AdvancementRule, resu
 func ResolveMatchAdvancementSlotsWithOptions(matches []Match, rules []AdvancementRule, results []MatchResult, options AdvancementResolutionOptions) []Match {
 	resolved := make([]Match, len(matches))
 	copy(resolved, matches)
-	tiebreakers, validTiebreakers := normalizeAdvancementTiebreakers(options.Tiebreakers)
+	tiebreakers, validTiebreakers := NormalizeAdvancementTiebreakers(options.Tiebreakers)
 
 	matchIndexes := make(map[string]int, len(resolved))
 	for index, match := range resolved {
@@ -243,13 +243,17 @@ func sortAdvancementStandingRows(rows []advancementStandingRow, tiebreakers []Ad
 	})
 }
 
-func normalizeAdvancementTiebreakers(tiebreakers []AdvancementTiebreaker) ([]AdvancementTiebreaker, bool) {
+func DefaultAdvancementTiebreakers() []AdvancementTiebreaker {
+	return []AdvancementTiebreaker{
+		AdvancementTiebreakerPoints,
+		AdvancementTiebreakerGoalDifference,
+		AdvancementTiebreakerGoalsFor,
+	}
+}
+
+func NormalizeAdvancementTiebreakers(tiebreakers []AdvancementTiebreaker) ([]AdvancementTiebreaker, bool) {
 	if len(tiebreakers) == 0 {
-		return []AdvancementTiebreaker{
-			AdvancementTiebreakerPoints,
-			AdvancementTiebreakerGoalDifference,
-			AdvancementTiebreakerGoalsFor,
-		}, true
+		return DefaultAdvancementTiebreakers(), true
 	}
 
 	normalized := make([]AdvancementTiebreaker, 0, len(tiebreakers))

@@ -19,7 +19,8 @@ type predictionPoolRepositoryStub struct {
 }
 
 type predictionTournamentRepositoryStub struct {
-	list func(context.Context) ([]domain.Tournament, error)
+	list  func(context.Context) ([]domain.Tournament, error)
+	getID func(context.Context, string) (domain.Tournament, error)
 }
 
 func (s predictionTournamentRepositoryStub) List(ctx context.Context) ([]domain.Tournament, error) {
@@ -27,6 +28,13 @@ func (s predictionTournamentRepositoryStub) List(ctx context.Context) ([]domain.
 		return nil, errors.New("unexpected list tournaments")
 	}
 	return s.list(ctx)
+}
+
+func (s predictionTournamentRepositoryStub) GetByID(ctx context.Context, id string) (domain.Tournament, error) {
+	if s.getID == nil {
+		return domain.Tournament{}, errors.New("unexpected get tournament by id")
+	}
+	return s.getID(ctx, id)
 }
 
 func (s predictionTournamentRepositoryStub) GetBySlug(context.Context, string) (domain.Tournament, error) {
@@ -3205,6 +3213,100 @@ func TestPredictionServiceListUserPredictionStatuses(t *testing.T) {
 	}
 	if statuses[6].ResolvedHomeTeam.ID != "team-a" || statuses[6].ResolvedHomeTeam.ShortName != "ALP" {
 		t.Fatalf("resolved home team not mapped: %#v", statuses[6].ResolvedHomeTeam)
+	}
+}
+
+func TestPredictionServiceListUserPredictionStatusesUsesTournamentTiebreakers(t *testing.T) {
+	now := time.Date(2026, time.June, 11, 12, 0, 0, 0, time.UTC)
+	service := NewPredictionServiceWithTournaments(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			return domain.Pool{ID: id, TournamentID: "tournament-id", PredictionCloseHoursBefore: 6}, nil
+		},
+	}, predictionRepositoryStub{
+		matches: func(context.Context, string) ([]domain.Match, error) {
+			return []domain.Match{
+				{ID: "m1", TournamentID: "tournament-id", StageID: "group-stage", GroupID: "group-a", HomeTeam: domain.Team{ID: "team-a"}, AwayTeam: domain.Team{ID: "team-c"}, StartsAt: now.Add(-2 * time.Hour)},
+				{ID: "m2", TournamentID: "tournament-id", StageID: "group-stage", GroupID: "group-a", HomeTeam: domain.Team{ID: "team-a"}, AwayTeam: domain.Team{ID: "team-d"}, StartsAt: now.Add(-2 * time.Hour)},
+				{ID: "m3", TournamentID: "tournament-id", StageID: "group-stage", GroupID: "group-a", HomeTeam: domain.Team{ID: "team-b"}, AwayTeam: domain.Team{ID: "team-c"}, StartsAt: now.Add(-2 * time.Hour)},
+				{ID: "m4", TournamentID: "tournament-id", StageID: "group-stage", GroupID: "group-a", HomeTeam: domain.Team{ID: "team-b"}, AwayTeam: domain.Team{ID: "team-d"}, StartsAt: now.Add(-2 * time.Hour)},
+				{ID: "round", TournamentID: "tournament-id", StartsAt: now.Add(24 * time.Hour), HomeSlotConfig: domain.MatchSlot{Type: domain.MatchSlotGroupPosition, SourceID: "group-a", Rank: 2}},
+			}, nil
+		},
+		advancementRules: func(context.Context, string) ([]domain.AdvancementRule, error) {
+			return []domain.AdvancementRule{{RuleType: domain.AdvancementRuleTopNPerGroup, FromStageID: "group-stage", Qualifiers: 2}}, nil
+		},
+		list: func(context.Context, string, string) ([]domain.Prediction, error) {
+			return nil, nil
+		},
+		matchResults: func(context.Context, string) ([]domain.MatchResult, error) {
+			return []domain.MatchResult{
+				{MatchID: "m1", HomeScore: 1, AwayScore: 0, ResultStatus: domain.MatchResultStatusFinal},
+				{MatchID: "m2", HomeScore: 0, AwayScore: 2, ResultStatus: domain.MatchResultStatusFinal},
+				{MatchID: "m3", HomeScore: 2, AwayScore: 0, ResultStatus: domain.MatchResultStatusFinal},
+				{MatchID: "m4", HomeScore: 0, AwayScore: 3, ResultStatus: domain.MatchResultStatusFinal},
+			}, nil
+		},
+		pointTotals: func(context.Context, string, string) ([]domain.PredictionPointTotal, error) {
+			return nil, nil
+		},
+	}, predictionTournamentRepositoryStub{
+		getID: func(_ context.Context, id string) (domain.Tournament, error) {
+			if id != "tournament-id" {
+				t.Fatalf("GetByID tournament = %q, want tournament-id", id)
+			}
+			return domain.Tournament{
+				ID: id,
+				Tiebreakers: []domain.AdvancementTiebreaker{
+					domain.AdvancementTiebreakerPoints,
+					domain.AdvancementTiebreakerGoalDifference,
+					domain.AdvancementTiebreakerGoalsAgainst,
+				},
+			}, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	statuses, err := service.ListUserPredictionStatuses(context.Background(), "pool-id", "user-id")
+	if err != nil {
+		t.Fatalf("ListUserPredictionStatuses returned error: %v", err)
+	}
+
+	if statuses[4].ResolvedHomeTeam.ID != "team-a" {
+		t.Fatalf("resolved home team = %#v, want team-a from configured tiebreakers", statuses[4].ResolvedHomeTeam)
+	}
+}
+
+func TestPredictionServiceListUserPredictionStatusesReturnsTournamentError(t *testing.T) {
+	repositoryErr := errors.New("tournament failed")
+	service := NewPredictionServiceWithTournaments(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			return domain.Pool{ID: id, TournamentID: "tournament-id", PredictionCloseHoursBefore: 6}, nil
+		},
+	}, predictionRepositoryStub{
+		matches: func(context.Context, string) ([]domain.Match, error) {
+			return nil, nil
+		},
+		advancementRules: func(context.Context, string) ([]domain.AdvancementRule, error) {
+			return nil, nil
+		},
+		list: func(context.Context, string, string) ([]domain.Prediction, error) {
+			return nil, nil
+		},
+		matchResults: func(context.Context, string) ([]domain.MatchResult, error) {
+			return nil, nil
+		},
+		pointTotals: func(context.Context, string, string) ([]domain.PredictionPointTotal, error) {
+			return nil, nil
+		},
+	}, predictionTournamentRepositoryStub{
+		getID: func(context.Context, string) (domain.Tournament, error) {
+			return domain.Tournament{}, repositoryErr
+		},
+	})
+
+	_, err := service.ListUserPredictionStatuses(context.Background(), "pool-id", "user-id")
+	if !errors.Is(err, repositoryErr) {
+		t.Fatalf("err = %v, want tournament repository error", err)
 	}
 }
 

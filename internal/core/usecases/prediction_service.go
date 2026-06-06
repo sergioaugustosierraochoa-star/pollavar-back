@@ -974,7 +974,11 @@ func (s PredictionService) ListUserPredictionStatuses(ctx context.Context, poolI
 	if err != nil {
 		return nil, err
 	}
-	resolvedMatches := domain.ResolveMatchAdvancementSlots(matches, advancementRules, results)
+	advancementOptions, err := s.advancementResolutionOptions(ctx, pool.TournamentID)
+	if err != nil {
+		return nil, err
+	}
+	resolvedMatches := domain.ResolveMatchAdvancementSlotsWithOptions(matches, advancementRules, results, advancementOptions)
 
 	predictionsByMatch := indexPredictionsByMatch(predictions)
 	resultsByMatch := indexMatchResultsByMatch(results)
@@ -1012,6 +1016,19 @@ func (s PredictionService) ListUserPredictionStatuses(ctx context.Context, poolI
 	}
 
 	return statuses, nil
+}
+
+func (s PredictionService) advancementResolutionOptions(ctx context.Context, tournamentID string) (domain.AdvancementResolutionOptions, error) {
+	if s.tournaments == nil {
+		return domain.AdvancementResolutionOptions{}, nil
+	}
+
+	tournament, err := s.tournaments.GetByID(ctx, tournamentID)
+	if err != nil {
+		return domain.AdvancementResolutionOptions{}, err
+	}
+
+	return domain.AdvancementResolutionOptions{Tiebreakers: tournament.Tiebreakers}, nil
 }
 
 func (s PredictionService) ListPoolRanking(ctx context.Context, poolID string, userID string) ([]domain.RankingEntry, error) {
