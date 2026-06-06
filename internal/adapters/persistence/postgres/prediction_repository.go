@@ -2230,6 +2230,21 @@ const matchUnderdogBonusRowFields = `
     updated_at
 `
 
+const matchUnderdogBonusJoinedRowFields = `
+    mub.id::text,
+    mub.pool_id::text,
+    mub.match_id::text,
+    mub.enabled,
+    COALESCE(mub.underdog_outcome, ''),
+    mub.source,
+    mub.home_probability::float8,
+    mub.draw_probability::float8,
+    mub.away_probability::float8,
+    mub.locked_at,
+    mub.created_at,
+    mub.updated_at
+`
+
 const globalPredictionDefinitionRowFields = `
     id::text,
     pool_id::text,
@@ -2657,10 +2672,10 @@ ORDER BY created_at ASC, id ASC
 `
 
 const matchUnderdogBonusesByPoolQuery = `
-SELECT` + matchUnderdogBonusRowFields + `
+SELECT` + matchUnderdogBonusJoinedRowFields + `
 FROM match_underdog_bonuses mub
 JOIN matches m ON m.id = mub.match_id
-WHERE mub.pool_id = $1
+WHERE mub.pool_id = $1::uuid
 ORDER BY m.match_number NULLS LAST, m.starts_at NULLS LAST, m.id
 `
 
@@ -2678,7 +2693,7 @@ INSERT INTO match_underdog_bonuses (
     created_at,
     updated_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 ON CONFLICT (pool_id, match_id) DO UPDATE SET
     enabled = EXCLUDED.enabled,
     underdog_outcome = EXCLUDED.underdog_outcome,
@@ -2696,7 +2711,7 @@ UPDATE match_underdog_bonuses
 SET
     locked_at = COALESCE(locked_at, $3),
     updated_at = $4
-WHERE pool_id = $1 AND match_id = $2
+WHERE pool_id = $1::uuid AND match_id = $2::uuid
 `
 
 const globalPredictionTemplatesQuery = `

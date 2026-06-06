@@ -320,7 +320,11 @@ func TestPredictionRepositoryListMatchUnderdogBonusesMapsRows(t *testing.T) {
 	if !rows.closed {
 		t.Fatal("ListMatchUnderdogBonuses should close rows")
 	}
-	if !strings.Contains(db.query, "FROM match_underdog_bonuses mub") || len(db.args) != 1 || db.args[0] != "pool-id" {
+	if !strings.Contains(db.query, "mub.id::text") ||
+		!strings.Contains(db.query, "FROM match_underdog_bonuses mub") ||
+		!strings.Contains(db.query, "WHERE mub.pool_id = $1::uuid") ||
+		len(db.args) != 1 ||
+		db.args[0] != "pool-id" {
 		t.Fatalf("ListMatchUnderdogBonuses query = %q args = %#v", db.query, db.args)
 	}
 	if len(bonuses) != 1 || bonuses[0].ID != "bonus-id" || bonuses[0].PoolID != "pool-id" || bonuses[0].MatchID != "match-id" ||
