@@ -141,6 +141,20 @@ func TestSessionRepositoryCreateAndGet(t *testing.T) {
 	if found != session {
 		t.Fatalf("Get returned unexpected session: %#v", found)
 	}
+
+	secondSession, err := repository.Create(context.Background(), "other-user", expiresAt)
+	if err != nil {
+		t.Fatalf("Create second session returned error: %v", err)
+	}
+	if err := repository.DeleteByUserID(context.Background(), "user-id"); err != nil {
+		t.Fatalf("DeleteByUserID returned error: %v", err)
+	}
+	if _, err := repository.Get(context.Background(), session.Token); !errors.Is(err, domain.ErrUnauthorized) {
+		t.Fatalf("Get should reject deleted session, got %v", err)
+	}
+	if _, err := repository.Get(context.Background(), secondSession.Token); err != nil {
+		t.Fatalf("Get should keep other user session, got %v", err)
+	}
 }
 
 func TestSessionRepositoryErrors(t *testing.T) {
@@ -153,6 +167,9 @@ func TestSessionRepositoryErrors(t *testing.T) {
 	}
 	if _, err := repository.Get(ctx, "token"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Get should return context error, got %v", err)
+	}
+	if err := repository.DeleteByUserID(ctx, "user-id"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("DeleteByUserID should return context error, got %v", err)
 	}
 	if _, err := repository.Get(context.Background(), "   "); !errors.Is(err, domain.ErrUnauthorized) {
 		t.Fatalf("Get should reject blank token, got %v", err)

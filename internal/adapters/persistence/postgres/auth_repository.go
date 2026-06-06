@@ -90,6 +90,23 @@ func (r UserRepository) GetByID(ctx context.Context, id string) (domain.User, er
 	return user, nil
 }
 
+func (r UserRepository) UpdateCredentials(ctx context.Context, credentials domain.UserCredentials) error {
+	err := r.db.QueryRow(ctx, updateCredentialsQuery,
+		credentials.UserID,
+		credentials.PasswordHash,
+		credentials.UpdatedAt,
+	).Scan(&credentials.UserID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrUserNotFound
+		}
+
+		return err
+	}
+
+	return nil
+}
+
 type SessionRepository struct {
 	db AuthQueryer
 }
@@ -123,6 +140,19 @@ func (r SessionRepository) Get(ctx context.Context, token string) (domain.Sessio
 	}
 
 	return session, nil
+}
+
+func (r SessionRepository) DeleteByUserID(ctx context.Context, userID string) error {
+	err := r.db.QueryRow(ctx, deleteSessionsByUserIDQuery, strings.TrimSpace(userID)).Scan(&userID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+
+		return err
+	}
+
+	return nil
 }
 
 func scanUser(row Row) (domain.User, error) {
@@ -199,6 +229,13 @@ FROM users
 WHERE id = $1
 `
 
+const updateCredentialsQuery = `
+UPDATE users
+SET password_hash = $2, updated_at = $3
+WHERE id = $1
+RETURNING id::text
+`
+
 const createSessionQuery = `
 INSERT INTO sessions (token, user_id, expires_at)
 VALUES ($1, $2, $3)
@@ -209,4 +246,13 @@ const sessionByTokenQuery = `
 SELECT token, user_id::text, expires_at
 FROM sessions
 WHERE token = $1
+`
+
+const deleteSessionsByUserIDQuery = `
+WITH deleted AS (
+    DELETE FROM sessions
+    WHERE user_id = $1
+    RETURNING user_id::text
+)
+SELECT COALESCE((SELECT user_id FROM deleted LIMIT 1), $1::text)
 `

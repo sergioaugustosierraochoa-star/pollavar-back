@@ -23,6 +23,11 @@ type loginRequest struct {
 	Password   string `json:"password"`
 }
 
+type changePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
 type authResponse struct {
 	User      userResponse `json:"user"`
 	Token     string       `json:"token"`
@@ -92,6 +97,26 @@ func (a *API) profile(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"data": mapUser(user),
 	})
+}
+
+func (a *API) changePassword(w http.ResponseWriter, req *http.Request) {
+	var payload changePasswordRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	err := a.auth.ChangePassword(req.Context(), ports.ChangePasswordInput{
+		Token:           bearerToken(req.Header.Get("Authorization")),
+		CurrentPassword: payload.CurrentPassword,
+		NewPassword:     payload.NewPassword,
+	})
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+
+	writeNoContent(w)
 }
 
 func decodeJSON(req *http.Request, target any) error {

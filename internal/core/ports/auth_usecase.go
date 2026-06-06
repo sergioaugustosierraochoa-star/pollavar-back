@@ -19,6 +19,12 @@ type LoginInput struct {
 	Password   string
 }
 
+type ChangePasswordInput struct {
+	Token           string
+	CurrentPassword string
+	NewPassword     string
+}
+
 type AuthResult struct {
 	User      domain.User
 	Token     string
@@ -29,4 +35,5 @@ type AuthUseCase interface {
 	Register(ctx context.Context, input RegisterUserInput) (AuthResult, error)
 	Login(ctx context.Context, input LoginInput) (AuthResult, error)
 	Profile(ctx context.Context, token string) (domain.User, error)
+	ChangePassword(ctx context.Context, input ChangePasswordInput) error
 }

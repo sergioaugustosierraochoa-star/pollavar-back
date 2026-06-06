@@ -167,6 +167,54 @@ paths:
                 code: unauthorized
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/auth/password:
+    put:
+      tags:
+        - Auth
+      summary: Cambia la contrasena del usuario autenticado.
+      operationId: changeAuthenticatedPassword
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+            example:
+              current_password: supersecret
+              new_password: newsecret
+      responses:
+        "204":
+          description: Contrasena actualizada.
+        "400":
+          description: Request invalido o nueva contrasena invalida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalid_request:
+                  value:
+                    code: invalid_request
+                invalid_input:
+                  value:
+                    code: invalid_input
+        "401":
+          description: Token ausente, invalido, expirado o contrasena actual incorrecta.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                unauthorized:
+                  value:
+                    code: unauthorized
+                invalid_credentials:
+                  value:
+                    code: invalid_credentials
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/tournaments:
     get:
       tags:
@@ -3067,6 +3115,24 @@ components:
           format: password
           minLength: 1
           example: supersecret
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - current_password
+        - new_password
+      properties:
+        current_password:
+          type: string
+          format: password
+          minLength: 1
+          example: supersecret
+        new_password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+          example: newsecret
     AuthEnvelope:
       type: object
       additionalProperties: false

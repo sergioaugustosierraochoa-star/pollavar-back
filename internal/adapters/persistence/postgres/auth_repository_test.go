@@ -254,6 +254,30 @@ func TestSessionRepositoryGetErrors(t *testing.T) {
 	}
 }
 
+func TestSessionRepositoryDeleteByUserID(t *testing.T) {
+	db := &fakeAuthQueryer{row: authRow("user-id")}
+
+	err := NewSessionRepository(db).DeleteByUserID(context.Background(), " user-id ")
+	if err != nil {
+		t.Fatalf("DeleteByUserID returned error: %v", err)
+	}
+	if !strings.Contains(db.query, "DELETE FROM sessions") || !strings.Contains(db.query, "WHERE user_id = $1") {
+		t.Fatalf("DeleteByUserID query = %q, want delete sessions by user", db.query)
+	}
+	if len(db.args) != 1 || db.args[0] != "user-id" {
+		t.Fatalf("DeleteByUserID args = %#v", db.args)
+	}
+}
+
+func TestSessionRepositoryDeleteByUserIDIgnoresMissingRows(t *testing.T) {
+	db := &fakeAuthQueryer{row: fakeAuthRow{err: pgx.ErrNoRows}}
+
+	err := NewSessionRepository(db).DeleteByUserID(context.Background(), "missing-user")
+	if err != nil {
+		t.Fatalf("DeleteByUserID should ignore missing rows, got %v", err)
+	}
+}
+
 type fakeAuthQueryer struct {
 	query string
 	args  []any

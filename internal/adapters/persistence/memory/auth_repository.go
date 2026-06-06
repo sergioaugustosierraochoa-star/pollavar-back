@@ -108,6 +108,23 @@ func (r *UserRepository) GetByID(ctx context.Context, id string) (domain.User, e
 	return user, nil
 }
 
+func (r *UserRepository) UpdateCredentials(ctx context.Context, credentials domain.UserCredentials) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	userID := strings.TrimSpace(credentials.UserID)
+	if _, exists := r.users[userID]; !exists {
+		return domain.ErrUserNotFound
+	}
+	credentials.UserID = userID
+	r.credentials[userID] = credentials
+	return nil
+}
+
 type SessionRepository struct {
 	mu       sync.RWMutex
 	sessions map[string]domain.Session
@@ -159,6 +176,23 @@ func (r *SessionRepository) Get(ctx context.Context, token string) (domain.Sessi
 	}
 
 	return session, nil
+}
+
+func (r *SessionRepository) DeleteByUserID(ctx context.Context, userID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	normalizedUserID := strings.TrimSpace(userID)
+	for token, session := range r.sessions {
+		if session.UserID == normalizedUserID {
+			delete(r.sessions, token)
+		}
+	}
+	return nil
 }
 
 func newID() (string, error) {

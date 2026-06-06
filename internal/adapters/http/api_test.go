@@ -16,9 +16,10 @@ import (
 )
 
 type authUseCaseStub struct {
-	register func(context.Context, ports.RegisterUserInput) (ports.AuthResult, error)
-	login    func(context.Context, ports.LoginInput) (ports.AuthResult, error)
-	profile  func(context.Context, string) (domain.User, error)
+	register       func(context.Context, ports.RegisterUserInput) (ports.AuthResult, error)
+	login          func(context.Context, ports.LoginInput) (ports.AuthResult, error)
+	profile        func(context.Context, string) (domain.User, error)
+	changePassword func(context.Context, ports.ChangePasswordInput) error
 }
 
 func (s authUseCaseStub) Register(ctx context.Context, input ports.RegisterUserInput) (ports.AuthResult, error) {
@@ -40,6 +41,13 @@ func (s authUseCaseStub) Profile(ctx context.Context, token string) (domain.User
 		return domain.User{}, errors.New("unexpected profile")
 	}
 	return s.profile(ctx, token)
+}
+
+func (s authUseCaseStub) ChangePassword(ctx context.Context, input ports.ChangePasswordInput) error {
+	if s.changePassword == nil {
+		return errors.New("unexpected change password")
+	}
+	return s.changePassword(ctx, input)
 }
 
 type tournamentUseCaseStub struct {
@@ -563,6 +571,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var listPredictionsUserID string
 	var summaryPoolID string
 	var summaryUserID string
+	var changePasswordInput ports.ChangePasswordInput
 	var statusesPoolID string
 	var statusesUserID string
 	var rankingPoolID string
@@ -587,6 +596,10 @@ func TestAPISuccessRoutes(t *testing.T) {
 		profile: func(_ context.Context, token string) (domain.User, error) {
 			profileToken = token
 			return testAdminUser(now), nil
+		},
+		changePassword: func(_ context.Context, input ports.ChangePasswordInput) error {
+			changePasswordInput = input
+			return nil
 		},
 	}, tournamentUseCaseStub{
 		list: func(context.Context) ([]domain.Tournament, error) {
@@ -850,6 +863,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPost, "/api/v1/auth/register", `{"name":"Admin","username":"admin","email":"admin@example.com","password":"supersecret"}`, nil, http.StatusCreated)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/auth/login", `{"identifier":"admin@example.com","password":"supersecret"}`, nil, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/auth/me", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/password", `{"current_password":"supersecret","new_password":"newsecret"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusNoContent)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments", "", nil, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments/fifa-world-cup-2026", "", nil, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/tournaments/tournament-id/tiebreakers", `{"tiebreakers":["points","goals_for"]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -907,6 +921,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 	}
 	if profileToken != "token" {
 		t.Fatalf("profile token = %q, want token", profileToken)
+	}
+	if changePasswordInput.Token != "token" || changePasswordInput.CurrentPassword != "supersecret" || changePasswordInput.NewPassword != "newsecret" {
+		t.Fatalf("change password input = %#v", changePasswordInput)
 	}
 	if generateBracketInput.TournamentID != "tournament-id" || generateBracketInput.StageID != "round-2" || len(generateBracketInput.Slots) != 2 || len(generateBracketInput.SourceMatches) != 2 {
 		t.Fatalf("generate bracket input not forwarded: %#v", generateBracketInput)
@@ -1629,6 +1646,9 @@ func TestAPIErrorRoutes(t *testing.T) {
 		profile: func(context.Context, string) (domain.User, error) {
 			return domain.User{}, domain.ErrUnauthorized
 		},
+		changePassword: func(context.Context, ports.ChangePasswordInput) error {
+			return domain.ErrUnauthorized
+		},
 	}, tournamentUseCaseStub{
 		list: func(context.Context) ([]domain.Tournament, error) {
 			return nil, errors.New("list failed")
@@ -1711,6 +1731,8 @@ func TestAPIErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPost, "/api/v1/auth/login", "{", nil, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/auth/login", `{"identifier":"admin"}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/auth/me", "", nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/password", "{", nil, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/password", `{"current_password":"wrong","new_password":"newsecret"}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments", "", nil, http.StatusInternalServerError)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments/missing", "", nil, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments/broken", "", nil, http.StatusInternalServerError)
@@ -2055,6 +2077,12 @@ func assertStatus(t *testing.T, handler http.Handler, method string, path string
 	handler.ServeHTTP(recorder, request)
 	if recorder.Code != status {
 		t.Fatalf("%s %s status = %d, want %d, body=%s", method, path, recorder.Code, status, recorder.Body.String())
+	}
+	if status == http.StatusNoContent {
+		if recorder.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s %s missing nosniff header", method, path)
+		}
+		return
 	}
 	if recorder.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("%s %s content-type = %q", method, path, recorder.Header().Get("Content-Type"))

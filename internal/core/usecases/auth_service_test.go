@@ -14,6 +14,7 @@ type userRepositoryStub struct {
 	create func(context.Context, domain.User, domain.UserCredentials) (domain.User, error)
 	find   func(context.Context, string) (domain.User, domain.UserCredentials, error)
 	get    func(context.Context, string) (domain.User, error)
+	update func(context.Context, domain.UserCredentials) error
 }
 
 func (s userRepositoryStub) Create(ctx context.Context, user domain.User, credentials domain.UserCredentials) (domain.User, error) {
@@ -28,9 +29,14 @@ func (s userRepositoryStub) GetByID(ctx context.Context, id string) (domain.User
 	return s.get(ctx, id)
 }
 
+func (s userRepositoryStub) UpdateCredentials(ctx context.Context, credentials domain.UserCredentials) error {
+	return s.update(ctx, credentials)
+}
+
 type sessionRepositoryStub struct {
-	create func(context.Context, string, time.Time) (domain.Session, error)
-	get    func(context.Context, string) (domain.Session, error)
+	create       func(context.Context, string, time.Time) (domain.Session, error)
+	get          func(context.Context, string) (domain.Session, error)
+	deleteByUser func(context.Context, string) error
 }
 
 func (s sessionRepositoryStub) Create(ctx context.Context, userID string, expiresAt time.Time) (domain.Session, error) {
@@ -41,17 +47,25 @@ func (s sessionRepositoryStub) Get(ctx context.Context, token string) (domain.Se
 	return s.get(ctx, token)
 }
 
+func (s sessionRepositoryStub) DeleteByUserID(ctx context.Context, userID string) error {
+	return s.deleteByUser(ctx, userID)
+}
+
 type passwordHasherStub struct {
 	hash        string
 	hashErr     error
 	comparePass bool
+	compare     func(string, string) bool
 }
 
 func (s passwordHasherStub) Hash(string) (string, error) {
 	return s.hash, s.hashErr
 }
 
-func (s passwordHasherStub) Compare(string, string) bool {
+func (s passwordHasherStub) Compare(password string, encodedHash string) bool {
+	if s.compare != nil {
+		return s.compare(password, encodedHash)
+	}
 	return s.comparePass
 }
 
@@ -350,5 +364,95 @@ func TestAuthServiceProfileErrors(t *testing.T) {
 				t.Fatalf("Profile error = %v, want %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestAuthServiceChangePassword(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	var updatedCredentials domain.UserCredentials
+	var deletedSessionsUserID string
+	service := NewAuthService(userRepositoryStub{
+		get: func(_ context.Context, id string) (domain.User, error) {
+			if id != "user-id" {
+				t.Fatalf("ChangePassword requested unexpected user id: %s", id)
+			}
+			return domain.User{ID: id, Email: "user@example.com"}, nil
+		},
+		find: func(_ context.Context, identifier string) (domain.User, domain.UserCredentials, error) {
+			if identifier != "user@example.com" {
+				t.Fatalf("ChangePassword requested unexpected identifier: %s", identifier)
+			}
+			return domain.User{ID: "user-id"}, domain.UserCredentials{UserID: "user-id", PasswordHash: "old-hash"}, nil
+		},
+		update: func(_ context.Context, credentials domain.UserCredentials) error {
+			updatedCredentials = credentials
+			return nil
+		},
+	}, sessionRepositoryStub{
+		get: func(_ context.Context, token string) (domain.Session, error) {
+			if token != "token" {
+				t.Fatalf("ChangePassword requested unexpected token: %s", token)
+			}
+			return domain.Session{Token: token, UserID: "user-id", ExpiresAt: now.Add(time.Hour)}, nil
+		},
+		deleteByUser: func(_ context.Context, userID string) error {
+			deletedSessionsUserID = userID
+			return nil
+		},
+	}, passwordHasherStub{
+		hash: "new-hash",
+		compare: func(password string, encodedHash string) bool {
+			return password == "old-password" && encodedHash == "old-hash"
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	err := service.ChangePassword(context.Background(), ports.ChangePasswordInput{
+		Token:           " token ",
+		CurrentPassword: "old-password",
+		NewPassword:     "new-password",
+	})
+	if err != nil {
+		t.Fatalf("ChangePassword returned error: %v", err)
+	}
+	if updatedCredentials.UserID != "user-id" || updatedCredentials.PasswordHash != "new-hash" || !updatedCredentials.UpdatedAt.Equal(now) {
+		t.Fatalf("ChangePassword stored unexpected credentials: %#v", updatedCredentials)
+	}
+	if deletedSessionsUserID != "user-id" {
+		t.Fatalf("ChangePassword deleted sessions for %q, want user-id", deletedSessionsUserID)
+	}
+}
+
+func TestAuthServiceChangePasswordRejectsInvalidCurrentPassword(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	service := NewAuthService(userRepositoryStub{
+		get: func(context.Context, string) (domain.User, error) {
+			return domain.User{ID: "user-id", Email: "user@example.com"}, nil
+		},
+		find: func(context.Context, string) (domain.User, domain.UserCredentials, error) {
+			return domain.User{ID: "user-id"}, domain.UserCredentials{UserID: "user-id", PasswordHash: "old-hash"}, nil
+		},
+		update: func(context.Context, domain.UserCredentials) error {
+			t.Fatal("ChangePassword should not update credentials")
+			return nil
+		},
+	}, sessionRepositoryStub{
+		get: func(context.Context, string) (domain.Session, error) {
+			return domain.Session{Token: "token", UserID: "user-id", ExpiresAt: now.Add(time.Hour)}, nil
+		},
+		deleteByUser: func(context.Context, string) error {
+			t.Fatal("ChangePassword should not delete sessions")
+			return nil
+		},
+	}, passwordHasherStub{comparePass: false})
+	service.now = func() time.Time { return now }
+
+	err := service.ChangePassword(context.Background(), ports.ChangePasswordInput{
+		Token:           "token",
+		CurrentPassword: "wrong-password",
+		NewPassword:     "new-password",
+	})
+	if !errors.Is(err, domain.ErrInvalidCredentials) {
+		t.Fatalf("ChangePassword error = %v, want %v", err, domain.ErrInvalidCredentials)
 	}
 }

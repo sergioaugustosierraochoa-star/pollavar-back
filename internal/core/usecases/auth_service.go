@@ -93,20 +93,70 @@ func (s AuthService) Login(ctx context.Context, input ports.LoginInput) (ports.A
 }
 
 func (s AuthService) Profile(ctx context.Context, token string) (domain.User, error) {
-	session, err := s.sessions.Get(ctx, strings.TrimSpace(token))
+	session, err := s.validSession(ctx, token)
 	if err != nil {
-		if errors.Is(err, domain.ErrUnauthorized) {
-			return domain.User{}, domain.ErrUnauthorized
-		}
-
 		return domain.User{}, err
 	}
 
-	if !session.ExpiresAt.After(s.now().UTC()) {
-		return domain.User{}, domain.ErrUnauthorized
+	return s.users.GetByID(ctx, session.UserID)
+}
+
+func (s AuthService) ChangePassword(ctx context.Context, input ports.ChangePasswordInput) error {
+	if input.CurrentPassword == "" || !isValidPassword(input.NewPassword) {
+		return domain.ErrInvalidInput
 	}
 
-	return s.users.GetByID(ctx, session.UserID)
+	session, err := s.validSession(ctx, input.Token)
+	if err != nil {
+		return err
+	}
+	user, err := s.users.GetByID(ctx, session.UserID)
+	if err != nil {
+		return err
+	}
+	_, credentials, err := s.users.FindByIdentifier(ctx, user.Email)
+	if err != nil {
+		return err
+	}
+	if !s.hasher.Compare(input.CurrentPassword, credentials.PasswordHash) {
+		return domain.ErrInvalidCredentials
+	}
+	if s.hasher.Compare(input.NewPassword, credentials.PasswordHash) {
+		return domain.ErrInvalidInput
+	}
+
+	passwordHash, err := s.hasher.Hash(input.NewPassword)
+	if err != nil {
+		return err
+	}
+
+	err = s.users.UpdateCredentials(ctx, domain.UserCredentials{
+		UserID:       session.UserID,
+		PasswordHash: passwordHash,
+		UpdatedAt:    s.now().UTC(),
+	})
+	if err != nil {
+		return err
+	}
+
+	return s.sessions.DeleteByUserID(ctx, session.UserID)
+}
+
+func (s AuthService) validSession(ctx context.Context, token string) (domain.Session, error) {
+	session, err := s.sessions.Get(ctx, strings.TrimSpace(token))
+	if err != nil {
+		if errors.Is(err, domain.ErrUnauthorized) {
+			return domain.Session{}, domain.ErrUnauthorized
+		}
+
+		return domain.Session{}, err
+	}
+
+	if !session.ExpiresAt.After(s.now().UTC()) {
+		return domain.Session{}, domain.ErrUnauthorized
+	}
+
+	return session, nil
 }
 
 func (s AuthService) createAuthResult(ctx context.Context, user domain.User) (ports.AuthResult, error) {
