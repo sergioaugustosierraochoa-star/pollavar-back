@@ -1107,6 +1107,59 @@ func TestPredictionServiceSaveGlobalPredictionCreatesDefaultDefinitions(t *testi
 	}
 }
 
+func TestPredictionServiceSaveGlobalPredictionStoresBoolean(t *testing.T) {
+	now := time.Date(2026, time.June, 10, 12, 0, 0, 0, time.UTC)
+	yes := 1
+	definition := domain.GlobalPredictionDefinition{
+		ID:        "definition-id",
+		PoolID:    "pool-id",
+		Code:      "custom_final_extra_time",
+		Label:     "Final con alargue",
+		ValueType: domain.GlobalPredictionValueTypeBoolean,
+		Enabled:   true,
+	}
+	var gotPrediction domain.GlobalPrediction
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "user-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/user-id", id, userID)
+			}
+			return domain.Pool{ID: "pool-id"}, nil
+		},
+	}, predictionRepositoryStub{
+		listGlobalDefs: func(_ context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListGlobalPredictionDefinitions pool = %q, want pool-id", poolID)
+			}
+			return []domain.GlobalPredictionDefinition{definition}, nil
+		},
+		upsertGlobalPrediction: func(_ context.Context, prediction domain.GlobalPrediction) (domain.GlobalPrediction, error) {
+			gotPrediction = prediction
+			prediction.ID = "global-prediction-id"
+			return prediction, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	prediction, err := service.SaveGlobalPrediction(context.Background(), ports.SaveGlobalPredictionInput{
+		PoolID:         " pool-id ",
+		UserID:         " user-id ",
+		DefinitionCode: " custom_final_extra_time ",
+		ValueNumber:    &yes,
+	})
+	if err != nil {
+		t.Fatalf("SaveGlobalPrediction returned error: %v", err)
+	}
+
+	if prediction.ID != "global-prediction-id" ||
+		gotPrediction.ValueType != domain.GlobalPredictionValueTypeBoolean ||
+		gotPrediction.ValueNumber == nil ||
+		*gotPrediction.ValueNumber != 1 ||
+		gotPrediction.ValueText != "" {
+		t.Fatalf("boolean global prediction not stored correctly: returned=%#v saved=%#v", prediction, gotPrediction)
+	}
+}
+
 func TestPredictionServiceListGlobalPredictionTemplatesUsesTournamentSport(t *testing.T) {
 	service := NewPredictionServiceWithTournaments(predictionPoolRepositoryStub{
 		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
@@ -1677,6 +1730,85 @@ func TestPredictionServiceSaveGlobalPredictionResultScoresRange(t *testing.T) {
 		savedEvents[0].Points != 5 ||
 		savedEvents[0].Explanation != "Prediccion global acertada: Total amarillas por rango" {
 		t.Fatalf("unexpected global point events: %#v", savedEvents)
+	}
+}
+
+func TestPredictionServiceSaveGlobalPredictionResultScoresBoolean(t *testing.T) {
+	now := time.Date(2026, time.July, 20, 23, 0, 0, 0, time.UTC)
+	closeAt := now.Add(-time.Hour)
+	yes := 1
+	no := 0
+	definition := domain.GlobalPredictionDefinition{
+		ID:            "definition-id",
+		PoolID:        "pool-id",
+		Code:          "custom_final_extra_time",
+		Label:         "Final con alargue",
+		ValueType:     domain.GlobalPredictionValueTypeBoolean,
+		Enabled:       true,
+		PointsEnabled: true,
+		Points:        2,
+		ClosesAt:      &closeAt,
+	}
+	var savedResult domain.GlobalPredictionResult
+	var savedEvents []domain.PointEvent
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "admin-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/admin-id", id, userID)
+			}
+			return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+		},
+	}, predictionRepositoryStub{
+		listGlobalDefs: func(_ context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListGlobalPredictionDefinitions pool = %q, want pool-id", poolID)
+			}
+			return []domain.GlobalPredictionDefinition{definition}, nil
+		},
+		listGlobalPredictionsByDefinition: func(_ context.Context, poolID string, definitionID string) ([]domain.GlobalPrediction, error) {
+			if poolID != "pool-id" || definitionID != "definition-id" {
+				t.Fatalf("ListGlobalPredictionsByPoolDefinition = %q/%q, want pool-id/definition-id", poolID, definitionID)
+			}
+			return []domain.GlobalPrediction{
+				{ID: "prediction-hit", PoolID: "pool-id", UserID: "user-hit", DefinitionID: "definition-id", Code: "custom_final_extra_time", ValueType: domain.GlobalPredictionValueTypeBoolean, ValueNumber: &yes},
+				{ID: "prediction-miss", PoolID: "pool-id", UserID: "user-miss", DefinitionID: "definition-id", Code: "custom_final_extra_time", ValueType: domain.GlobalPredictionValueTypeBoolean, ValueNumber: &no},
+			}, nil
+		},
+		saveGlobalResult: func(_ context.Context, poolID string, result domain.GlobalPredictionResult, recordedBy string, events []domain.PointEvent) (domain.GlobalPredictionResult, error) {
+			if poolID != "pool-id" || recordedBy != "admin-id" {
+				t.Fatalf("SaveGlobalPredictionResultWithPointEvents pool/recordedBy = %q/%q", poolID, recordedBy)
+			}
+			savedResult = result
+			savedEvents = events
+			result.ID = "result-id"
+			return result, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	result, err := service.SaveGlobalPredictionResult(context.Background(), ports.SaveGlobalPredictionResultInput{
+		PoolID:         " pool-id ",
+		UserID:         " admin-id ",
+		DefinitionCode: " custom_final_extra_time ",
+		ValueNumber:    &yes,
+	})
+	if err != nil {
+		t.Fatalf("SaveGlobalPredictionResult returned error: %v", err)
+	}
+
+	if result.ID != "result-id" ||
+		savedResult.ValueNumber == nil ||
+		*savedResult.ValueNumber != 1 ||
+		savedResult.ValueType != domain.GlobalPredictionValueTypeBoolean {
+		t.Fatalf("unexpected boolean global result: returned=%#v saved=%#v", result, savedResult)
+	}
+	if len(savedEvents) != 1 ||
+		savedEvents[0].GlobalPredictionID != "prediction-hit" ||
+		savedEvents[0].UserID != "user-hit" ||
+		savedEvents[0].RuleCode != "custom_final_extra_time" ||
+		savedEvents[0].Points != 2 ||
+		savedEvents[0].Explanation != "Prediccion global acertada: Final con alargue" {
+		t.Fatalf("unexpected boolean global point events: %#v", savedEvents)
 	}
 }
 

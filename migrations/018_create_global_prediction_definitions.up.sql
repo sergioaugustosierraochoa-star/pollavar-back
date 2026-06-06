@@ -3,7 +3,7 @@ CREATE TABLE global_prediction_definitions (
     pool_id UUID NOT NULL REFERENCES pools(id) ON DELETE CASCADE,
     code TEXT NOT NULL,
     label TEXT NOT NULL,
-    value_type TEXT NOT NULL CHECK (value_type IN ('team', 'player', 'text', 'number', 'number_range')),
+    value_type TEXT NOT NULL CHECK (value_type IN ('team', 'player', 'text', 'number', 'number_range', 'boolean')),
     enabled BOOLEAN NOT NULL DEFAULT true,
     points_enabled BOOLEAN NOT NULL DEFAULT true,
     prize_enabled BOOLEAN NOT NULL DEFAULT false,

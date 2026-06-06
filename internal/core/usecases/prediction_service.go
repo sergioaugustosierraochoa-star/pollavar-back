@@ -1902,6 +1902,12 @@ func normalizedGlobalPredictionValue(valueType domain.GlobalPredictionValueType,
 		}
 		value := *valueNumber
 		return normalizedGlobalPredictionValueResult{ValueNumber: &value}, nil
+	case domain.GlobalPredictionValueTypeBoolean:
+		if valueNumber == nil || (*valueNumber != 0 && *valueNumber != 1) {
+			return normalizedGlobalPredictionValueResult{}, domain.ErrInvalidInput
+		}
+		value := *valueNumber
+		return normalizedGlobalPredictionValueResult{ValueNumber: &value}, nil
 	case domain.GlobalPredictionValueTypeNumberRange:
 		if rangeMin == nil || rangeMax == nil || *rangeMin < 0 || *rangeMax < *rangeMin {
 			return normalizedGlobalPredictionValueResult{}, domain.ErrInvalidInput
@@ -1966,7 +1972,7 @@ func globalPredictionMatches(prediction domain.GlobalPrediction, result domain.G
 			}
 		}
 		return false
-	case domain.GlobalPredictionValueTypeNumber:
+	case domain.GlobalPredictionValueTypeNumber, domain.GlobalPredictionValueTypeBoolean:
 		return prediction.ValueNumber != nil && result.ValueNumber != nil && *prediction.ValueNumber == *result.ValueNumber
 	case domain.GlobalPredictionValueTypeNumberRange:
 		return prediction.RangeMin != nil && prediction.RangeMax != nil && result.ValueNumber != nil && *result.ValueNumber >= *prediction.RangeMin && *result.ValueNumber <= *prediction.RangeMax
@@ -2247,6 +2253,8 @@ func normalizeGlobalPredictionValueType(valueType string) domain.GlobalPredictio
 		return domain.GlobalPredictionValueTypeNumber
 	case domain.GlobalPredictionValueTypeNumberRange:
 		return domain.GlobalPredictionValueTypeNumberRange
+	case domain.GlobalPredictionValueTypeBoolean:
+		return domain.GlobalPredictionValueTypeBoolean
 	default:
 		return ""
 	}

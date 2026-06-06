@@ -30,6 +30,7 @@ const (
 	GlobalPredictionValueTypeText        GlobalPredictionValueType = "text"
 	GlobalPredictionValueTypeNumber      GlobalPredictionValueType = "number"
 	GlobalPredictionValueTypeNumberRange GlobalPredictionValueType = "number_range"
+	GlobalPredictionValueTypeBoolean     GlobalPredictionValueType = "boolean"
 )
 
 type Prediction struct {
