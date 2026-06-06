@@ -147,6 +147,10 @@ func (p Pool) IsPoolAdmin() bool {
 	return p.CurrentUserRole == PoolParticipantRoleAdmin
 }
 
+func (p Pool) CanManagePool() bool {
+	return p.IsPoolAdmin()
+}
+
 func (p Pool) CanManagePayments(userID string) bool {
 	return p.IsPoolAdmin() || p.CollectionResponsibleUserID == userID
 }

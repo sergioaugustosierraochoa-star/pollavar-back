@@ -125,12 +125,9 @@ func (s PoolService) UpdatePoolTheme(ctx context.Context, input ports.UpdatePool
 		return domain.Pool{}, domain.ErrUnauthorized
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	pool, _, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
 	if err != nil {
 		return domain.Pool{}, err
-	}
-	if !pool.CanManageTheme() {
-		return domain.Pool{}, domain.ErrForbidden
 	}
 
 	now := s.now().UTC()
@@ -345,12 +342,9 @@ func (s PoolService) UpdatePoolScoringRules(ctx context.Context, input ports.Upd
 		return nil, domain.ErrUnauthorized
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	pool, _, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
 	if err != nil {
 		return nil, err
-	}
-	if !pool.CanManageScoringRules() {
-		return nil, domain.ErrForbidden
 	}
 
 	rules, err := normalizeScoringRuleInputs(input.Rules)
@@ -428,12 +422,9 @@ func (s PoolService) UpdatePoolPrizeRules(ctx context.Context, input ports.Updat
 		return nil, domain.ErrUnauthorized
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	pool, _, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
 	if err != nil {
 		return nil, err
-	}
-	if !pool.CanManagePrizeRules() {
-		return nil, domain.ErrForbidden
 	}
 
 	rules, err := normalizePrizeRuleInputs(input.Rules, pool)
@@ -474,12 +465,9 @@ func (s PoolService) ListPoolPayments(ctx context.Context, poolID string, userID
 		return domain.PaymentCollection{}, domain.ErrUnauthorized
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	pool, _, err := requirePoolPaymentManager(ctx, s.pools, normalizedPoolID, normalizedUserID)
 	if err != nil {
 		return domain.PaymentCollection{}, err
-	}
-	if !pool.CanManagePayments(normalizedUserID) {
-		return domain.PaymentCollection{}, domain.ErrForbidden
 	}
 
 	payments, err := s.pools.ListPayments(ctx, pool.ID)
@@ -503,12 +491,9 @@ func (s PoolService) UpsertPoolPayment(ctx context.Context, input ports.UpsertPo
 		return domain.Payment{}, domain.ErrInvalidInput
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, poolID, actorUserID)
+	pool, normalizedActorUserID, err := requirePoolPaymentManager(ctx, s.pools, poolID, actorUserID)
 	if err != nil {
 		return domain.Payment{}, err
-	}
-	if !pool.CanManagePayments(actorUserID) {
-		return domain.Payment{}, domain.ErrForbidden
 	}
 	if !poolIncludesParticipant(pool, targetUserID) {
 		return domain.Payment{}, domain.ErrUserNotFound
@@ -527,7 +512,7 @@ func (s PoolService) UpsertPoolPayment(ctx context.Context, input ports.UpsertPo
 		UpdatedAt:   now,
 	}
 	if status == domain.PaymentStatusConfirmed || status == domain.PaymentStatusRejected {
-		payment.ConfirmedBy = actorUserID
+		payment.ConfirmedBy = normalizedActorUserID
 		payment.ConfirmedAt = &now
 	}
 
