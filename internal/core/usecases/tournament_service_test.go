@@ -171,6 +171,49 @@ func TestTournamentServiceGenerateKnockoutBracketWithWinnerRules(t *testing.T) {
 	}
 }
 
+func TestTournamentServiceGenerateKnockoutBracketWithRankingTopNRule(t *testing.T) {
+	service := NewTournamentService(tournamentRepositoryStub{
+		saveGeneratedBracket: func(_ context.Context, _ string, matches []domain.Match, rules []domain.AdvancementRule) ([]domain.Match, []domain.AdvancementRule, error) {
+			if len(matches) != 1 {
+				t.Fatalf("SaveGeneratedBracket matches = %#v, want one target match", matches)
+			}
+			if len(rules) != 1 {
+				t.Fatalf("SaveGeneratedBracket rules = %#v, want one ranking rule", rules)
+			}
+			if rules[0].ID != "league-top" || rules[0].RuleType != domain.AdvancementRuleRankingTopN || rules[0].Qualifiers != 2 {
+				t.Fatalf("unexpected ranking rule: %#v", rules[0])
+			}
+			if rules[0].FromStageID != "league" || rules[0].ToStageID != matches[0].StageID {
+				t.Fatalf("unexpected ranking rule stages: %#v", rules[0])
+			}
+			return matches, rules, nil
+		},
+	})
+
+	bracket, err := service.GenerateKnockoutBracket(context.Background(), ports.GenerateKnockoutBracketInput{
+		TournamentID:      "tournament-1",
+		StageID:           "playoff",
+		StageName:         "Playoff",
+		MatchIDPrefix:     "playoff-match",
+		MatchNumberStart:  10,
+		RuleIDPrefix:      "league-top",
+		RulePriorityStart: 5,
+		FromStageID:       "league",
+		FromStageName:     "Liga",
+		Slots: []domain.MatchSlot{
+			{Type: domain.MatchSlotRankingTopN, SourceID: "league-top", Rank: 1, Label: "Seed #1"},
+			{Type: domain.MatchSlotRankingTopN, SourceID: "league-top", Rank: 2, Label: "Seed #2"},
+		},
+	})
+
+	if err != nil {
+		t.Fatalf("GenerateKnockoutBracket returned error: %v", err)
+	}
+	if len(bracket.AdvancementRules) != 1 || bracket.AdvancementRules[0].Priority != 5 {
+		t.Fatalf("GenerateKnockoutBracket returned unexpected rules: %#v", bracket.AdvancementRules)
+	}
+}
+
 func TestTournamentServiceGenerateKnockoutBracketErrors(t *testing.T) {
 	service := NewTournamentService(tournamentRepositoryStub{
 		saveGeneratedBracket: func(context.Context, string, []domain.Match, []domain.AdvancementRule) ([]domain.Match, []domain.AdvancementRule, error) {

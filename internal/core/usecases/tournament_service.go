@@ -49,7 +49,7 @@ func (s TournamentService) GenerateKnockoutBracket(ctx context.Context, input po
 	}
 
 	rules := []domain.AdvancementRule(nil)
-	if len(input.SourceMatches) > 0 || strings.TrimSpace(input.FromStageID) != "" || strings.TrimSpace(input.RuleIDPrefix) != "" {
+	if len(input.SourceMatches) > 0 {
 		rules, err = domain.GenerateWinnerAdvancementRules(domain.WinnerAdvancementConfig{
 			TournamentID:  tournamentID,
 			FromStageID:   input.FromStageID,
@@ -59,6 +59,20 @@ func (s TournamentService) GenerateKnockoutBracket(ctx context.Context, input po
 			RuleIDPrefix:  input.RuleIDPrefix,
 			SourceMatches: input.SourceMatches,
 			TargetMatches: matches,
+			PriorityStart: input.RulePriorityStart,
+		})
+		if err != nil {
+			return ports.GeneratedBracket{}, err
+		}
+	} else if strings.TrimSpace(input.FromStageID) != "" || strings.TrimSpace(input.RuleIDPrefix) != "" {
+		rules, err = domain.GenerateRankingTopNAdvancementRules(domain.RankingTopNAdvancementConfig{
+			TournamentID:  tournamentID,
+			FromStageID:   input.FromStageID,
+			FromStageName: input.FromStageName,
+			ToStageID:     matches[0].StageID,
+			ToStageName:   matches[0].StageName,
+			RuleIDPrefix:  input.RuleIDPrefix,
+			Slots:         input.Slots,
 			PriorityStart: input.RulePriorityStart,
 		})
 		if err != nil {

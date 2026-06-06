@@ -183,6 +183,100 @@ func TestGenerateWinnerAdvancementRulesNormalizesTextFields(t *testing.T) {
 	}
 }
 
+func TestGenerateRankingTopNAdvancementRulesUsesRankingSlots(t *testing.T) {
+	rules, err := GenerateRankingTopNAdvancementRules(RankingTopNAdvancementConfig{
+		TournamentID:  "tournament-1",
+		FromStageID:   "league",
+		FromStageName: "Liga",
+		ToStageID:     "playoff",
+		ToStageName:   "Playoff",
+		RuleIDPrefix:  "league-top",
+		PriorityStart: 30,
+		Slots: []MatchSlot{
+			{Type: MatchSlotRankingTopN, SourceID: "league-top", Rank: 1, Label: "Seed #1"},
+			{Type: MatchSlotRankingTopN, SourceID: "league-top", Rank: 4, Label: "Seed #4"},
+			{Type: MatchSlotGroupPosition, SourceID: "group-a", Rank: 1, Label: "1A"},
+		},
+	})
+
+	if err != nil {
+		t.Fatalf("GenerateRankingTopNAdvancementRules returned error: %v", err)
+	}
+	if len(rules) != 1 {
+		t.Fatalf("len(rules) = %d, want 1", len(rules))
+	}
+	rule := rules[0]
+	if rule.ID != "league-top" || rule.RuleType != AdvancementRuleRankingTopN || rule.Qualifiers != 4 {
+		t.Fatalf("unexpected ranking rule: %#v", rule)
+	}
+	if rule.FromStageID != "league" || rule.ToStageID != "playoff" || rule.Priority != 30 {
+		t.Fatalf("unexpected ranking rule metadata: %#v", rule)
+	}
+}
+
+func TestGenerateRankingTopNAdvancementRulesGeneratesIDsForBlankSource(t *testing.T) {
+	rules, err := GenerateRankingTopNAdvancementRules(RankingTopNAdvancementConfig{
+		TournamentID:  "tournament-1",
+		FromStageID:   "league",
+		FromStageName: "Liga",
+		ToStageID:     "playoff",
+		ToStageName:   "Playoff",
+		RuleIDPrefix:  "league-top",
+		PriorityStart: 1,
+		Slots: []MatchSlot{
+			{Type: MatchSlotRankingTopN, Rank: 1, Label: "Seed #1"},
+			{Type: MatchSlotRankingTopN, Rank: 2, Label: "Seed #2"},
+		},
+	})
+
+	if err != nil {
+		t.Fatalf("GenerateRankingTopNAdvancementRules returned error: %v", err)
+	}
+	if len(rules) != 1 || rules[0].ID != "league-top-1" || rules[0].Qualifiers != 2 {
+		t.Fatalf("unexpected generated ranking rule: %#v", rules)
+	}
+}
+
+func TestGenerateRankingTopNAdvancementRulesRejectsInvalidConfig(t *testing.T) {
+	tests := []struct {
+		name   string
+		config RankingTopNAdvancementConfig
+	}{
+		{name: "missing identifiers", config: RankingTopNAdvancementConfig{}},
+		{
+			name: "missing ranking slot",
+			config: RankingTopNAdvancementConfig{
+				TournamentID:  "tournament-1",
+				FromStageID:   "league",
+				ToStageID:     "playoff",
+				RuleIDPrefix:  "league-top",
+				PriorityStart: 1,
+				Slots:         []MatchSlot{{Type: MatchSlotGroupPosition, Rank: 1, Label: "1A"}},
+			},
+		},
+		{
+			name: "invalid rank",
+			config: RankingTopNAdvancementConfig{
+				TournamentID:  "tournament-1",
+				FromStageID:   "league",
+				ToStageID:     "playoff",
+				RuleIDPrefix:  "league-top",
+				PriorityStart: 1,
+				Slots:         []MatchSlot{{Type: MatchSlotRankingTopN, Label: "Seed #1"}},
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := GenerateRankingTopNAdvancementRules(test.config)
+			if err != ErrInvalidInput {
+				t.Fatalf("err = %v, want ErrInvalidInput", err)
+			}
+		})
+	}
+}
+
 func TestGenerateWinnerAdvancementRulesRejectsMismatchedRounds(t *testing.T) {
 	_, err := GenerateWinnerAdvancementRules(WinnerAdvancementConfig{
 		TournamentID:  "tournament-1",

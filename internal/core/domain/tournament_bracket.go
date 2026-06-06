@@ -29,6 +29,17 @@ type WinnerAdvancementConfig struct {
 	PriorityStart int
 }
 
+type RankingTopNAdvancementConfig struct {
+	TournamentID  string
+	FromStageID   string
+	FromStageName string
+	ToStageID     string
+	ToStageName   string
+	RuleIDPrefix  string
+	Slots         []MatchSlot
+	PriorityStart int
+}
+
 func GenerateKnockoutStage(config KnockoutStageConfig) ([]Match, error) {
 	config = normalizeKnockoutStageConfig(config)
 	if err := validateKnockoutStageConfig(config); err != nil {
@@ -99,6 +110,57 @@ func GenerateWinnerAdvancementRules(config WinnerAdvancementConfig) ([]Advanceme
 	return rules, nil
 }
 
+func GenerateRankingTopNAdvancementRules(config RankingTopNAdvancementConfig) ([]AdvancementRule, error) {
+	config = normalizeRankingTopNAdvancementConfig(config)
+	if err := validateRankingTopNAdvancementConfig(config); err != nil {
+		return nil, err
+	}
+
+	type rankingRuleDraft struct {
+		id        string
+		qualifier int
+	}
+	draftsByID := make(map[string]*rankingRuleDraft)
+	ruleIDs := make([]string, 0)
+	for _, slot := range config.Slots {
+		if slot.Type != MatchSlotRankingTopN {
+			continue
+		}
+		ruleID := slot.SourceID
+		if ruleID == "" {
+			ruleID = fmt.Sprintf("%s-1", config.RuleIDPrefix)
+		}
+		draft, exists := draftsByID[ruleID]
+		if !exists {
+			draft = &rankingRuleDraft{id: ruleID}
+			draftsByID[ruleID] = draft
+			ruleIDs = append(ruleIDs, ruleID)
+		}
+		if slot.Rank > draft.qualifier {
+			draft.qualifier = slot.Rank
+		}
+	}
+
+	rules := make([]AdvancementRule, 0, len(ruleIDs))
+	for index, ruleID := range ruleIDs {
+		draft := draftsByID[ruleID]
+		rules = append(rules, AdvancementRule{
+			ID:            draft.id,
+			TournamentID:  config.TournamentID,
+			FromStageID:   config.FromStageID,
+			FromStageName: config.FromStageName,
+			ToStageID:     config.ToStageID,
+			ToStageName:   config.ToStageName,
+			RuleType:      AdvancementRuleRankingTopN,
+			Qualifiers:    draft.qualifier,
+			Priority:      config.PriorityStart + index,
+			Label:         fmt.Sprintf("Top %d ranking %s", draft.qualifier, config.FromStageName),
+		})
+	}
+
+	return rules, nil
+}
+
 func normalizeKnockoutStageConfig(config KnockoutStageConfig) KnockoutStageConfig {
 	config.TournamentID = strings.TrimSpace(config.TournamentID)
 	config.StageID = strings.TrimSpace(config.StageID)
@@ -125,6 +187,21 @@ func normalizeWinnerAdvancementConfig(config WinnerAdvancementConfig) WinnerAdva
 	}
 	for index := range config.TargetMatches {
 		config.TargetMatches[index].ID = strings.TrimSpace(config.TargetMatches[index].ID)
+	}
+	return config
+}
+
+func normalizeRankingTopNAdvancementConfig(config RankingTopNAdvancementConfig) RankingTopNAdvancementConfig {
+	config.TournamentID = strings.TrimSpace(config.TournamentID)
+	config.FromStageID = strings.TrimSpace(config.FromStageID)
+	config.FromStageName = strings.TrimSpace(config.FromStageName)
+	config.ToStageID = strings.TrimSpace(config.ToStageID)
+	config.ToStageName = strings.TrimSpace(config.ToStageName)
+	config.RuleIDPrefix = strings.TrimSpace(config.RuleIDPrefix)
+	for index := range config.Slots {
+		config.Slots[index].Type = strings.TrimSpace(config.Slots[index].Type)
+		config.Slots[index].SourceID = strings.TrimSpace(config.Slots[index].SourceID)
+		config.Slots[index].Label = strings.TrimSpace(config.Slots[index].Label)
 	}
 	return config
 }
@@ -163,6 +240,29 @@ func validateWinnerAdvancementConfig(config WinnerAdvancementConfig) error {
 		if match.ID == "" || match.MatchNumber <= 0 {
 			return ErrInvalidInput
 		}
+	}
+	return nil
+}
+
+func validateRankingTopNAdvancementConfig(config RankingTopNAdvancementConfig) error {
+	if config.TournamentID == "" || config.FromStageID == "" || config.ToStageID == "" || config.RuleIDPrefix == "" {
+		return ErrInvalidInput
+	}
+	if config.PriorityStart <= 0 {
+		return ErrInvalidInput
+	}
+	hasRankingSlot := false
+	for _, slot := range config.Slots {
+		if slot.Type != MatchSlotRankingTopN {
+			continue
+		}
+		hasRankingSlot = true
+		if slot.Rank <= 0 {
+			return ErrInvalidInput
+		}
+	}
+	if !hasRankingSlot {
+		return ErrInvalidInput
 	}
 	return nil
 }
