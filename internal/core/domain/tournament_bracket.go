@@ -5,7 +5,10 @@ import (
 	"strings"
 )
 
-const StageTypeKnockout = "knockout"
+const (
+	StageTypeKnockout       = "knockout"
+	MaxGeneratedBracketSize = 4096
+)
 
 type KnockoutStageConfig struct {
 	TournamentID     string
@@ -38,6 +41,13 @@ type RankingTopNAdvancementConfig struct {
 	RuleIDPrefix  string
 	Slots         []MatchSlot
 	PriorityStart int
+}
+
+type RankingTopNByeSlotConfig struct {
+	QualifierCount int
+	RuleID         string
+	SeedLabel      string
+	ByeLabel       string
 }
 
 func GenerateKnockoutStage(config KnockoutStageConfig) ([]Match, error) {
@@ -116,10 +126,76 @@ func GenerateWinnerAdvancementRules(config WinnerAdvancementConfig) ([]Advanceme
 	return rules, nil
 }
 
+func GenerateRankingTopNByeSlots(config RankingTopNByeSlotConfig) ([]MatchSlot, error) {
+	config = normalizeRankingTopNByeSlotConfig(config)
+	if config.QualifierCount < 2 || config.RuleID == "" || config.QualifierCount > MaxGeneratedBracketSize {
+		return nil, ErrInvalidInput
+	}
+
+	bracketSize := nextPowerOfTwo(config.QualifierCount)
+	if bracketSize > MaxGeneratedBracketSize {
+		return nil, ErrInvalidInput
+	}
+	seedOrder := bracketSeedOrder(bracketSize)
+	slots := make([]MatchSlot, 0, bracketSize)
+	for _, seed := range seedOrder {
+		if seed <= config.QualifierCount {
+			slots = append(slots, MatchSlot{
+				Type:     MatchSlotRankingTopN,
+				SourceID: config.RuleID,
+				Rank:     seed,
+				Label:    fmt.Sprintf("%s #%d", config.SeedLabel, seed),
+			})
+			continue
+		}
+		slots = append(slots, MatchSlot{
+			Type:     MatchSlotBye,
+			SourceID: fmt.Sprintf("bye-%d", seed-config.QualifierCount),
+			Rank:     seed - config.QualifierCount,
+			Label:    config.ByeLabel,
+		})
+	}
+
+	return slots, nil
+}
+
 func sourceMatchHasBye(match Match) bool {
 	homeBye := match.HomeSlotConfig.Type == MatchSlotBye
 	awayBye := match.AwaySlotConfig.Type == MatchSlotBye
 	return homeBye != awayBye
+}
+
+func normalizeRankingTopNByeSlotConfig(config RankingTopNByeSlotConfig) RankingTopNByeSlotConfig {
+	config.RuleID = strings.TrimSpace(config.RuleID)
+	config.SeedLabel = strings.TrimSpace(config.SeedLabel)
+	config.ByeLabel = strings.TrimSpace(config.ByeLabel)
+	if config.SeedLabel == "" {
+		config.SeedLabel = "Seed"
+	}
+	if config.ByeLabel == "" {
+		config.ByeLabel = "BYE"
+	}
+	return config
+}
+
+func nextPowerOfTwo(value int) int {
+	next := 1
+	for next < value {
+		next *= 2
+	}
+	return next
+}
+
+func bracketSeedOrder(size int) []int {
+	if size <= 1 {
+		return []int{1}
+	}
+	previous := bracketSeedOrder(size / 2)
+	order := make([]int, 0, size)
+	for _, seed := range previous {
+		order = append(order, seed, size+1-seed)
+	}
+	return order
 }
 
 func GenerateRankingTopNAdvancementRules(config RankingTopNAdvancementConfig) ([]AdvancementRule, error) {

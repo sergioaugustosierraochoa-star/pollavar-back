@@ -218,6 +218,93 @@ func TestGenerateWinnerAdvancementRulesUsesByeRuleForDirectPass(t *testing.T) {
 	}
 }
 
+func TestGenerateRankingTopNByeSlotsCompletesSixQualifiersToEight(t *testing.T) {
+	slots, err := GenerateRankingTopNByeSlots(RankingTopNByeSlotConfig{
+		QualifierCount: 6,
+		RuleID:         "league-top",
+		SeedLabel:      "Seed",
+		ByeLabel:       "Clasificado directo",
+	})
+
+	if err != nil {
+		t.Fatalf("GenerateRankingTopNByeSlots returned error: %v", err)
+	}
+	if len(slots) != 8 {
+		t.Fatalf("len(slots) = %d, want 8", len(slots))
+	}
+	if slots[0].Rank != 1 || slots[1].Type != MatchSlotBye {
+		t.Fatalf("top seed should receive first bye: %#v %#v", slots[0], slots[1])
+	}
+	if slots[4].Rank != 2 || slots[5].Type != MatchSlotBye {
+		t.Fatalf("second seed should receive second bye: %#v %#v", slots[4], slots[5])
+	}
+	if slots[2].Rank != 4 || slots[3].Rank != 5 || slots[6].Rank != 3 || slots[7].Rank != 6 {
+		t.Fatalf("middle seeds should be paired by bracket order: %#v", slots)
+	}
+}
+
+func TestGenerateRankingTopNByeSlotsCompletesThirtyQualifiersToThirtyTwo(t *testing.T) {
+	slots, err := GenerateRankingTopNByeSlots(RankingTopNByeSlotConfig{
+		QualifierCount: 30,
+		RuleID:         "league-top",
+	})
+
+	if err != nil {
+		t.Fatalf("GenerateRankingTopNByeSlots returned error: %v", err)
+	}
+	if len(slots) != 32 {
+		t.Fatalf("len(slots) = %d, want 32", len(slots))
+	}
+	byeCount := 0
+	for _, slot := range slots {
+		if slot.Type == MatchSlotBye {
+			byeCount++
+		}
+	}
+	if byeCount != 2 {
+		t.Fatalf("byeCount = %d, want 2", byeCount)
+	}
+	if slots[0].Rank != 1 || slots[1].Type != MatchSlotBye {
+		t.Fatalf("seed 1 should receive a bye: %#v %#v", slots[0], slots[1])
+	}
+	seedTwoHasBye := false
+	for index := 0; index < len(slots); index += 2 {
+		if slots[index].Rank == 2 && slots[index+1].Type == MatchSlotBye {
+			seedTwoHasBye = true
+			break
+		}
+	}
+	if !seedTwoHasBye {
+		t.Fatalf("seed 2 should receive a bye: %#v", slots)
+	}
+}
+
+func TestGenerateRankingTopNByeSlotsRejectsInvalidConfig(t *testing.T) {
+	if _, err := GenerateRankingTopNByeSlots(RankingTopNByeSlotConfig{QualifierCount: 1, RuleID: "league-top"}); err != ErrInvalidInput {
+		t.Fatalf("err = %v, want ErrInvalidInput", err)
+	}
+	if _, err := GenerateRankingTopNByeSlots(RankingTopNByeSlotConfig{QualifierCount: 6}); err != ErrInvalidInput {
+		t.Fatalf("err = %v, want ErrInvalidInput", err)
+	}
+	if _, err := GenerateRankingTopNByeSlots(RankingTopNByeSlotConfig{QualifierCount: MaxGeneratedBracketSize + 1, RuleID: "league-top"}); err != ErrInvalidInput {
+		t.Fatalf("err = %v, want ErrInvalidInput", err)
+	}
+}
+
+func TestGenerateRankingTopNByeSlotsAllowsMaxGeneratedBracketSize(t *testing.T) {
+	slots, err := GenerateRankingTopNByeSlots(RankingTopNByeSlotConfig{
+		QualifierCount: MaxGeneratedBracketSize,
+		RuleID:         "league-top",
+	})
+
+	if err != nil {
+		t.Fatalf("GenerateRankingTopNByeSlots returned error: %v", err)
+	}
+	if len(slots) != MaxGeneratedBracketSize {
+		t.Fatalf("len(slots) = %d, want %d", len(slots), MaxGeneratedBracketSize)
+	}
+}
+
 func TestGenerateRankingTopNAdvancementRulesUsesRankingSlots(t *testing.T) {
 	rules, err := GenerateRankingTopNAdvancementRules(RankingTopNAdvancementConfig{
 		TournamentID:  "tournament-1",
