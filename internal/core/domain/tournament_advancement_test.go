@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+)
 
 func TestResolveMatchAdvancementSlotsResolvesWinnerAndLoser(t *testing.T) {
 	matches := []Match{
@@ -232,4 +235,104 @@ func TestResolveMatchAdvancementSlotsIgnoresTieBelowNeededRanks(t *testing.T) {
 	if resolved[6].HomeTeam.ID != "team-a" || resolved[6].AwayTeam.ID != "team-b" {
 		t.Fatalf("top two should resolve despite lower-table tie: home=%#v away=%#v", resolved[6].HomeTeam, resolved[6].AwayTeam)
 	}
+}
+
+func TestResolveMatchAdvancementSlotsResolvesBestGroupRank(t *testing.T) {
+	matches := make([]Match, 0)
+	results := make([]MatchResult, 0)
+	groupAMatches, groupAResults := advancementGroupMatches("group-a", []string{"team-a", "team-b", "team-c", "team-d"}, [][2]int{{2, 0}, {1, 0}, {2, 0}, {1, 0}, {0, 0}, {1, 0}})
+	groupBMatches, groupBResults := advancementGroupMatches("group-b", []string{"team-e", "team-f", "team-g", "team-h"}, [][2]int{{2, 0}, {2, 1}, {1, 0}, {1, 0}, {0, 0}, {1, 0}})
+	groupCMatches, groupCResults := advancementGroupMatches("group-c", []string{"team-i", "team-j", "team-k", "team-l"}, [][2]int{{2, 0}, {0, 0}, {2, 0}, {1, 0}, {1, 0}, {1, 1}})
+	matches = append(matches, groupAMatches...)
+	matches = append(matches, groupBMatches...)
+	matches = append(matches, groupCMatches...)
+	results = append(results, groupAResults...)
+	results = append(results, groupBResults...)
+	results = append(results, groupCResults...)
+	matches = append(matches, Match{
+		ID:             "round",
+		HomeSlotConfig: MatchSlot{Type: MatchSlotBestGroupRank, Rank: 1, Label: "Best 3rd #1"},
+		AwaySlotConfig: MatchSlot{Type: MatchSlotBestGroupRank, Rank: 2, Label: "Best 3rd #2"},
+	})
+	rules := []AdvancementRule{{RuleType: AdvancementRuleBestGroupRank, FromStageID: "group-stage", SourceRank: 3, Qualifiers: 2}}
+
+	resolved := ResolveMatchAdvancementSlots(matches, rules, results)
+
+	lastMatch := resolved[len(resolved)-1]
+	if lastMatch.HomeTeam.ID != "team-g" {
+		t.Fatalf("best third rank 1 = %#v, want team-g", lastMatch.HomeTeam)
+	}
+	if lastMatch.AwayTeam.ID != "team-c" {
+		t.Fatalf("best third rank 2 = %#v, want team-c", lastMatch.AwayTeam)
+	}
+}
+
+func TestResolveMatchAdvancementSlotsSkipsBestGroupRankTieAtCutoff(t *testing.T) {
+	matches := make([]Match, 0)
+	results := make([]MatchResult, 0)
+	groupAMatches, groupAResults := advancementGroupMatches("group-a", []string{"team-a", "team-b", "team-c", "team-d"}, [][2]int{{2, 0}, {1, 0}, {2, 0}, {1, 0}, {0, 0}, {1, 0}})
+	groupBMatches, groupBResults := advancementGroupMatches("group-b", []string{"team-e", "team-f", "team-g", "team-h"}, [][2]int{{2, 0}, {1, 0}, {2, 0}, {1, 0}, {0, 0}, {1, 0}})
+	matches = append(matches, groupAMatches...)
+	matches = append(matches, groupBMatches...)
+	results = append(results, groupAResults...)
+	results = append(results, groupBResults...)
+	matches = append(matches, Match{
+		ID:             "round",
+		HomeSlotConfig: MatchSlot{Type: MatchSlotBestGroupRank, Rank: 1},
+	})
+	rules := []AdvancementRule{{RuleType: AdvancementRuleBestGroupRank, FromStageID: "group-stage", SourceRank: 3, Qualifiers: 1}}
+
+	resolved := ResolveMatchAdvancementSlots(matches, rules, results)
+
+	if resolved[len(resolved)-1].HomeTeam.ID != "" {
+		t.Fatalf("best group rank should not resolve when cutoff is tied: %#v", resolved[len(resolved)-1].HomeTeam)
+	}
+}
+
+func TestResolveMatchAdvancementSlotsUsesBestGroupRankSourceRule(t *testing.T) {
+	matches := make([]Match, 0)
+	results := make([]MatchResult, 0)
+	groupAMatches, groupAResults := advancementGroupMatches("group-a", []string{"team-a", "team-b", "team-c", "team-d"}, [][2]int{{2, 0}, {1, 0}, {2, 0}, {1, 0}, {0, 0}, {1, 0}})
+	groupBMatches, groupBResults := advancementGroupMatches("group-b", []string{"team-e", "team-f", "team-g", "team-h"}, [][2]int{{2, 0}, {2, 1}, {1, 0}, {1, 0}, {0, 0}, {1, 0}})
+	matches = append(matches, groupAMatches...)
+	matches = append(matches, groupBMatches...)
+	results = append(results, groupAResults...)
+	results = append(results, groupBResults...)
+	matches = append(matches, Match{
+		ID:             "round",
+		HomeSlotConfig: MatchSlot{Type: MatchSlotBestGroupRank, SourceID: "best-fourths", Rank: 1},
+	})
+	rules := []AdvancementRule{
+		{ID: "best-thirds", RuleType: AdvancementRuleBestGroupRank, FromStageID: "group-stage", SourceRank: 3, Qualifiers: 1},
+		{ID: "best-fourths", RuleType: AdvancementRuleBestGroupRank, FromStageID: "group-stage", SourceRank: 4, Qualifiers: 1},
+	}
+
+	resolved := ResolveMatchAdvancementSlots(matches, rules, results)
+
+	if resolved[len(resolved)-1].HomeTeam.ID != "team-h" {
+		t.Fatalf("best fourth slot should use matching source rule: %#v", resolved[len(resolved)-1].HomeTeam)
+	}
+}
+
+func advancementGroupMatches(groupID string, teamIDs []string, scores [][2]int) ([]Match, []MatchResult) {
+	pairIndexes := [][2]int{{0, 1}, {2, 3}, {0, 2}, {1, 3}, {0, 3}, {1, 2}}
+	matches := make([]Match, 0, len(pairIndexes))
+	results := make([]MatchResult, 0, len(pairIndexes))
+	for index, pair := range pairIndexes {
+		matchID := groupID + "-match-" + strconv.Itoa(index+1)
+		matches = append(matches, Match{
+			ID:       matchID,
+			StageID:  "group-stage",
+			GroupID:  groupID,
+			HomeTeam: Team{ID: teamIDs[pair[0]]},
+			AwayTeam: Team{ID: teamIDs[pair[1]]},
+		})
+		results = append(results, MatchResult{
+			MatchID:      matchID,
+			HomeScore:    scores[index][0],
+			AwayScore:    scores[index][1],
+			ResultStatus: MatchResultStatusFinal,
+		})
+	}
+	return matches, results
 }

@@ -3,11 +3,13 @@ package domain
 import "sort"
 
 const (
-	AdvancementRuleMatchWinner  = "match_winner"
-	AdvancementRuleMatchLoser   = "match_loser"
-	AdvancementRuleTopNPerGroup = "top_n_per_group"
-	MatchSlotGroupPosition      = "group_position"
-	MatchResultStatusFinal      = "final"
+	AdvancementRuleMatchWinner   = "match_winner"
+	AdvancementRuleMatchLoser    = "match_loser"
+	AdvancementRuleTopNPerGroup  = "top_n_per_group"
+	AdvancementRuleBestGroupRank = "best_group_rank"
+	MatchSlotGroupPosition       = "group_position"
+	MatchSlotBestGroupRank       = "best_group_rank"
+	MatchResultStatusFinal       = "final"
 )
 
 func ResolveMatchAdvancementSlots(matches []Match, rules []AdvancementRule, results []MatchResult) []Match {
@@ -25,6 +27,7 @@ func ResolveMatchAdvancementSlots(matches []Match, rules []AdvancementRule, resu
 		}
 	}
 	resolveGroupPositionSlots(resolved, rules, resultsByMatch)
+	resolveBestGroupRankSlots(resolved, rules, resultsByMatch)
 
 	for {
 		changed := false
@@ -161,6 +164,15 @@ func advancementStandingRows(stageID string, groupID string, neededRanks int, ma
 	for _, row := range rowsByTeam {
 		rows = append(rows, *row)
 	}
+	sortAdvancementStandingRows(rows)
+	if hasUnresolvedAdvancementStandingTie(rows, neededRanks) {
+		return nil, false
+	}
+
+	return rows, true
+}
+
+func sortAdvancementStandingRows(rows []advancementStandingRow) {
 	sort.SliceStable(rows, func(i int, j int) bool {
 		if rows[i].Points != rows[j].Points {
 			return rows[i].Points > rows[j].Points
@@ -173,11 +185,6 @@ func advancementStandingRows(stageID string, groupID string, neededRanks int, ma
 		}
 		return rows[i].Team.ID < rows[j].Team.ID
 	})
-	if hasUnresolvedAdvancementStandingTie(rows, neededRanks) {
-		return nil, false
-	}
-
-	return rows, true
 }
 
 func advancementStandingRowForTeam(rowsByTeam map[string]*advancementStandingRow, team Team) *advancementStandingRow {
@@ -226,6 +233,99 @@ func assignGroupPositionSlot(match *Match, targetSlot string, rules []Advancemen
 		return assignAdvancedTeam(match, targetSlot, rows[slot.Rank-1].Team)
 	}
 	return false
+}
+
+func resolveBestGroupRankSlots(matches []Match, rules []AdvancementRule, resultsByMatch map[string]MatchResult) {
+	bestRankRules := make([]AdvancementRule, 0)
+	for _, rule := range rules {
+		if rule.RuleType == AdvancementRuleBestGroupRank && rule.SourceRank > 0 && rule.Qualifiers > 0 {
+			bestRankRules = append(bestRankRules, rule)
+		}
+	}
+	if len(bestRankRules) == 0 {
+		return
+	}
+
+	standingsByKey := make(map[string][]advancementStandingRow)
+	for _, rule := range bestRankRules {
+		groupIDs := groupIDsForStage(matches, rule.FromStageID)
+		for _, groupID := range groupIDs {
+			key := advancementGroupStandingKey(rule.FromStageID, groupID)
+			if _, exists := standingsByKey[key]; exists {
+				continue
+			}
+			rows, complete := advancementStandingRows(rule.FromStageID, groupID, rule.SourceRank, matches, resultsByMatch)
+			if complete {
+				standingsByKey[key] = rows
+			}
+		}
+	}
+
+	bestRankRowsByRule := make(map[int][]advancementStandingRow)
+	for ruleIndex, rule := range bestRankRules {
+		rows, complete := bestGroupRankRows(rule, matches, standingsByKey)
+		if complete {
+			bestRankRowsByRule[ruleIndex] = rows
+		}
+	}
+
+	for index := range matches {
+		assignBestGroupRankSlot(&matches[index], "home", bestRankRules, bestRankRowsByRule)
+		assignBestGroupRankSlot(&matches[index], "away", bestRankRules, bestRankRowsByRule)
+	}
+}
+
+func bestGroupRankRows(rule AdvancementRule, matches []Match, standingsByKey map[string][]advancementStandingRow) ([]advancementStandingRow, bool) {
+	groupIDs := groupIDsForStage(matches, rule.FromStageID)
+	if len(groupIDs) == 0 {
+		return nil, false
+	}
+
+	rows := make([]advancementStandingRow, 0, len(groupIDs))
+	for _, groupID := range groupIDs {
+		groupRows, ok := standingsByKey[advancementGroupStandingKey(rule.FromStageID, groupID)]
+		if !ok || rule.SourceRank > len(groupRows) {
+			return nil, false
+		}
+		rows = append(rows, groupRows[rule.SourceRank-1])
+	}
+	sortAdvancementStandingRows(rows)
+	if hasUnresolvedAdvancementStandingTie(rows, rule.Qualifiers) {
+		return nil, false
+	}
+
+	return rows, true
+}
+
+func assignBestGroupRankSlot(match *Match, targetSlot string, rules []AdvancementRule, rowsByRule map[int][]advancementStandingRow) bool {
+	slot := match.HomeSlotConfig
+	if targetSlot == "away" {
+		slot = match.AwaySlotConfig
+	}
+	if slot.Type != MatchSlotBestGroupRank || slot.Rank <= 0 {
+		return false
+	}
+	for ruleIndex, rule := range rules {
+		if !bestGroupRankRuleMatchesSlot(slot, rule, len(rules)) {
+			continue
+		}
+		if slot.Rank > rule.Qualifiers {
+			continue
+		}
+		rows, ok := rowsByRule[ruleIndex]
+		if !ok || slot.Rank > len(rows) {
+			continue
+		}
+		return assignAdvancedTeam(match, targetSlot, rows[slot.Rank-1].Team)
+	}
+	return false
+}
+
+func bestGroupRankRuleMatchesSlot(slot MatchSlot, rule AdvancementRule, ruleCount int) bool {
+	if slot.SourceID != "" {
+		return slot.SourceID == rule.ID
+	}
+	return ruleCount == 1
 }
 
 func advancementGroupStandingKey(stageID string, groupID string) string {
