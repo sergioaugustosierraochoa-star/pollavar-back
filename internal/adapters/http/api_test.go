@@ -86,20 +86,22 @@ func (s tournamentUseCaseStub) UpdateMatchSlotOverride(ctx context.Context, inpu
 }
 
 type poolUseCaseStub struct {
-	create          func(context.Context, ports.CreatePoolInput) (domain.Pool, error)
-	list            func(context.Context, string) ([]domain.Pool, error)
-	get             func(context.Context, string, string) (domain.Pool, error)
-	join            func(context.Context, ports.JoinPoolInput) (domain.Pool, error)
-	listScoring     func(context.Context, string, string) ([]domain.ScoringRule, error)
-	updateScoring   func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error)
-	updateSettings  func(context.Context, ports.UpdatePredictionSettingsInput) (domain.Pool, error)
-	updateTiePolicy func(context.Context, ports.UpdateRankingTiePolicyInput) (domain.Pool, error)
-	updateTheme     func(context.Context, ports.UpdatePoolThemeInput) (domain.Pool, error)
-	listPrizes      func(context.Context, string, string) ([]domain.PrizeRule, error)
-	updatePrizes    func(context.Context, ports.UpdatePrizeRulesInput) ([]domain.PrizeRule, error)
-	prizePreview    func(context.Context, string, string) (domain.PrizePreview, error)
-	listPayments    func(context.Context, string, string) (domain.PaymentCollection, error)
-	upsertPayment   func(context.Context, ports.UpsertPoolPaymentInput) (domain.Payment, error)
+	create            func(context.Context, ports.CreatePoolInput) (domain.Pool, error)
+	list              func(context.Context, string) ([]domain.Pool, error)
+	get               func(context.Context, string, string) (domain.Pool, error)
+	join              func(context.Context, ports.JoinPoolInput) (domain.Pool, error)
+	listScoring       func(context.Context, string, string) ([]domain.ScoringRule, error)
+	updateScoring     func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error)
+	updateSettings    func(context.Context, ports.UpdatePredictionSettingsInput) (domain.Pool, error)
+	updateTiePolicy   func(context.Context, ports.UpdateRankingTiePolicyInput) (domain.Pool, error)
+	listTiebreakers   func(context.Context, string, string) ([]domain.RankingTiebreaker, error)
+	updateTiebreakers func(context.Context, ports.UpdateRankingTiebreakersInput) ([]domain.RankingTiebreaker, error)
+	updateTheme       func(context.Context, ports.UpdatePoolThemeInput) (domain.Pool, error)
+	listPrizes        func(context.Context, string, string) ([]domain.PrizeRule, error)
+	updatePrizes      func(context.Context, ports.UpdatePrizeRulesInput) ([]domain.PrizeRule, error)
+	prizePreview      func(context.Context, string, string) (domain.PrizePreview, error)
+	listPayments      func(context.Context, string, string) (domain.PaymentCollection, error)
+	upsertPayment     func(context.Context, ports.UpsertPoolPaymentInput) (domain.Payment, error)
 }
 
 func (s poolUseCaseStub) CreatePool(ctx context.Context, input ports.CreatePoolInput) (domain.Pool, error) {
@@ -156,6 +158,20 @@ func (s poolUseCaseStub) UpdatePoolRankingTiePolicy(ctx context.Context, input p
 		return domain.Pool{}, errors.New("unexpected update ranking tie policy")
 	}
 	return s.updateTiePolicy(ctx, input)
+}
+
+func (s poolUseCaseStub) ListPoolRankingTiebreakers(ctx context.Context, poolID string, userID string) ([]domain.RankingTiebreaker, error) {
+	if s.listTiebreakers == nil {
+		return nil, errors.New("unexpected list ranking tiebreakers")
+	}
+	return s.listTiebreakers(ctx, poolID, userID)
+}
+
+func (s poolUseCaseStub) UpdatePoolRankingTiebreakers(ctx context.Context, input ports.UpdateRankingTiebreakersInput) ([]domain.RankingTiebreaker, error) {
+	if s.updateTiebreakers == nil {
+		return nil, errors.New("unexpected update ranking tiebreakers")
+	}
+	return s.updateTiebreakers(ctx, input)
 }
 
 func (s poolUseCaseStub) UpdatePoolTheme(ctx context.Context, input ports.UpdatePoolThemeInput) (domain.Pool, error) {

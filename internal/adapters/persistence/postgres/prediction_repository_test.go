@@ -1053,8 +1053,8 @@ func TestPredictionRepositoryListPointTotalsByPoolUserErrors(t *testing.T) {
 
 func TestPredictionRepositoryListPointTotalsByPoolMapsRows(t *testing.T) {
 	rows := &fakePredictionRows{values: [][]any{
-		predictionValues("user-1", 8, 2),
-		predictionValues("user-2", 5, 1),
+		predictionValues("user-1", 8, 2, `{"exact_score":2}`),
+		predictionValues("user-2", 5, 1, `{"match_result":1}`),
 	}}
 	db := &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: rows}}
 
@@ -1071,6 +1071,9 @@ func TestPredictionRepositoryListPointTotalsByPoolMapsRows(t *testing.T) {
 	}
 	if len(totals) != 2 || totals[0].UserID != "user-1" || totals[0].Points != 8 || totals[1].EventCount != 1 {
 		t.Fatalf("ListPointTotalsByPool returned unexpected totals: %#v", totals)
+	}
+	if totals[0].RuleCounts[domain.ScoringRuleExactScore] != 2 || totals[1].RuleCounts[domain.ScoringRuleMatchResult] != 1 {
+		t.Fatalf("ListPointTotalsByPool returned unexpected rule counts: %#v", totals)
 	}
 }
 

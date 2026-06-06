@@ -1583,13 +1583,23 @@ func scanPredictionPointTotal(row Row) (domain.PredictionPointTotal, error) {
 
 func scanUserPointTotal(row Row) (domain.UserPointTotal, error) {
 	var total domain.UserPointTotal
+	var ruleCountsJSON string
 	err := row.Scan(
 		&total.UserID,
 		&total.Points,
 		&total.EventCount,
+		&ruleCountsJSON,
 	)
 	if err != nil {
 		return domain.UserPointTotal{}, err
+	}
+	if strings.TrimSpace(ruleCountsJSON) != "" {
+		if err := json.Unmarshal([]byte(ruleCountsJSON), &total.RuleCounts); err != nil {
+			return domain.UserPointTotal{}, err
+		}
+	}
+	if total.RuleCounts == nil {
+		total.RuleCounts = map[string]int{}
 	}
 
 	return total, nil
@@ -2794,9 +2804,18 @@ const pointTotalsByPoolQuery = `
 SELECT
     user_id::text,
     COALESCE(SUM(points), 0)::int,
-    COUNT(*)::int
-FROM point_events
-WHERE pool_id = $1
+    COALESCE(SUM(rule_count), 0)::int,
+    COALESCE(jsonb_object_agg(rule_code, rule_count), '{}'::jsonb)::text
+FROM (
+    SELECT
+        user_id,
+        rule_code,
+        SUM(points) AS points,
+        COUNT(*) AS rule_count
+    FROM point_events
+    WHERE pool_id = $1
+    GROUP BY user_id, rule_code
+) AS totals
 GROUP BY user_id
 ORDER BY COALESCE(SUM(points), 0) DESC, user_id
 `

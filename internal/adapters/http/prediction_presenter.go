@@ -300,6 +300,7 @@ type rankingEntryResponse struct {
 	Username      string                  `json:"username"`
 	Points        int                     `json:"points"`
 	EventCount    int                     `json:"event_count"`
+	RuleCounts    map[string]int          `json:"rule_counts"`
 	PaymentStatus string                  `json:"payment_status"`
 	PrizeEligible bool                    `json:"prize_eligible"`
 	Participant   poolParticipantResponse `json:"participant"`
@@ -587,6 +588,7 @@ func mapRankingEntry(entry domain.RankingEntry) rankingEntryResponse {
 		Username:      participant.Username,
 		Points:        entry.Points,
 		EventCount:    entry.EventCount,
+		RuleCounts:    entry.RuleCounts,
 		PaymentStatus: participant.PaymentStatus,
 		PrizeEligible: participant.PrizeEligible,
 		Participant:   participant,

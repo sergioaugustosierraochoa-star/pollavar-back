@@ -16,6 +16,7 @@ type PoolRepository struct {
 	pools                       map[string]domain.Pool
 	byInvite                    map[string]string
 	payments                    map[string]domain.Payment
+	rankingTiebreakers          map[string]domain.RankingTiebreaker
 	predictionSettingsOverrides map[string]domain.PredictionSettingsOverride
 }
 
@@ -24,6 +25,7 @@ func NewPoolRepository() *PoolRepository {
 		pools:                       make(map[string]domain.Pool),
 		byInvite:                    make(map[string]string),
 		payments:                    make(map[string]domain.Payment),
+		rankingTiebreakers:          make(map[string]domain.RankingTiebreaker),
 		predictionSettingsOverrides: make(map[string]domain.PredictionSettingsOverride),
 	}
 }
@@ -229,6 +231,66 @@ func (r *PoolRepository) UpdateRankingTiePolicy(ctx context.Context, poolID stri
 	r.pools[pool.ID] = clonePool(pool)
 
 	return nil
+}
+
+func (r *PoolRepository) ListRankingTiebreakers(ctx context.Context, poolID string) ([]domain.RankingTiebreaker, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	tiebreakers := make([]domain.RankingTiebreaker, 0)
+	for _, tiebreaker := range r.rankingTiebreakers {
+		if tiebreaker.PoolID == normalizedPoolID {
+			tiebreakers = append(tiebreakers, tiebreaker)
+		}
+	}
+	sort.SliceStable(tiebreakers, func(i int, j int) bool {
+		if tiebreakers[i].Priority != tiebreakers[j].Priority {
+			return tiebreakers[i].Priority < tiebreakers[j].Priority
+		}
+		return tiebreakers[i].Code < tiebreakers[j].Code
+	})
+	return tiebreakers, nil
+}
+
+func (r *PoolRepository) ReplaceRankingTiebreakers(ctx context.Context, poolID string, tiebreakers []domain.RankingTiebreaker) ([]domain.RankingTiebreaker, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	for key, tiebreaker := range r.rankingTiebreakers {
+		if tiebreaker.PoolID == normalizedPoolID {
+			delete(r.rankingTiebreakers, key)
+		}
+	}
+	replaced := make([]domain.RankingTiebreaker, 0, len(tiebreakers))
+	for _, tiebreaker := range tiebreakers {
+		tiebreaker.PoolID = normalizedPoolID
+		if tiebreaker.ID == "" {
+			id, err := newID()
+			if err != nil {
+				return nil, err
+			}
+			tiebreaker.ID = id
+		}
+		r.rankingTiebreakers[normalizedPoolID+"|"+tiebreaker.Code] = tiebreaker
+		replaced = append(replaced, tiebreaker)
+	}
+	sort.SliceStable(replaced, func(i int, j int) bool {
+		if replaced[i].Priority != replaced[j].Priority {
+			return replaced[i].Priority < replaced[j].Priority
+		}
+		return replaced[i].Code < replaced[j].Code
+	})
+	return replaced, nil
 }
 
 func (r *PoolRepository) ListPredictionSettingsOverrides(ctx context.Context, poolID string) ([]domain.PredictionSettingsOverride, error) {

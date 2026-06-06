@@ -1154,8 +1154,15 @@ func (s PredictionService) ListPoolRanking(ctx context.Context, poolID string, u
 	if err != nil {
 		return nil, err
 	}
+	tiebreakers := []domain.RankingTiebreaker{}
+	if pool.RankingTiePolicy == domain.RankingTiePolicyAutomatic {
+		tiebreakers, err = s.pools.ListRankingTiebreakers(ctx, pool.ID)
+		if err != nil {
+			return nil, err
+		}
+	}
 
-	return buildRanking(pool.Participants, totals), nil
+	return buildRanking(pool.Participants, totals, tiebreakers), nil
 }
 
 func (s PredictionService) ListUserPointDetails(ctx context.Context, poolID string, userID string, targetUserID string) ([]domain.PointEventDetail, error) {
@@ -2943,11 +2950,12 @@ func outcomeFromScore(homeScore int, awayScore int) domain.MatchOutcome {
 	}
 }
 
-func buildRanking(participants []domain.PoolParticipant, totals []domain.UserPointTotal) []domain.RankingEntry {
+func buildRanking(participants []domain.PoolParticipant, totals []domain.UserPointTotal, tiebreakers []domain.RankingTiebreaker) []domain.RankingEntry {
 	totalsByUser := make(map[string]domain.UserPointTotal, len(totals))
 	for _, total := range totals {
 		totalsByUser[total.UserID] = total
 	}
+	enabledTiebreakers := enabledRankingTiebreakers(tiebreakers)
 
 	entries := make([]domain.RankingEntry, 0, len(participants))
 	for _, participant := range participants {
@@ -2956,12 +2964,20 @@ func buildRanking(participants []domain.PoolParticipant, totals []domain.UserPoi
 			Participant: participant,
 			Points:      total.Points,
 			EventCount:  total.EventCount,
+			RuleCounts:  total.RuleCounts,
 		})
 	}
 
 	sort.SliceStable(entries, func(i int, j int) bool {
 		if entries[i].Points != entries[j].Points {
 			return entries[i].Points > entries[j].Points
+		}
+		for _, tiebreaker := range enabledTiebreakers {
+			leftScore := rankingTiebreakerScore(entries[i], tiebreaker.Code)
+			rightScore := rankingTiebreakerScore(entries[j], tiebreaker.Code)
+			if leftScore != rightScore {
+				return leftScore > rightScore
+			}
 		}
 		leftName := rankingParticipantSortName(entries[i].Participant)
 		rightName := rankingParticipantSortName(entries[j].Participant)
@@ -2973,7 +2989,7 @@ func buildRanking(participants []domain.PoolParticipant, totals []domain.UserPoi
 
 	previousPoints := 0
 	for index := range entries {
-		if index == 0 || entries[index].Points != previousPoints {
+		if index == 0 || entries[index].Points != previousPoints || !rankingEntriesTie(entries[index], entries[index-1], enabledTiebreakers) {
 			entries[index].Position = index + 1
 			previousPoints = entries[index].Points
 			continue
@@ -2982,6 +2998,59 @@ func buildRanking(participants []domain.PoolParticipant, totals []domain.UserPoi
 	}
 
 	return entries
+}
+
+func enabledRankingTiebreakers(tiebreakers []domain.RankingTiebreaker) []domain.RankingTiebreaker {
+	enabled := make([]domain.RankingTiebreaker, 0, len(tiebreakers))
+	for _, tiebreaker := range tiebreakers {
+		if tiebreaker.Enabled {
+			enabled = append(enabled, tiebreaker)
+		}
+	}
+	sort.SliceStable(enabled, func(i int, j int) bool {
+		if enabled[i].Priority != enabled[j].Priority {
+			return enabled[i].Priority < enabled[j].Priority
+		}
+		return enabled[i].Code < enabled[j].Code
+	})
+	return enabled
+}
+
+func rankingEntriesTie(left domain.RankingEntry, right domain.RankingEntry, tiebreakers []domain.RankingTiebreaker) bool {
+	if left.Points != right.Points {
+		return false
+	}
+	for _, tiebreaker := range tiebreakers {
+		if rankingTiebreakerScore(left, tiebreaker.Code) != rankingTiebreakerScore(right, tiebreaker.Code) {
+			return false
+		}
+	}
+	return true
+}
+
+func rankingTiebreakerScore(entry domain.RankingEntry, code string) int {
+	switch code {
+	case domain.RankingTiebreakerExactScore:
+		return entry.RuleCounts[domain.ScoringRuleExactScore]
+	case domain.RankingTiebreakerMatchResult:
+		return entry.RuleCounts[domain.ScoringRuleMatchResult]
+	case domain.RankingTiebreakerGroupPosition:
+		return entry.RuleCounts[domain.ScoringRuleGroupPositionExact]
+	case domain.RankingTiebreakerUnderdogBonus:
+		return entry.RuleCounts[domain.ScoringRuleUnderdogBonus]
+	case domain.RankingTiebreakerGlobalPoints:
+		total := 0
+		for ruleCode, count := range entry.RuleCounts {
+			if strings.HasPrefix(ruleCode, "global_") {
+				total += count
+			}
+		}
+		return total
+	case domain.RankingTiebreakerTotalEventCount:
+		return entry.EventCount
+	default:
+		return 0
+	}
 }
 
 func rankingParticipantSortName(participant domain.PoolParticipant) string {

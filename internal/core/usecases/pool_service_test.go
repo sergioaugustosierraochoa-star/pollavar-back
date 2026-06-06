@@ -12,19 +12,21 @@ import (
 )
 
 type poolRepositoryStub struct {
-	create          func(context.Context, domain.Pool, domain.PoolParticipant) (domain.Pool, error)
-	list            func(context.Context, string) ([]domain.Pool, error)
-	get             func(context.Context, string, string) (domain.Pool, error)
-	join            func(context.Context, string, string, time.Time) (domain.Pool, error)
-	listScoring     func(context.Context, string) ([]domain.ScoringRule, error)
-	replaceScoring  func(context.Context, string, []domain.ScoringRule) ([]domain.ScoringRule, error)
-	updateSettings  func(context.Context, string, domain.PredictionMode, domain.MatchResultScoringMode, time.Time) error
-	updateTiePolicy func(context.Context, string, string, time.Time) error
-	updateTheme     func(context.Context, string, domain.PoolTheme) error
-	listPrizes      func(context.Context, string) ([]domain.PrizeRule, error)
-	replacePrizes   func(context.Context, string, []domain.PrizeRule) ([]domain.PrizeRule, error)
-	listPayments    func(context.Context, string) ([]domain.Payment, error)
-	upsertPayment   func(context.Context, domain.Payment) (domain.Payment, error)
+	create             func(context.Context, domain.Pool, domain.PoolParticipant) (domain.Pool, error)
+	list               func(context.Context, string) ([]domain.Pool, error)
+	get                func(context.Context, string, string) (domain.Pool, error)
+	join               func(context.Context, string, string, time.Time) (domain.Pool, error)
+	listScoring        func(context.Context, string) ([]domain.ScoringRule, error)
+	replaceScoring     func(context.Context, string, []domain.ScoringRule) ([]domain.ScoringRule, error)
+	updateSettings     func(context.Context, string, domain.PredictionMode, domain.MatchResultScoringMode, time.Time) error
+	updateTiePolicy    func(context.Context, string, string, time.Time) error
+	listTiebreakers    func(context.Context, string) ([]domain.RankingTiebreaker, error)
+	replaceTiebreakers func(context.Context, string, []domain.RankingTiebreaker) ([]domain.RankingTiebreaker, error)
+	updateTheme        func(context.Context, string, domain.PoolTheme) error
+	listPrizes         func(context.Context, string) ([]domain.PrizeRule, error)
+	replacePrizes      func(context.Context, string, []domain.PrizeRule) ([]domain.PrizeRule, error)
+	listPayments       func(context.Context, string) ([]domain.Payment, error)
+	upsertPayment      func(context.Context, domain.Payment) (domain.Payment, error)
 }
 
 type failingInviteReader struct{}
@@ -74,6 +76,20 @@ func (s poolRepositoryStub) UpdateRankingTiePolicy(ctx context.Context, poolID s
 		return errors.New("unexpected update ranking tie policy")
 	}
 	return s.updateTiePolicy(ctx, poolID, policy, updatedAt)
+}
+
+func (s poolRepositoryStub) ListRankingTiebreakers(ctx context.Context, poolID string) ([]domain.RankingTiebreaker, error) {
+	if s.listTiebreakers == nil {
+		return nil, errors.New("unexpected list ranking tiebreakers")
+	}
+	return s.listTiebreakers(ctx, poolID)
+}
+
+func (s poolRepositoryStub) ReplaceRankingTiebreakers(ctx context.Context, poolID string, tiebreakers []domain.RankingTiebreaker) ([]domain.RankingTiebreaker, error) {
+	if s.replaceTiebreakers == nil {
+		return nil, errors.New("unexpected replace ranking tiebreakers")
+	}
+	return s.replaceTiebreakers(ctx, poolID, tiebreakers)
 }
 
 func (s poolRepositoryStub) ListPredictionSettingsOverrides(context.Context, string) ([]domain.PredictionSettingsOverride, error) {

@@ -777,6 +777,115 @@ paths:
                 code: pool_not_found
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/ranking-tiebreakers:
+    get:
+      tags:
+        - Pools
+      summary: Lista los criterios automaticos de desempate del ranking de la polla.
+      operationId: listPoolRankingTiebreakers
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Criterios disponibles y su prioridad.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RankingTiebreakerListEnvelope"
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags:
+        - Pools
+      summary: Reemplaza la configuracion de criterios automaticos de desempate.
+      operationId: updatePoolRankingTiebreakers
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRankingTiebreakersRequest"
+            example:
+              tiebreakers:
+                - code: exact_score
+                  enabled: true
+                - code: match_result
+                  enabled: true
+      responses:
+        "200":
+          description: Criterios actualizados.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RankingTiebreakerListEnvelope"
+        "400":
+          description: Payload invalido o criterios duplicados.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: invalid_input
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "403":
+          description: Usuario sin permisos para administrar premios de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: forbidden
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/global-prizes/preview:
     get:
       tags:
@@ -3462,6 +3571,30 @@ components:
             - automatic
             - manual
           example: split_equal
+    UpdateRankingTiebreakersRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tiebreakers
+      properties:
+        tiebreakers:
+          type: array
+          minItems: 1
+          maxItems: 6
+          items:
+            $ref: "#/components/schemas/RankingTiebreakerInput"
+    RankingTiebreakerInput:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - enabled
+      properties:
+        code:
+          $ref: "#/components/schemas/RankingTiebreakerCode"
+        enabled:
+          type: boolean
+          example: true
     UpdatePredictionSettingsOverridesRequest:
       type: object
       additionalProperties: false
@@ -4157,6 +4290,16 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/RankingEntry"
+    RankingTiebreakerListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/RankingTiebreaker"
     PointEventDetailListEnvelope:
       type: object
       additionalProperties: false
@@ -4911,6 +5054,7 @@ components:
         - username
         - points
         - event_count
+        - rule_counts
         - payment_status
         - prize_eligible
         - participant
@@ -4939,6 +5083,15 @@ components:
           format: int32
           minimum: 0
           example: 4
+        rule_counts:
+          type: object
+          additionalProperties:
+            type: integer
+            format: int32
+            minimum: 0
+          example:
+            exact_score: 2
+            match_result: 3
         payment_status:
           type: string
           enum:
@@ -4951,6 +5104,50 @@ components:
           example: true
         participant:
           $ref: "#/components/schemas/PoolParticipant"
+    RankingTiebreakerCode:
+      type: string
+      enum:
+        - exact_score
+        - match_result
+        - group_position_exact
+        - underdog_bonus
+        - global_points
+        - total_event_count
+      example: exact_score
+    RankingTiebreaker:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - code
+        - priority
+        - enabled
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          example: tiebreaker-id
+        pool_id:
+          type: string
+          example: pool-id
+        code:
+          $ref: "#/components/schemas/RankingTiebreakerCode"
+        priority:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        enabled:
+          type: boolean
+          example: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
     PointEventDetail:
       type: object
       additionalProperties: false

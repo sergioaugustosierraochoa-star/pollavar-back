@@ -59,6 +59,16 @@ type scoringRuleResponse struct {
 	Enabled bool   `json:"enabled"`
 }
 
+type rankingTiebreakerResponse struct {
+	ID        string    `json:"id"`
+	PoolID    string    `json:"pool_id"`
+	Code      string    `json:"code"`
+	Priority  int       `json:"priority"`
+	Enabled   bool      `json:"enabled"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 type paymentCollectionResponse struct {
 	PoolID              string            `json:"pool_id"`
 	Currency            string            `json:"currency"`
@@ -183,6 +193,22 @@ func mapPoolParticipant(participant domain.PoolParticipant) poolParticipantRespo
 		PrizeEligible: participant.PrizeEligible,
 		JoinedAt:      participant.JoinedAt,
 	}
+}
+
+func mapRankingTiebreakers(tiebreakers []domain.RankingTiebreaker) []rankingTiebreakerResponse {
+	responses := make([]rankingTiebreakerResponse, 0, len(tiebreakers))
+	for _, tiebreaker := range tiebreakers {
+		responses = append(responses, rankingTiebreakerResponse{
+			ID:        tiebreaker.ID,
+			PoolID:    tiebreaker.PoolID,
+			Code:      tiebreaker.Code,
+			Priority:  tiebreaker.Priority,
+			Enabled:   tiebreaker.Enabled,
+			CreatedAt: tiebreaker.CreatedAt,
+			UpdatedAt: tiebreaker.UpdatedAt,
+		})
+	}
+	return responses
 }
 
 func mapScoringRules(rules []domain.ScoringRule) []scoringRuleResponse {

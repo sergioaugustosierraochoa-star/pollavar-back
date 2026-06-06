@@ -15,6 +15,15 @@ const (
 )
 
 const (
+	RankingTiebreakerExactScore      = "exact_score"
+	RankingTiebreakerMatchResult     = "match_result"
+	RankingTiebreakerGroupPosition   = "group_position_exact"
+	RankingTiebreakerUnderdogBonus   = "underdog_bonus"
+	RankingTiebreakerGlobalPoints    = "global_points"
+	RankingTiebreakerTotalEventCount = "total_event_count"
+)
+
+const (
 	ScoringRuleExactScore         = "exact_score"
 	ScoringRuleScoreDifference    = "score_difference"
 	ScoringRuleMatchResult        = "match_result"
@@ -244,6 +253,16 @@ type PrizePreview struct {
 	RankingTiePolicy    string
 	Rules               []PrizeRule
 	Payouts             []PrizePayout
+}
+
+type RankingTiebreaker struct {
+	ID        string
+	PoolID    string
+	Code      string
+	Priority  int
+	Enabled   bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 type GlobalPredictionPrizePreview struct {

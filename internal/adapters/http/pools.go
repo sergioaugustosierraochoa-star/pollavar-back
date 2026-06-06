@@ -42,6 +42,15 @@ type updateRankingTiePolicyRequest struct {
 	Policy string `json:"policy"`
 }
 
+type rankingTiebreakerRequest struct {
+	Code    string `json:"code"`
+	Enabled bool   `json:"enabled"`
+}
+
+type updateRankingTiebreakersRequest struct {
+	Tiebreakers []rankingTiebreakerRequest `json:"tiebreakers"`
+}
+
 type prizeRuleRequest struct {
 	Position    *int     `json:"position"`
 	Percentage  *float64 `json:"percentage"`
@@ -454,6 +463,61 @@ func (a *API) updateRankingTiePolicy(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"data": mapPool(pool),
 	})
+}
+
+func (a *API) listRankingTiebreakers(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	tiebreakers, err := a.pools.ListPoolRankingTiebreakers(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapRankingTiebreakers(tiebreakers),
+	})
+}
+
+func (a *API) updateRankingTiebreakers(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload updateRankingTiebreakersRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	tiebreakers, err := a.pools.UpdatePoolRankingTiebreakers(req.Context(), ports.UpdateRankingTiebreakersInput{
+		PoolID:      req.PathValue("id"),
+		UserID:      user.ID,
+		Tiebreakers: mapRankingTiebreakerInputs(payload.Tiebreakers),
+	})
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapRankingTiebreakers(tiebreakers),
+	})
+}
+
+func mapRankingTiebreakerInputs(payload []rankingTiebreakerRequest) []ports.RankingTiebreakerInput {
+	tiebreakers := make([]ports.RankingTiebreakerInput, 0, len(payload))
+	for _, tiebreaker := range payload {
+		tiebreakers = append(tiebreakers, ports.RankingTiebreakerInput{
+			Code:    tiebreaker.Code,
+			Enabled: tiebreaker.Enabled,
+		})
+	}
+	return tiebreakers
 }
 
 func mapScoringRuleInputs(payload []scoringRuleRequest) ([]ports.ScoringRuleInput, bool) {

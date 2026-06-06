@@ -183,6 +183,47 @@ func (s PoolService) UpdatePoolRankingTiePolicy(ctx context.Context, input ports
 	return pool, nil
 }
 
+func (s PoolService) ListPoolRankingTiebreakers(ctx context.Context, poolID string, userID string) ([]domain.RankingTiebreaker, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	tiebreakers, err := s.pools.ListRankingTiebreakers(ctx, pool.ID)
+	if err != nil {
+		return nil, err
+	}
+	return defaultRankingTiebreakers(pool.ID, tiebreakers, s.now().UTC()), nil
+}
+
+func (s PoolService) UpdatePoolRankingTiebreakers(ctx context.Context, input ports.UpdateRankingTiebreakersInput) ([]domain.RankingTiebreaker, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	if poolID == "" || userID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !pool.CanManagePrizeRules() {
+		return nil, domain.ErrForbidden
+	}
+
+	tiebreakers, err := normalizeRankingTiebreakerInputs(pool.ID, input.Tiebreakers, s.now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	return s.pools.ReplaceRankingTiebreakers(ctx, pool.ID, tiebreakers)
+}
+
 func (s PoolService) ListUserPools(ctx context.Context, userID string) ([]domain.Pool, error) {
 	normalizedUserID := strings.TrimSpace(userID)
 	if normalizedUserID == "" {
@@ -568,6 +609,99 @@ func normalizeRankingTiePolicy(value string) string {
 	default:
 		return ""
 	}
+}
+
+func defaultRankingTiebreakerCodes() []string {
+	return []string{
+		domain.RankingTiebreakerExactScore,
+		domain.RankingTiebreakerMatchResult,
+		domain.RankingTiebreakerGroupPosition,
+		domain.RankingTiebreakerUnderdogBonus,
+		domain.RankingTiebreakerGlobalPoints,
+		domain.RankingTiebreakerTotalEventCount,
+	}
+}
+
+func normalizeRankingTiebreakerCode(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case domain.RankingTiebreakerExactScore:
+		return domain.RankingTiebreakerExactScore
+	case domain.RankingTiebreakerMatchResult:
+		return domain.RankingTiebreakerMatchResult
+	case domain.RankingTiebreakerGroupPosition:
+		return domain.RankingTiebreakerGroupPosition
+	case domain.RankingTiebreakerUnderdogBonus:
+		return domain.RankingTiebreakerUnderdogBonus
+	case domain.RankingTiebreakerGlobalPoints:
+		return domain.RankingTiebreakerGlobalPoints
+	case domain.RankingTiebreakerTotalEventCount:
+		return domain.RankingTiebreakerTotalEventCount
+	default:
+		return ""
+	}
+}
+
+func normalizeRankingTiebreakerInputs(poolID string, inputs []ports.RankingTiebreakerInput, now time.Time) ([]domain.RankingTiebreaker, error) {
+	if len(inputs) == 0 || len(inputs) > len(defaultRankingTiebreakerCodes()) {
+		return nil, domain.ErrInvalidInput
+	}
+	seen := make(map[string]struct{}, len(inputs))
+	tiebreakers := make([]domain.RankingTiebreaker, 0, len(inputs))
+	for index, input := range inputs {
+		code := normalizeRankingTiebreakerCode(input.Code)
+		if code == "" {
+			return nil, domain.ErrInvalidInput
+		}
+		if _, exists := seen[code]; exists {
+			return nil, domain.ErrInvalidInput
+		}
+		seen[code] = struct{}{}
+		tiebreakers = append(tiebreakers, domain.RankingTiebreaker{
+			PoolID:    poolID,
+			Code:      code,
+			Priority:  index + 1,
+			Enabled:   input.Enabled,
+			CreatedAt: now,
+			UpdatedAt: now,
+		})
+	}
+	return tiebreakers, nil
+}
+
+func defaultRankingTiebreakers(poolID string, configured []domain.RankingTiebreaker, now time.Time) []domain.RankingTiebreaker {
+	byCode := make(map[string]domain.RankingTiebreaker, len(configured))
+	for _, tiebreaker := range configured {
+		code := normalizeRankingTiebreakerCode(tiebreaker.Code)
+		if code == "" {
+			continue
+		}
+		tiebreaker.Code = code
+		tiebreaker.PoolID = poolID
+		byCode[code] = tiebreaker
+	}
+
+	result := make([]domain.RankingTiebreaker, 0, len(defaultRankingTiebreakerCodes()))
+	for index, code := range defaultRankingTiebreakerCodes() {
+		tiebreaker, exists := byCode[code]
+		if !exists {
+			tiebreaker = domain.RankingTiebreaker{
+				PoolID:    poolID,
+				Code:      code,
+				Priority:  index + 1,
+				Enabled:   false,
+				CreatedAt: now,
+				UpdatedAt: now,
+			}
+		}
+		result = append(result, tiebreaker)
+	}
+	sort.SliceStable(result, func(i int, j int) bool {
+		if result[i].Priority != result[j].Priority {
+			return result[i].Priority < result[j].Priority
+		}
+		return result[i].Code < result[j].Code
+	})
+	return result
 }
 
 func defaultPrizeDescription(position int) string {

@@ -898,6 +898,10 @@ func (r *PredictionRepository) ListPointTotalsByPool(ctx context.Context, poolID
 		total.UserID = event.UserID
 		total.Points += event.Points
 		total.EventCount++
+		if total.RuleCounts == nil {
+			total.RuleCounts = make(map[string]int)
+		}
+		total.RuleCounts[event.RuleCode]++
 		totalsByUser[event.UserID] = total
 	}
 

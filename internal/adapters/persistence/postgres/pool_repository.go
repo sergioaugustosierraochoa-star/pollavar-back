@@ -194,6 +194,53 @@ func (r PoolRepository) UpdateRankingTiePolicy(ctx context.Context, poolID strin
 	return nil
 }
 
+func (r PoolRepository) ListRankingTiebreakers(ctx context.Context, poolID string) ([]domain.RankingTiebreaker, error) {
+	rows, err := r.db.Query(ctx, listRankingTiebreakersQuery, strings.TrimSpace(poolID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	tiebreakers, err := scanRankingTiebreakers(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return tiebreakers, nil
+}
+
+func (r PoolRepository) ReplaceRankingTiebreakers(ctx context.Context, poolID string, tiebreakers []domain.RankingTiebreaker) ([]domain.RankingTiebreaker, error) {
+	codes := make([]string, 0, len(tiebreakers))
+	priorities := make([]int, 0, len(tiebreakers))
+	enabled := make([]bool, 0, len(tiebreakers))
+	updatedAt := time.Now().UTC()
+	for _, tiebreaker := range tiebreakers {
+		codes = append(codes, tiebreaker.Code)
+		priorities = append(priorities, tiebreaker.Priority)
+		enabled = append(enabled, tiebreaker.Enabled)
+		if !tiebreaker.UpdatedAt.IsZero() {
+			updatedAt = tiebreaker.UpdatedAt
+		}
+	}
+
+	rows, err := r.db.Query(ctx, replaceRankingTiebreakersQuery, strings.TrimSpace(poolID), codes, priorities, enabled, updatedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	updated, err := scanRankingTiebreakers(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
 func (r PoolRepository) ListPredictionSettingsOverrides(ctx context.Context, poolID string) ([]domain.PredictionSettingsOverride, error) {
 	rows, err := r.db.Query(ctx, listPredictionSettingsOverridesQuery, strings.TrimSpace(poolID))
 	if err != nil {
@@ -445,6 +492,27 @@ func scanScoringRules(rows Rows) ([]domain.ScoringRule, error) {
 	}
 
 	return rules, nil
+}
+
+func scanRankingTiebreakers(rows Rows) ([]domain.RankingTiebreaker, error) {
+	tiebreakers := make([]domain.RankingTiebreaker, 0)
+	for rows.Next() {
+		var tiebreaker domain.RankingTiebreaker
+		if err := rows.Scan(
+			&tiebreaker.ID,
+			&tiebreaker.PoolID,
+			&tiebreaker.Code,
+			&tiebreaker.Priority,
+			&tiebreaker.Enabled,
+			&tiebreaker.CreatedAt,
+			&tiebreaker.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		tiebreakers = append(tiebreakers, tiebreaker)
+	}
+
+	return tiebreakers, nil
 }
 
 func scanPredictionSettingsOverrides(rows Rows) ([]domain.PredictionSettingsOverride, error) {
@@ -925,6 +993,42 @@ SET
     updated_at = $3
 WHERE id = $1::uuid
 RETURNING id::text
+`
+
+const listRankingTiebreakersQuery = `
+SELECT
+    id::text,
+    pool_id::text,
+    code,
+    priority,
+    enabled,
+    created_at,
+    updated_at
+FROM pool_ranking_tiebreakers
+WHERE pool_id = $1::uuid
+ORDER BY priority ASC, code ASC
+`
+
+const replaceRankingTiebreakersQuery = `
+WITH deleted AS (
+    DELETE FROM pool_ranking_tiebreakers
+    WHERE pool_id = $1::uuid
+),
+inserted AS (
+    INSERT INTO pool_ranking_tiebreakers (
+        pool_id,
+        code,
+        priority,
+        enabled,
+        updated_at
+    )
+    SELECT $1::uuid, tiebreaker.code, tiebreaker.priority, tiebreaker.enabled, $5
+    FROM unnest($2::text[], $3::integer[], $4::boolean[]) AS tiebreaker(code, priority, enabled)
+    RETURNING id::text, pool_id::text, code, priority, enabled, created_at, updated_at
+)
+SELECT id, pool_id, code, priority, enabled, created_at, updated_at
+FROM inserted
+ORDER BY priority ASC, code ASC
 `
 
 const listPredictionSettingsOverridesQuery = `

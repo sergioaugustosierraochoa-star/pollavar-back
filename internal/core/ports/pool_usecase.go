@@ -58,6 +58,17 @@ type UpdateRankingTiePolicyInput struct {
 	Policy string
 }
 
+type RankingTiebreakerInput struct {
+	Code    string
+	Enabled bool
+}
+
+type UpdateRankingTiebreakersInput struct {
+	PoolID      string
+	UserID      string
+	Tiebreakers []RankingTiebreakerInput
+}
+
 type UpdatePoolThemeInput struct {
 	PoolID string
 	UserID string
@@ -96,6 +107,8 @@ type PoolUseCase interface {
 	UpdatePoolScoringRules(ctx context.Context, input UpdateScoringRulesInput) ([]domain.ScoringRule, error)
 	UpdatePoolPredictionSettings(ctx context.Context, input UpdatePredictionSettingsInput) (domain.Pool, error)
 	UpdatePoolRankingTiePolicy(ctx context.Context, input UpdateRankingTiePolicyInput) (domain.Pool, error)
+	ListPoolRankingTiebreakers(ctx context.Context, poolID string, userID string) ([]domain.RankingTiebreaker, error)
+	UpdatePoolRankingTiebreakers(ctx context.Context, input UpdateRankingTiebreakersInput) ([]domain.RankingTiebreaker, error)
 	UpdatePoolTheme(ctx context.Context, input UpdatePoolThemeInput) (domain.Pool, error)
 	ListPoolPrizeRules(ctx context.Context, poolID string, userID string) ([]domain.PrizeRule, error)
 	UpdatePoolPrizeRules(ctx context.Context, input UpdatePrizeRulesInput) ([]domain.PrizeRule, error)

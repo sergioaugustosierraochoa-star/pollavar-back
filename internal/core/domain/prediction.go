@@ -120,6 +120,7 @@ type UserPointTotal struct {
 	UserID     string
 	Points     int
 	EventCount int
+	RuleCounts map[string]int
 }
 
 type RankingEntry struct {
@@ -127,6 +128,7 @@ type RankingEntry struct {
 	Participant PoolParticipant
 	Points      int
 	EventCount  int
+	RuleCounts  map[string]int
 }
 
 type PointEventDetail struct {
