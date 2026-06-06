@@ -1155,14 +1155,21 @@ func (s PredictionService) ListPoolRanking(ctx context.Context, poolID string, u
 		return nil, err
 	}
 	tiebreakers := []domain.RankingTiebreaker{}
+	manualTiebreakers := []domain.RankingManualTiebreaker{}
 	if pool.RankingTiePolicy == domain.RankingTiePolicyAutomatic {
 		tiebreakers, err = s.pools.ListRankingTiebreakers(ctx, pool.ID)
 		if err != nil {
 			return nil, err
 		}
 	}
+	if pool.RankingTiePolicy == domain.RankingTiePolicyManual {
+		manualTiebreakers, err = s.pools.ListRankingManualTiebreakers(ctx, pool.ID)
+		if err != nil {
+			return nil, err
+		}
+	}
 
-	return buildRanking(pool.Participants, totals, tiebreakers), nil
+	return buildRanking(pool.Participants, totals, tiebreakers, manualTiebreakers), nil
 }
 
 func (s PredictionService) ListUserPointDetails(ctx context.Context, poolID string, userID string, targetUserID string) ([]domain.PointEventDetail, error) {
@@ -2950,12 +2957,13 @@ func outcomeFromScore(homeScore int, awayScore int) domain.MatchOutcome {
 	}
 }
 
-func buildRanking(participants []domain.PoolParticipant, totals []domain.UserPointTotal, tiebreakers []domain.RankingTiebreaker) []domain.RankingEntry {
+func buildRanking(participants []domain.PoolParticipant, totals []domain.UserPointTotal, tiebreakers []domain.RankingTiebreaker, manualTiebreakers []domain.RankingManualTiebreaker) []domain.RankingEntry {
 	totalsByUser := make(map[string]domain.UserPointTotal, len(totals))
 	for _, total := range totals {
 		totalsByUser[total.UserID] = total
 	}
 	enabledTiebreakers := enabledRankingTiebreakers(tiebreakers)
+	manualPriorities := rankingManualPriorities(manualTiebreakers)
 
 	entries := make([]domain.RankingEntry, 0, len(participants))
 	for _, participant := range participants {
@@ -2979,6 +2987,14 @@ func buildRanking(participants []domain.PoolParticipant, totals []domain.UserPoi
 				return leftScore > rightScore
 			}
 		}
+		leftManualPriority, leftHasManualPriority := manualPriorities[entries[i].Participant.UserID]
+		rightManualPriority, rightHasManualPriority := manualPriorities[entries[j].Participant.UserID]
+		if leftHasManualPriority != rightHasManualPriority {
+			return leftHasManualPriority
+		}
+		if leftHasManualPriority && leftManualPriority != rightManualPriority {
+			return leftManualPriority < rightManualPriority
+		}
 		leftName := rankingParticipantSortName(entries[i].Participant)
 		rightName := rankingParticipantSortName(entries[j].Participant)
 		if leftName != rightName {
@@ -2989,7 +3005,7 @@ func buildRanking(participants []domain.PoolParticipant, totals []domain.UserPoi
 
 	previousPoints := 0
 	for index := range entries {
-		if index == 0 || entries[index].Points != previousPoints || !rankingEntriesTie(entries[index], entries[index-1], enabledTiebreakers) {
+		if index == 0 || entries[index].Points != previousPoints || !rankingEntriesTie(entries[index], entries[index-1], enabledTiebreakers, manualPriorities) {
 			entries[index].Position = index + 1
 			previousPoints = entries[index].Points
 			continue
@@ -3016,7 +3032,18 @@ func enabledRankingTiebreakers(tiebreakers []domain.RankingTiebreaker) []domain.
 	return enabled
 }
 
-func rankingEntriesTie(left domain.RankingEntry, right domain.RankingEntry, tiebreakers []domain.RankingTiebreaker) bool {
+func rankingManualPriorities(tiebreakers []domain.RankingManualTiebreaker) map[string]int {
+	priorities := make(map[string]int, len(tiebreakers))
+	for _, tiebreaker := range tiebreakers {
+		if strings.TrimSpace(tiebreaker.UserID) == "" || tiebreaker.Priority <= 0 {
+			continue
+		}
+		priorities[tiebreaker.UserID] = tiebreaker.Priority
+	}
+	return priorities
+}
+
+func rankingEntriesTie(left domain.RankingEntry, right domain.RankingEntry, tiebreakers []domain.RankingTiebreaker, manualPriorities map[string]int) bool {
 	if left.Points != right.Points {
 		return false
 	}
@@ -3024,6 +3051,14 @@ func rankingEntriesTie(left domain.RankingEntry, right domain.RankingEntry, tieb
 		if rankingTiebreakerScore(left, tiebreaker.Code) != rankingTiebreakerScore(right, tiebreaker.Code) {
 			return false
 		}
+	}
+	leftManualPriority, leftHasManualPriority := manualPriorities[left.Participant.UserID]
+	rightManualPriority, rightHasManualPriority := manualPriorities[right.Participant.UserID]
+	if leftHasManualPriority != rightHasManualPriority {
+		return false
+	}
+	if leftHasManualPriority && leftManualPriority != rightManualPriority {
+		return false
 	}
 	return true
 }

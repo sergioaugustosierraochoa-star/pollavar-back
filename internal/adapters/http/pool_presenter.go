@@ -69,6 +69,27 @@ type rankingTiebreakerResponse struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+type rankingManualTiebreakerResponse struct {
+	ID        string    `json:"id"`
+	PoolID    string    `json:"pool_id"`
+	UserID    string    `json:"user_id"`
+	Priority  int       `json:"priority"`
+	Reason    string    `json:"reason"`
+	UpdatedBy string    `json:"updated_by"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type rankingManualTiebreakerAuditLogResponse struct {
+	ID        string                            `json:"id"`
+	PoolID    string                            `json:"pool_id"`
+	ActorID   string                            `json:"actor_id"`
+	Reason    string                            `json:"reason"`
+	Previous  []rankingManualTiebreakerResponse `json:"previous"`
+	Current   []rankingManualTiebreakerResponse `json:"current"`
+	CreatedAt time.Time                         `json:"created_at"`
+}
+
 type paymentCollectionResponse struct {
 	PoolID              string            `json:"pool_id"`
 	Currency            string            `json:"currency"`
@@ -206,6 +227,39 @@ func mapRankingTiebreakers(tiebreakers []domain.RankingTiebreaker) []rankingTieb
 			Enabled:   tiebreaker.Enabled,
 			CreatedAt: tiebreaker.CreatedAt,
 			UpdatedAt: tiebreaker.UpdatedAt,
+		})
+	}
+	return responses
+}
+
+func mapRankingManualTiebreakers(decisions []domain.RankingManualTiebreaker) []rankingManualTiebreakerResponse {
+	responses := make([]rankingManualTiebreakerResponse, 0, len(decisions))
+	for _, decision := range decisions {
+		responses = append(responses, rankingManualTiebreakerResponse{
+			ID:        decision.ID,
+			PoolID:    decision.PoolID,
+			UserID:    decision.UserID,
+			Priority:  decision.Priority,
+			Reason:    decision.Reason,
+			UpdatedBy: decision.UpdatedBy,
+			CreatedAt: decision.CreatedAt,
+			UpdatedAt: decision.UpdatedAt,
+		})
+	}
+	return responses
+}
+
+func mapRankingManualTiebreakerAuditLogs(logs []domain.RankingManualTiebreakerAuditLog) []rankingManualTiebreakerAuditLogResponse {
+	responses := make([]rankingManualTiebreakerAuditLogResponse, 0, len(logs))
+	for _, log := range logs {
+		responses = append(responses, rankingManualTiebreakerAuditLogResponse{
+			ID:        log.ID,
+			PoolID:    log.PoolID,
+			ActorID:   log.ActorID,
+			Reason:    log.Reason,
+			Previous:  mapRankingManualTiebreakers(log.Previous),
+			Current:   mapRankingManualTiebreakers(log.Current),
+			CreatedAt: log.CreatedAt,
 		})
 	}
 	return responses

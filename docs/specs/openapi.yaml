@@ -886,6 +886,155 @@ paths:
                 code: pool_not_found
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/ranking-manual-tiebreakers:
+    get:
+      tags:
+        - Pools
+      summary: Lista las decisiones manuales de desempate del ranking de la polla.
+      operationId: listPoolRankingManualTiebreakers
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Decisiones manuales vigentes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RankingManualTiebreakerListEnvelope"
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags:
+        - Pools
+      summary: Reemplaza o limpia las decisiones manuales de desempate.
+      operationId: updatePoolRankingManualTiebreakers
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRankingManualTiebreakersRequest"
+            example:
+              reason: Revision del admin
+              decisions:
+                - user_id: user-b
+                - user_id: user-a
+      responses:
+        "200":
+          description: Decisiones manuales actualizadas.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RankingManualTiebreakerListEnvelope"
+        "400":
+          description: Payload invalido, motivo vacio, usuarios duplicados o participantes ajenos a la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: invalid_input
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "403":
+          description: Usuario sin permisos para administrar premios de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: forbidden
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/ranking-manual-tiebreakers/audit-logs:
+    get:
+      tags:
+        - Pools
+      summary: Lista la auditoria de decisiones manuales de desempate.
+      operationId: listPoolRankingManualTiebreakerAuditLogs
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      responses:
+        "200":
+          description: Historial de reemplazos y limpiezas.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RankingManualTiebreakerAuditLogListEnvelope"
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/global-prizes/preview:
     get:
       tags:
@@ -3036,7 +3185,7 @@ components:
         slots:
           type: array
           minItems: 2
-          description: Slots en orden de emparejamiento: 1 vs 2, 3 vs 4, etc.
+          description: "Slots en orden de emparejamiento: 1 vs 2, 3 vs 4, etc."
           items:
             $ref: "#/components/schemas/MatchSlot"
         from_stage_id:
@@ -3595,6 +3744,31 @@ components:
         enabled:
           type: boolean
           example: true
+    UpdateRankingManualTiebreakersRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - reason
+        - decisions
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          example: Revision del admin
+        decisions:
+          type: array
+          description: Lista ordenada de usuarios. Enviar una lista vacia limpia decisiones vigentes.
+          items:
+            $ref: "#/components/schemas/RankingManualTiebreakerInput"
+    RankingManualTiebreakerInput:
+      type: object
+      additionalProperties: false
+      required:
+        - user_id
+      properties:
+        user_id:
+          type: string
+          example: user-id
     UpdatePredictionSettingsOverridesRequest:
       type: object
       additionalProperties: false
@@ -4300,6 +4474,26 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/RankingTiebreaker"
+    RankingManualTiebreakerListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/RankingManualTiebreaker"
+    RankingManualTiebreakerAuditLogListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/RankingManualTiebreakerAuditLog"
     PointEventDetailListEnvelope:
       type: object
       additionalProperties: false
@@ -5146,6 +5340,80 @@ components:
           type: string
           format: date-time
         updated_at:
+          type: string
+          format: date-time
+    RankingManualTiebreaker:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - user_id
+        - priority
+        - reason
+        - updated_by
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          example: manual-tiebreaker-id
+        pool_id:
+          type: string
+          example: pool-id
+        user_id:
+          type: string
+          example: user-id
+        priority:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 1
+        reason:
+          type: string
+          example: Revision del admin
+        updated_by:
+          type: string
+          example: admin-id
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    RankingManualTiebreakerAuditLog:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - actor_id
+        - reason
+        - previous
+        - current
+        - created_at
+      properties:
+        id:
+          type: string
+          example: audit-log-id
+        pool_id:
+          type: string
+          example: pool-id
+        actor_id:
+          type: string
+          example: admin-id
+        reason:
+          type: string
+          example: Revision del admin
+        previous:
+          type: array
+          items:
+            $ref: "#/components/schemas/RankingManualTiebreaker"
+        current:
+          type: array
+          items:
+            $ref: "#/components/schemas/RankingManualTiebreaker"
+        created_at:
           type: string
           format: date-time
     PointEventDetail:

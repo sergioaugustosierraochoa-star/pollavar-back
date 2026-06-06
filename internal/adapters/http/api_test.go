@@ -96,6 +96,9 @@ type poolUseCaseStub struct {
 	updateTiePolicy   func(context.Context, ports.UpdateRankingTiePolicyInput) (domain.Pool, error)
 	listTiebreakers   func(context.Context, string, string) ([]domain.RankingTiebreaker, error)
 	updateTiebreakers func(context.Context, ports.UpdateRankingTiebreakersInput) ([]domain.RankingTiebreaker, error)
+	listManualTies    func(context.Context, string, string) ([]domain.RankingManualTiebreaker, error)
+	updateManualTies  func(context.Context, ports.UpdateRankingManualTiebreakersInput) ([]domain.RankingManualTiebreaker, error)
+	listManualAudits  func(context.Context, string, string) ([]domain.RankingManualTiebreakerAuditLog, error)
 	updateTheme       func(context.Context, ports.UpdatePoolThemeInput) (domain.Pool, error)
 	listPrizes        func(context.Context, string, string) ([]domain.PrizeRule, error)
 	updatePrizes      func(context.Context, ports.UpdatePrizeRulesInput) ([]domain.PrizeRule, error)
@@ -172,6 +175,27 @@ func (s poolUseCaseStub) UpdatePoolRankingTiebreakers(ctx context.Context, input
 		return nil, errors.New("unexpected update ranking tiebreakers")
 	}
 	return s.updateTiebreakers(ctx, input)
+}
+
+func (s poolUseCaseStub) ListPoolRankingManualTiebreakers(ctx context.Context, poolID string, userID string) ([]domain.RankingManualTiebreaker, error) {
+	if s.listManualTies == nil {
+		return nil, errors.New("unexpected list ranking manual tiebreakers")
+	}
+	return s.listManualTies(ctx, poolID, userID)
+}
+
+func (s poolUseCaseStub) UpdatePoolRankingManualTiebreakers(ctx context.Context, input ports.UpdateRankingManualTiebreakersInput) ([]domain.RankingManualTiebreaker, error) {
+	if s.updateManualTies == nil {
+		return nil, errors.New("unexpected update ranking manual tiebreakers")
+	}
+	return s.updateManualTies(ctx, input)
+}
+
+func (s poolUseCaseStub) ListPoolRankingManualTiebreakerAuditLogs(ctx context.Context, poolID string, userID string) ([]domain.RankingManualTiebreakerAuditLog, error) {
+	if s.listManualAudits == nil {
+		return nil, errors.New("unexpected list ranking manual tiebreaker audit logs")
+	}
+	return s.listManualAudits(ctx, poolID, userID)
 }
 
 func (s poolUseCaseStub) UpdatePoolTheme(ctx context.Context, input ports.UpdatePoolThemeInput) (domain.Pool, error) {

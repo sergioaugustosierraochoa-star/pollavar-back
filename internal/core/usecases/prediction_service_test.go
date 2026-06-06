@@ -13,6 +13,7 @@ import (
 type predictionPoolRepositoryStub struct {
 	get              func(context.Context, string, string) (domain.Pool, error)
 	listTiebreakers  func(context.Context, string) ([]domain.RankingTiebreaker, error)
+	listManualTies   func(context.Context, string) ([]domain.RankingManualTiebreaker, error)
 	listScoring      func(context.Context, string) ([]domain.ScoringRule, error)
 	listOverrides    func(context.Context, string) ([]domain.PredictionSettingsOverride, error)
 	replaceOverrides func(context.Context, string, []domain.PredictionSettingsOverride) ([]domain.PredictionSettingsOverride, error)
@@ -101,6 +102,21 @@ func (s predictionPoolRepositoryStub) ListRankingTiebreakers(ctx context.Context
 
 func (s predictionPoolRepositoryStub) ReplaceRankingTiebreakers(context.Context, string, []domain.RankingTiebreaker) ([]domain.RankingTiebreaker, error) {
 	return nil, errors.New("unexpected replace ranking tiebreakers")
+}
+
+func (s predictionPoolRepositoryStub) ListRankingManualTiebreakers(ctx context.Context, poolID string) ([]domain.RankingManualTiebreaker, error) {
+	if s.listManualTies == nil {
+		return nil, nil
+	}
+	return s.listManualTies(ctx, poolID)
+}
+
+func (s predictionPoolRepositoryStub) ReplaceRankingManualTiebreakers(context.Context, string, []domain.RankingManualTiebreaker, domain.RankingManualTiebreakerAuditLog) ([]domain.RankingManualTiebreaker, error) {
+	return nil, errors.New("unexpected replace ranking manual tiebreakers")
+}
+
+func (s predictionPoolRepositoryStub) ListRankingManualTiebreakerAuditLogs(context.Context, string) ([]domain.RankingManualTiebreakerAuditLog, error) {
+	return nil, errors.New("unexpected list ranking manual tiebreaker audit logs")
 }
 
 func (s predictionPoolRepositoryStub) ListPredictionSettingsOverrides(ctx context.Context, poolID string) ([]domain.PredictionSettingsOverride, error) {
@@ -3583,6 +3599,53 @@ func TestPredictionServiceListPoolRankingAppliesAutomaticTiebreakers(t *testing.
 	}
 	if ranking[1].Participant.UserID != "user-a" || ranking[1].Position != 2 {
 		t.Fatalf("unexpected second ranking entry: %#v", ranking[1])
+	}
+}
+
+func TestPredictionServiceListPoolRankingAppliesManualTiebreakers(t *testing.T) {
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, poolID string, userID string) (domain.Pool, error) {
+			return domain.Pool{
+				ID:               poolID,
+				RankingTiePolicy: domain.RankingTiePolicyManual,
+				Participants: []domain.PoolParticipant{
+					{UserID: "user-a", Username: "ana"},
+					{UserID: "user-b", Username: "ben"},
+					{UserID: "user-c", Username: "cam"},
+				},
+			}, nil
+		},
+		listManualTies: func(_ context.Context, poolID string) ([]domain.RankingManualTiebreaker, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListRankingManualTiebreakers = %q, want pool-id", poolID)
+			}
+			return []domain.RankingManualTiebreaker{
+				{UserID: "user-b", Priority: 1},
+				{UserID: "user-a", Priority: 2},
+			}, nil
+		},
+	}, predictionRepositoryStub{
+		poolTotals: func(_ context.Context, poolID string) ([]domain.UserPointTotal, error) {
+			return []domain.UserPointTotal{
+				{UserID: "user-a", Points: 8, EventCount: 2},
+				{UserID: "user-b", Points: 8, EventCount: 1},
+				{UserID: "user-c", Points: 8, EventCount: 3},
+			}, nil
+		},
+	})
+
+	ranking, err := service.ListPoolRanking(context.Background(), "pool-id", "viewer-id")
+	if err != nil {
+		t.Fatalf("ListPoolRanking returned error: %v", err)
+	}
+	if ranking[0].Participant.UserID != "user-b" || ranking[0].Position != 1 {
+		t.Fatalf("unexpected first ranking entry: %#v", ranking[0])
+	}
+	if ranking[1].Participant.UserID != "user-a" || ranking[1].Position != 2 {
+		t.Fatalf("unexpected second ranking entry: %#v", ranking[1])
+	}
+	if ranking[2].Participant.UserID != "user-c" || ranking[2].Position != 3 {
+		t.Fatalf("unexpected third ranking entry: %#v", ranking[2])
 	}
 }
 

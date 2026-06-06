@@ -18,6 +18,9 @@ type PoolRepository interface {
 	UpdateRankingTiePolicy(ctx context.Context, poolID string, policy string, updatedAt time.Time) error
 	ListRankingTiebreakers(ctx context.Context, poolID string) ([]domain.RankingTiebreaker, error)
 	ReplaceRankingTiebreakers(ctx context.Context, poolID string, tiebreakers []domain.RankingTiebreaker) ([]domain.RankingTiebreaker, error)
+	ListRankingManualTiebreakers(ctx context.Context, poolID string) ([]domain.RankingManualTiebreaker, error)
+	ReplaceRankingManualTiebreakers(ctx context.Context, poolID string, decisions []domain.RankingManualTiebreaker, audit domain.RankingManualTiebreakerAuditLog) ([]domain.RankingManualTiebreaker, error)
+	ListRankingManualTiebreakerAuditLogs(ctx context.Context, poolID string) ([]domain.RankingManualTiebreakerAuditLog, error)
 	ListPredictionSettingsOverrides(ctx context.Context, poolID string) ([]domain.PredictionSettingsOverride, error)
 	ReplacePredictionSettingsOverrides(ctx context.Context, poolID string, overrides []domain.PredictionSettingsOverride) ([]domain.PredictionSettingsOverride, error)
 	UpdateTheme(ctx context.Context, poolID string, theme domain.PoolTheme) error

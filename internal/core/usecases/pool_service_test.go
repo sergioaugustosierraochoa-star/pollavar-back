@@ -12,21 +12,24 @@ import (
 )
 
 type poolRepositoryStub struct {
-	create             func(context.Context, domain.Pool, domain.PoolParticipant) (domain.Pool, error)
-	list               func(context.Context, string) ([]domain.Pool, error)
-	get                func(context.Context, string, string) (domain.Pool, error)
-	join               func(context.Context, string, string, time.Time) (domain.Pool, error)
-	listScoring        func(context.Context, string) ([]domain.ScoringRule, error)
-	replaceScoring     func(context.Context, string, []domain.ScoringRule) ([]domain.ScoringRule, error)
-	updateSettings     func(context.Context, string, domain.PredictionMode, domain.MatchResultScoringMode, time.Time) error
-	updateTiePolicy    func(context.Context, string, string, time.Time) error
-	listTiebreakers    func(context.Context, string) ([]domain.RankingTiebreaker, error)
-	replaceTiebreakers func(context.Context, string, []domain.RankingTiebreaker) ([]domain.RankingTiebreaker, error)
-	updateTheme        func(context.Context, string, domain.PoolTheme) error
-	listPrizes         func(context.Context, string) ([]domain.PrizeRule, error)
-	replacePrizes      func(context.Context, string, []domain.PrizeRule) ([]domain.PrizeRule, error)
-	listPayments       func(context.Context, string) ([]domain.Payment, error)
-	upsertPayment      func(context.Context, domain.Payment) (domain.Payment, error)
+	create              func(context.Context, domain.Pool, domain.PoolParticipant) (domain.Pool, error)
+	list                func(context.Context, string) ([]domain.Pool, error)
+	get                 func(context.Context, string, string) (domain.Pool, error)
+	join                func(context.Context, string, string, time.Time) (domain.Pool, error)
+	listScoring         func(context.Context, string) ([]domain.ScoringRule, error)
+	replaceScoring      func(context.Context, string, []domain.ScoringRule) ([]domain.ScoringRule, error)
+	updateSettings      func(context.Context, string, domain.PredictionMode, domain.MatchResultScoringMode, time.Time) error
+	updateTiePolicy     func(context.Context, string, string, time.Time) error
+	listTiebreakers     func(context.Context, string) ([]domain.RankingTiebreaker, error)
+	replaceTiebreakers  func(context.Context, string, []domain.RankingTiebreaker) ([]domain.RankingTiebreaker, error)
+	listManualTies      func(context.Context, string) ([]domain.RankingManualTiebreaker, error)
+	replaceManualTies   func(context.Context, string, []domain.RankingManualTiebreaker, domain.RankingManualTiebreakerAuditLog) ([]domain.RankingManualTiebreaker, error)
+	listManualTieAudits func(context.Context, string) ([]domain.RankingManualTiebreakerAuditLog, error)
+	updateTheme         func(context.Context, string, domain.PoolTheme) error
+	listPrizes          func(context.Context, string) ([]domain.PrizeRule, error)
+	replacePrizes       func(context.Context, string, []domain.PrizeRule) ([]domain.PrizeRule, error)
+	listPayments        func(context.Context, string) ([]domain.Payment, error)
+	upsertPayment       func(context.Context, domain.Payment) (domain.Payment, error)
 }
 
 type failingInviteReader struct{}
@@ -90,6 +93,27 @@ func (s poolRepositoryStub) ReplaceRankingTiebreakers(ctx context.Context, poolI
 		return nil, errors.New("unexpected replace ranking tiebreakers")
 	}
 	return s.replaceTiebreakers(ctx, poolID, tiebreakers)
+}
+
+func (s poolRepositoryStub) ListRankingManualTiebreakers(ctx context.Context, poolID string) ([]domain.RankingManualTiebreaker, error) {
+	if s.listManualTies == nil {
+		return nil, errors.New("unexpected list ranking manual tiebreakers")
+	}
+	return s.listManualTies(ctx, poolID)
+}
+
+func (s poolRepositoryStub) ReplaceRankingManualTiebreakers(ctx context.Context, poolID string, decisions []domain.RankingManualTiebreaker, audit domain.RankingManualTiebreakerAuditLog) ([]domain.RankingManualTiebreaker, error) {
+	if s.replaceManualTies == nil {
+		return nil, errors.New("unexpected replace ranking manual tiebreakers")
+	}
+	return s.replaceManualTies(ctx, poolID, decisions, audit)
+}
+
+func (s poolRepositoryStub) ListRankingManualTiebreakerAuditLogs(ctx context.Context, poolID string) ([]domain.RankingManualTiebreakerAuditLog, error) {
+	if s.listManualTieAudits == nil {
+		return nil, errors.New("unexpected list ranking manual tiebreaker audit logs")
+	}
+	return s.listManualTieAudits(ctx, poolID)
 }
 
 func (s poolRepositoryStub) ListPredictionSettingsOverrides(context.Context, string) ([]domain.PredictionSettingsOverride, error) {
@@ -1510,6 +1534,61 @@ func TestPoolServiceUpdatePoolRankingTiePolicyRejectsBlankPolicy(t *testing.T) {
 	})
 	if !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("blank policy error = %v, want %v", err, domain.ErrInvalidInput)
+	}
+}
+
+func TestPoolServiceUpdatePoolRankingManualTiebreakersAllowsClearingDecisions(t *testing.T) {
+	now := time.Date(2026, time.June, 6, 10, 0, 0, 0, time.UTC)
+	var receivedDecisions []domain.RankingManualTiebreaker
+	var receivedAudit domain.RankingManualTiebreakerAuditLog
+	service := NewPoolService(poolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "admin-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/admin-id", id, userID)
+			}
+			return domain.Pool{
+				ID:              "pool-id",
+				CurrentUserRole: domain.PoolParticipantRoleAdmin,
+				Participants: []domain.PoolParticipant{
+					{UserID: "user-a"},
+					{UserID: "user-b"},
+				},
+			}, nil
+		},
+		listManualTies: func(_ context.Context, poolID string) ([]domain.RankingManualTiebreaker, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListRankingManualTiebreakers = %q, want pool-id", poolID)
+			}
+			return []domain.RankingManualTiebreaker{{PoolID: poolID, UserID: "user-a", Priority: 1}}, nil
+		},
+		replaceManualTies: func(_ context.Context, poolID string, decisions []domain.RankingManualTiebreaker, audit domain.RankingManualTiebreakerAuditLog) ([]domain.RankingManualTiebreaker, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ReplaceRankingManualTiebreakers = %q, want pool-id", poolID)
+			}
+			receivedDecisions = decisions
+			receivedAudit = audit
+			return decisions, nil
+		},
+	}, tournamentRepositoryStub{})
+	service.now = func() time.Time { return now }
+
+	decisions, err := service.UpdatePoolRankingManualTiebreakers(context.Background(), ports.UpdateRankingManualTiebreakersInput{
+		PoolID:    "pool-id",
+		UserID:    "admin-id",
+		Reason:    "El empate ya no aplica",
+		Decisions: []ports.RankingManualTiebreakerInput{},
+	})
+	if err != nil {
+		t.Fatalf("UpdatePoolRankingManualTiebreakers returned error: %v", err)
+	}
+	if len(decisions) != 0 || len(receivedDecisions) != 0 {
+		t.Fatalf("decisions were not cleared: returned=%#v received=%#v", decisions, receivedDecisions)
+	}
+	if receivedAudit.PoolID != "pool-id" || receivedAudit.ActorID != "admin-id" || receivedAudit.Reason != "El empate ya no aplica" {
+		t.Fatalf("unexpected audit metadata: %#v", receivedAudit)
+	}
+	if len(receivedAudit.Previous) != 1 || len(receivedAudit.Current) != 0 {
+		t.Fatalf("unexpected audit state: %#v", receivedAudit)
 	}
 }
 

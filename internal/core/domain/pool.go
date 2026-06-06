@@ -265,6 +265,27 @@ type RankingTiebreaker struct {
 	UpdatedAt time.Time
 }
 
+type RankingManualTiebreaker struct {
+	ID        string
+	PoolID    string
+	UserID    string
+	Priority  int
+	Reason    string
+	UpdatedBy string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type RankingManualTiebreakerAuditLog struct {
+	ID        string
+	PoolID    string
+	ActorID   string
+	Reason    string
+	Previous  []RankingManualTiebreaker
+	Current   []RankingManualTiebreaker
+	CreatedAt time.Time
+}
+
 type GlobalPredictionPrizePreview struct {
 	PoolID              string
 	Currency            string

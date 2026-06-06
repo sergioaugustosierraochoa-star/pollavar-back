@@ -17,6 +17,8 @@ type PoolRepository struct {
 	byInvite                    map[string]string
 	payments                    map[string]domain.Payment
 	rankingTiebreakers          map[string]domain.RankingTiebreaker
+	rankingManualTiebreakers    map[string]domain.RankingManualTiebreaker
+	rankingManualAuditLogs      []domain.RankingManualTiebreakerAuditLog
 	predictionSettingsOverrides map[string]domain.PredictionSettingsOverride
 }
 
@@ -26,6 +28,8 @@ func NewPoolRepository() *PoolRepository {
 		byInvite:                    make(map[string]string),
 		payments:                    make(map[string]domain.Payment),
 		rankingTiebreakers:          make(map[string]domain.RankingTiebreaker),
+		rankingManualTiebreakers:    make(map[string]domain.RankingManualTiebreaker),
+		rankingManualAuditLogs:      make([]domain.RankingManualTiebreakerAuditLog, 0),
 		predictionSettingsOverrides: make(map[string]domain.PredictionSettingsOverride),
 	}
 }
@@ -293,6 +297,89 @@ func (r *PoolRepository) ReplaceRankingTiebreakers(ctx context.Context, poolID s
 	return replaced, nil
 }
 
+func (r *PoolRepository) ListRankingManualTiebreakers(ctx context.Context, poolID string) ([]domain.RankingManualTiebreaker, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	decisions := make([]domain.RankingManualTiebreaker, 0)
+	for _, decision := range r.rankingManualTiebreakers {
+		if decision.PoolID == normalizedPoolID {
+			decisions = append(decisions, decision)
+		}
+	}
+	sortRankingManualTiebreakers(decisions)
+	return decisions, nil
+}
+
+func (r *PoolRepository) ReplaceRankingManualTiebreakers(ctx context.Context, poolID string, decisions []domain.RankingManualTiebreaker, audit domain.RankingManualTiebreakerAuditLog) ([]domain.RankingManualTiebreaker, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	for key, decision := range r.rankingManualTiebreakers {
+		if decision.PoolID == normalizedPoolID {
+			delete(r.rankingManualTiebreakers, key)
+		}
+	}
+	replaced := make([]domain.RankingManualTiebreaker, 0, len(decisions))
+	for _, decision := range decisions {
+		decision.PoolID = normalizedPoolID
+		if decision.ID == "" {
+			id, err := newID()
+			if err != nil {
+				return nil, err
+			}
+			decision.ID = id
+		}
+		r.rankingManualTiebreakers[normalizedPoolID+"|"+decision.UserID] = decision
+		replaced = append(replaced, decision)
+	}
+	sortRankingManualTiebreakers(replaced)
+	if audit.PoolID != "" {
+		if audit.ID == "" {
+			id, err := newID()
+			if err != nil {
+				return nil, err
+			}
+			audit.ID = id
+		}
+		audit.PoolID = normalizedPoolID
+		audit.Current = replaced
+		r.rankingManualAuditLogs = append(r.rankingManualAuditLogs, audit)
+	}
+	return replaced, nil
+}
+
+func (r *PoolRepository) ListRankingManualTiebreakerAuditLogs(ctx context.Context, poolID string) ([]domain.RankingManualTiebreakerAuditLog, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	logs := make([]domain.RankingManualTiebreakerAuditLog, 0)
+	for _, log := range r.rankingManualAuditLogs {
+		if log.PoolID == normalizedPoolID {
+			logs = append(logs, log)
+		}
+	}
+	sort.SliceStable(logs, func(i int, j int) bool {
+		return logs[i].CreatedAt.After(logs[j].CreatedAt)
+	})
+	return logs, nil
+}
+
 func (r *PoolRepository) ListPredictionSettingsOverrides(ctx context.Context, poolID string) ([]domain.PredictionSettingsOverride, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -523,6 +610,15 @@ func sortPredictionSettingsOverrides(overrides []domain.PredictionSettingsOverri
 			return overrides[i].StageID < overrides[j].StageID
 		}
 		return overrides[i].MatchID < overrides[j].MatchID
+	})
+}
+
+func sortRankingManualTiebreakers(decisions []domain.RankingManualTiebreaker) {
+	sort.SliceStable(decisions, func(i int, j int) bool {
+		if decisions[i].Priority != decisions[j].Priority {
+			return decisions[i].Priority < decisions[j].Priority
+		}
+		return decisions[i].UserID < decisions[j].UserID
 	})
 }
 

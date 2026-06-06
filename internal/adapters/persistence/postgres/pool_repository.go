@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 type PoolQueryer interface {
 	Queryer
 	AuthQueryer
+	Begin(ctx context.Context) (PredictionTransaction, error)
 }
 
 type PoolRepository struct {
@@ -239,6 +241,117 @@ func (r PoolRepository) ReplaceRankingTiebreakers(ctx context.Context, poolID st
 		return nil, err
 	}
 	return updated, nil
+}
+
+func (r PoolRepository) ListRankingManualTiebreakers(ctx context.Context, poolID string) ([]domain.RankingManualTiebreaker, error) {
+	rows, err := r.db.Query(ctx, listRankingManualTiebreakersQuery, strings.TrimSpace(poolID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	decisions, err := scanRankingManualTiebreakers(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return decisions, nil
+}
+
+func (r PoolRepository) ReplaceRankingManualTiebreakers(ctx context.Context, poolID string, decisions []domain.RankingManualTiebreaker, audit domain.RankingManualTiebreakerAuditLog) ([]domain.RankingManualTiebreaker, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	userIDs := make([]string, 0, len(decisions))
+	priorities := make([]int, 0, len(decisions))
+	updatedBy := strings.TrimSpace(audit.ActorID)
+	reason := strings.TrimSpace(audit.Reason)
+	updatedAt := time.Now().UTC()
+	for _, decision := range decisions {
+		userIDs = append(userIDs, decision.UserID)
+		priorities = append(priorities, decision.Priority)
+		if !decision.UpdatedAt.IsZero() {
+			updatedAt = decision.UpdatedAt
+		}
+	}
+
+	previousJSON, err := json.Marshal(audit.Previous)
+	if err != nil {
+		return nil, err
+	}
+	currentJSON, err := json.Marshal(decisions)
+	if err != nil {
+		return nil, err
+	}
+	metadataJSON, err := json.Marshal(map[string]any{
+		"pool_id":  normalizedPoolID,
+		"reason":   reason,
+		"previous": json.RawMessage(previousJSON),
+		"current":  json.RawMessage(currentJSON),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	rows, err := tx.Query(ctx, replaceRankingManualTiebreakersQuery, normalizedPoolID, userIDs, priorities, reason, updatedBy, updatedAt)
+	if err != nil {
+		return nil, err
+	}
+	updated, err := scanRankingManualTiebreakers(rows)
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if _, err := tx.Exec(ctx, insertRankingManualTiebreakerAuditLogQuery, normalizedPoolID, updatedBy, reason, metadataJSON); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+func (r PoolRepository) ListRankingManualTiebreakerAuditLogs(ctx context.Context, poolID string) ([]domain.RankingManualTiebreakerAuditLog, error) {
+	rows, err := r.db.Query(ctx, listRankingManualTiebreakerAuditLogsQuery, strings.TrimSpace(poolID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	logs := make([]domain.RankingManualTiebreakerAuditLog, 0)
+	for rows.Next() {
+		var log domain.RankingManualTiebreakerAuditLog
+		var metadata []byte
+		if err := rows.Scan(&log.ID, &log.PoolID, &log.ActorID, &log.Reason, &metadata, &log.CreatedAt); err != nil {
+			return nil, err
+		}
+		var payload struct {
+			Previous []domain.RankingManualTiebreaker `json:"previous"`
+			Current  []domain.RankingManualTiebreaker `json:"current"`
+		}
+		if len(metadata) > 0 {
+			if err := json.Unmarshal(metadata, &payload); err != nil {
+				return nil, err
+			}
+		}
+		log.Previous = payload.Previous
+		log.Current = payload.Current
+		logs = append(logs, log)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return logs, nil
 }
 
 func (r PoolRepository) ListPredictionSettingsOverrides(ctx context.Context, poolID string) ([]domain.PredictionSettingsOverride, error) {
@@ -513,6 +626,27 @@ func scanRankingTiebreakers(rows Rows) ([]domain.RankingTiebreaker, error) {
 	}
 
 	return tiebreakers, nil
+}
+
+func scanRankingManualTiebreakers(rows Rows) ([]domain.RankingManualTiebreaker, error) {
+	decisions := make([]domain.RankingManualTiebreaker, 0)
+	for rows.Next() {
+		var decision domain.RankingManualTiebreaker
+		if err := rows.Scan(
+			&decision.ID,
+			&decision.PoolID,
+			&decision.UserID,
+			&decision.Priority,
+			&decision.Reason,
+			&decision.UpdatedBy,
+			&decision.CreatedAt,
+			&decision.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		decisions = append(decisions, decision)
+	}
+	return decisions, nil
 }
 
 func scanPredictionSettingsOverrides(rows Rows) ([]domain.PredictionSettingsOverride, error) {
@@ -1029,6 +1163,72 @@ inserted AS (
 SELECT id, pool_id, code, priority, enabled, created_at, updated_at
 FROM inserted
 ORDER BY priority ASC, code ASC
+`
+
+const listRankingManualTiebreakersQuery = `
+SELECT
+    id::text,
+    pool_id::text,
+    user_id::text,
+    priority,
+    reason,
+    updated_by::text,
+    created_at,
+    updated_at
+FROM pool_ranking_manual_tiebreakers
+WHERE pool_id = $1::uuid
+ORDER BY priority ASC, user_id ASC
+`
+
+const replaceRankingManualTiebreakersQuery = `
+WITH deleted AS (
+    DELETE FROM pool_ranking_manual_tiebreakers
+    WHERE pool_id = $1::uuid
+),
+inserted AS (
+    INSERT INTO pool_ranking_manual_tiebreakers (
+        pool_id,
+        user_id,
+        priority,
+        reason,
+        updated_by,
+        updated_at
+    )
+    SELECT $1::uuid, decision.user_id::uuid, decision.priority, $4, $5::uuid, $6
+    FROM unnest($2::text[], $3::integer[]) AS decision(user_id, priority)
+    RETURNING id::text, pool_id::text, user_id::text, priority, reason, updated_by::text, created_at, updated_at
+)
+SELECT id, pool_id, user_id, priority, reason, updated_by, created_at, updated_at
+FROM inserted
+ORDER BY priority ASC, user_id ASC
+`
+
+const insertRankingManualTiebreakerAuditLogQuery = `
+INSERT INTO audit_logs (
+    pool_id,
+    entity_type,
+    entity_id,
+    action,
+    actor_user_id,
+    reason,
+    metadata
+)
+VALUES ($1::uuid, 'ranking_manual_tiebreaker', $1::uuid, 'ranking_manual_tiebreakers_replaced', $2::uuid, $3, $4::jsonb)
+`
+
+const listRankingManualTiebreakerAuditLogsQuery = `
+SELECT
+    id::text,
+    pool_id::text,
+    actor_user_id::text,
+    reason,
+    metadata,
+    created_at
+FROM audit_logs
+WHERE pool_id = $1::uuid
+  AND entity_type = 'ranking_manual_tiebreaker'
+  AND action = 'ranking_manual_tiebreakers_replaced'
+ORDER BY created_at DESC, id DESC
 `
 
 const listPredictionSettingsOverridesQuery = `

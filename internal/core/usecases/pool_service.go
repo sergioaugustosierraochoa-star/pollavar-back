@@ -224,6 +224,71 @@ func (s PoolService) UpdatePoolRankingTiebreakers(ctx context.Context, input por
 	return s.pools.ReplaceRankingTiebreakers(ctx, pool.ID, tiebreakers)
 }
 
+func (s PoolService) ListPoolRankingManualTiebreakers(ctx context.Context, poolID string, userID string) ([]domain.RankingManualTiebreaker, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+	return s.pools.ListRankingManualTiebreakers(ctx, pool.ID)
+}
+
+func (s PoolService) UpdatePoolRankingManualTiebreakers(ctx context.Context, input ports.UpdateRankingManualTiebreakersInput) ([]domain.RankingManualTiebreaker, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	reason := strings.TrimSpace(input.Reason)
+	if poolID == "" || userID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+	if reason == "" {
+		return nil, domain.ErrInvalidInput
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !pool.CanManagePrizeRules() {
+		return nil, domain.ErrForbidden
+	}
+
+	current, err := s.pools.ListRankingManualTiebreakers(ctx, pool.ID)
+	if err != nil {
+		return nil, err
+	}
+	decisions, err := normalizeRankingManualTiebreakerInputs(pool, userID, reason, input.Decisions, s.now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	audit := domain.RankingManualTiebreakerAuditLog{
+		PoolID:   pool.ID,
+		ActorID:  userID,
+		Reason:   reason,
+		Previous: current,
+		Current:  decisions,
+	}
+	return s.pools.ReplaceRankingManualTiebreakers(ctx, pool.ID, decisions, audit)
+}
+
+func (s PoolService) ListPoolRankingManualTiebreakerAuditLogs(ctx context.Context, poolID string, userID string) ([]domain.RankingManualTiebreakerAuditLog, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+	return s.pools.ListRankingManualTiebreakerAuditLogs(ctx, pool.ID)
+}
+
 func (s PoolService) ListUserPools(ctx context.Context, userID string) ([]domain.Pool, error) {
 	normalizedUserID := strings.TrimSpace(userID)
 	if normalizedUserID == "" {
@@ -702,6 +767,42 @@ func defaultRankingTiebreakers(poolID string, configured []domain.RankingTiebrea
 		return result[i].Code < result[j].Code
 	})
 	return result
+}
+
+func normalizeRankingManualTiebreakerInputs(pool domain.Pool, updatedBy string, reason string, inputs []ports.RankingManualTiebreakerInput, now time.Time) ([]domain.RankingManualTiebreaker, error) {
+	if len(inputs) > len(pool.Participants) {
+		return nil, domain.ErrInvalidInput
+	}
+
+	participants := make(map[string]struct{}, len(pool.Participants))
+	for _, participant := range pool.Participants {
+		participants[participant.UserID] = struct{}{}
+	}
+
+	seen := make(map[string]struct{}, len(inputs))
+	decisions := make([]domain.RankingManualTiebreaker, 0, len(inputs))
+	for index, input := range inputs {
+		userID := strings.TrimSpace(input.UserID)
+		if userID == "" {
+			return nil, domain.ErrInvalidInput
+		}
+		if _, ok := participants[userID]; !ok {
+			return nil, domain.ErrInvalidInput
+		}
+		if _, ok := seen[userID]; ok {
+			return nil, domain.ErrInvalidInput
+		}
+		seen[userID] = struct{}{}
+		decisions = append(decisions, domain.RankingManualTiebreaker{
+			PoolID:    pool.ID,
+			UserID:    userID,
+			Priority:  index + 1,
+			Reason:    reason,
+			UpdatedBy: updatedBy,
+			UpdatedAt: now,
+		})
+	}
+	return decisions, nil
 }
 
 func defaultPrizeDescription(position int) string {

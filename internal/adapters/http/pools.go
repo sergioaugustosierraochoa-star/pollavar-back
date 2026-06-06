@@ -51,6 +51,15 @@ type updateRankingTiebreakersRequest struct {
 	Tiebreakers []rankingTiebreakerRequest `json:"tiebreakers"`
 }
 
+type rankingManualTiebreakerRequest struct {
+	UserID string `json:"user_id"`
+}
+
+type updateRankingManualTiebreakersRequest struct {
+	Reason    string                           `json:"reason"`
+	Decisions []rankingManualTiebreakerRequest `json:"decisions"`
+}
+
 type prizeRuleRequest struct {
 	Position    *int     `json:"position"`
 	Percentage  *float64 `json:"percentage"`
@@ -509,6 +518,68 @@ func (a *API) updateRankingTiebreakers(w http.ResponseWriter, req *http.Request)
 	})
 }
 
+func (a *API) listRankingManualTiebreakers(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	decisions, err := a.pools.ListPoolRankingManualTiebreakers(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapRankingManualTiebreakers(decisions),
+	})
+}
+
+func (a *API) updateRankingManualTiebreakers(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload updateRankingManualTiebreakersRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	decisions, err := a.pools.UpdatePoolRankingManualTiebreakers(req.Context(), ports.UpdateRankingManualTiebreakersInput{
+		PoolID:    req.PathValue("id"),
+		UserID:    user.ID,
+		Reason:    payload.Reason,
+		Decisions: mapRankingManualTiebreakerInputs(payload.Decisions),
+	})
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapRankingManualTiebreakers(decisions),
+	})
+}
+
+func (a *API) listRankingManualTiebreakerAuditLogs(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	logs, err := a.pools.ListPoolRankingManualTiebreakerAuditLogs(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapRankingManualTiebreakerAuditLogs(logs),
+	})
+}
+
 func mapRankingTiebreakerInputs(payload []rankingTiebreakerRequest) []ports.RankingTiebreakerInput {
 	tiebreakers := make([]ports.RankingTiebreakerInput, 0, len(payload))
 	for _, tiebreaker := range payload {
@@ -518,6 +589,16 @@ func mapRankingTiebreakerInputs(payload []rankingTiebreakerRequest) []ports.Rank
 		})
 	}
 	return tiebreakers
+}
+
+func mapRankingManualTiebreakerInputs(payload []rankingManualTiebreakerRequest) []ports.RankingManualTiebreakerInput {
+	decisions := make([]ports.RankingManualTiebreakerInput, 0, len(payload))
+	for _, decision := range payload {
+		decisions = append(decisions, ports.RankingManualTiebreakerInput{
+			UserID: decision.UserID,
+		})
+	}
+	return decisions
 }
 
 func mapScoringRuleInputs(payload []scoringRuleRequest) ([]ports.ScoringRuleInput, bool) {

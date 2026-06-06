@@ -972,6 +972,8 @@ type fakePoolQueryer struct {
 	queryRow     string
 	queryRowArgs []any
 	row          Row
+	beginErr     error
+	tx           *fakePoolTx
 }
 
 func (f *fakePoolQueryer) Query(_ context.Context, query string, args ...any) (Rows, error) {
@@ -987,6 +989,58 @@ func (f *fakePoolQueryer) QueryRow(_ context.Context, query string, args ...any)
 	f.queryRow = query
 	f.queryRowArgs = args
 	return f.row
+}
+
+func (f *fakePoolQueryer) Begin(context.Context) (PredictionTransaction, error) {
+	if f.beginErr != nil {
+		return nil, f.beginErr
+	}
+	if f.tx == nil {
+		f.tx = &fakePoolTx{rows: f.rows, queryErr: f.queryErr}
+	}
+	return f.tx, nil
+}
+
+type fakePoolTx struct {
+	query       string
+	queryArgs   []any
+	queryErr    error
+	rows        Rows
+	execQueries []string
+	execArgs    [][]any
+	execErr     error
+	committed   bool
+	rolledBack  bool
+	commitErr   error
+}
+
+func (f *fakePoolTx) Query(_ context.Context, query string, args ...any) (Rows, error) {
+	f.query = query
+	f.queryArgs = args
+	if f.queryErr != nil {
+		return nil, f.queryErr
+	}
+	return f.rows, nil
+}
+
+func (f *fakePoolTx) QueryRow(context.Context, string, ...any) Row {
+	return fakePoolRow{}
+}
+
+func (f *fakePoolTx) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	f.execQueries = append(f.execQueries, query)
+	f.execArgs = append(f.execArgs, args)
+	return pgconn.CommandTag{}, f.execErr
+}
+
+func (f *fakePoolTx) Commit(context.Context) error {
+	f.committed = true
+	return f.commitErr
+}
+
+func (f *fakePoolTx) Rollback(context.Context) error {
+	f.rolledBack = true
+	return nil
 }
 
 type fakePoolRows struct {
