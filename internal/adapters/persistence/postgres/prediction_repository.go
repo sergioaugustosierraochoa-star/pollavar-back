@@ -212,6 +212,10 @@ func scanOfficialStandings(rows Rows) ([]domain.OfficialStanding, error) {
 		var teamName sql.NullString
 		var teamShortName sql.NullString
 		var teamCountryCode sql.NullString
+		var teamLogoURL sql.NullString
+		var teamPrimaryColor sql.NullString
+		var teamSecondaryColor sql.NullString
+		var teamKind sql.NullString
 		var updatedBy sql.NullString
 		if err := rows.Scan(
 			&standing.PoolID,
@@ -222,6 +226,10 @@ func scanOfficialStandings(rows Rows) ([]domain.OfficialStanding, error) {
 			&teamName,
 			&teamShortName,
 			&teamCountryCode,
+			&teamLogoURL,
+			&teamPrimaryColor,
+			&teamSecondaryColor,
+			&teamKind,
 			&standing.Position,
 			&standing.Reason,
 			&updatedBy,
@@ -233,6 +241,10 @@ func scanOfficialStandings(rows Rows) ([]domain.OfficialStanding, error) {
 		standing.Team.Name = stringValue(teamName)
 		standing.Team.ShortName = stringValue(teamShortName)
 		standing.Team.CountryCode = stringValue(teamCountryCode)
+		standing.Team.LogoURL = stringValue(teamLogoURL)
+		standing.Team.PrimaryColor = stringValue(teamPrimaryColor)
+		standing.Team.SecondaryColor = stringValue(teamSecondaryColor)
+		standing.Team.Kind = stringValue(teamKind)
 		standing.UpdatedBy = stringValue(updatedBy)
 		standings = append(standings, standing)
 	}
@@ -1820,10 +1832,18 @@ func scanPredictionMatch(row Row) (domain.Match, error) {
 	var homeTeamName sql.NullString
 	var homeTeamShortName sql.NullString
 	var homeTeamCountryCode sql.NullString
+	var homeTeamLogoURL sql.NullString
+	var homeTeamPrimaryColor sql.NullString
+	var homeTeamSecondaryColor sql.NullString
+	var homeTeamKind sql.NullString
 	var awayTeamID sql.NullString
 	var awayTeamName sql.NullString
 	var awayTeamShortName sql.NullString
 	var awayTeamCountryCode sql.NullString
+	var awayTeamLogoURL sql.NullString
+	var awayTeamPrimaryColor sql.NullString
+	var awayTeamSecondaryColor sql.NullString
+	var awayTeamKind sql.NullString
 	var homeSlot sql.NullString
 	var awaySlot sql.NullString
 	var homeSlotType sql.NullString
@@ -1849,10 +1869,18 @@ func scanPredictionMatch(row Row) (domain.Match, error) {
 		&homeTeamName,
 		&homeTeamShortName,
 		&homeTeamCountryCode,
+		&homeTeamLogoURL,
+		&homeTeamPrimaryColor,
+		&homeTeamSecondaryColor,
+		&homeTeamKind,
 		&awayTeamID,
 		&awayTeamName,
 		&awayTeamShortName,
 		&awayTeamCountryCode,
+		&awayTeamLogoURL,
+		&awayTeamPrimaryColor,
+		&awayTeamSecondaryColor,
+		&awayTeamKind,
 		&homeSlot,
 		&awaySlot,
 		&homeSlotType,
@@ -1873,8 +1901,8 @@ func scanPredictionMatch(row Row) (domain.Match, error) {
 	match.GroupName = stringValue(groupName)
 	match.StageRoundSize = intValue(stageRoundSize)
 	match.MatchNumber = intValue(matchNumber)
-	match.HomeTeam = teamValue(homeTeamID, homeTeamName, homeTeamShortName, homeTeamCountryCode)
-	match.AwayTeam = teamValue(awayTeamID, awayTeamName, awayTeamShortName, awayTeamCountryCode)
+	match.HomeTeam = teamValue(homeTeamID, homeTeamName, homeTeamShortName, homeTeamCountryCode, homeTeamLogoURL, homeTeamPrimaryColor, homeTeamSecondaryColor, homeTeamKind)
+	match.AwayTeam = teamValue(awayTeamID, awayTeamName, awayTeamShortName, awayTeamCountryCode, awayTeamLogoURL, awayTeamPrimaryColor, awayTeamSecondaryColor, awayTeamKind)
 	match.HomeSlot = stringValue(homeSlot)
 	match.AwaySlot = stringValue(awaySlot)
 	match.HomeSlotConfig = slotValue(homeSlotType, homeSlotSourceID, homeSlotRank, homeSlot)
@@ -2302,10 +2330,18 @@ SELECT
     ht.name,
     ht.short_name,
     ht.country_code,
+    COALESCE(ht.logo_url, ''),
+    COALESCE(ht.primary_color, ''),
+    COALESCE(ht.secondary_color, ''),
+    COALESCE(ht.kind, ''),
     at.id::text,
     at.name,
     at.short_name,
     at.country_code,
+    COALESCE(at.logo_url, ''),
+    COALESCE(at.primary_color, ''),
+    COALESCE(at.secondary_color, ''),
+    COALESCE(at.kind, ''),
     m.home_slot,
     m.away_slot,
     m.home_slot_type,
@@ -2340,10 +2376,18 @@ SELECT
     ht.name,
     ht.short_name,
     ht.country_code,
+    COALESCE(ht.logo_url, ''),
+    COALESCE(ht.primary_color, ''),
+    COALESCE(ht.secondary_color, ''),
+    COALESCE(ht.kind, ''),
     at.id::text,
     at.name,
     at.short_name,
     at.country_code,
+    COALESCE(at.logo_url, ''),
+    COALESCE(at.primary_color, ''),
+    COALESCE(at.secondary_color, ''),
+    COALESCE(at.kind, ''),
     m.home_slot,
     m.away_slot,
     m.home_slot_type,
@@ -2525,6 +2569,10 @@ SELECT
     tm.name,
     tm.short_name,
     tm.country_code,
+    COALESCE(tm.logo_url, ''),
+    COALESCE(tm.primary_color, ''),
+    COALESCE(tm.secondary_color, ''),
+    COALESCE(tm.kind, ''),
     os.position,
     os.reason,
     os.updated_by::text,

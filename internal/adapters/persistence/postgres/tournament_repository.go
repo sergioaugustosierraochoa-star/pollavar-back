@@ -476,6 +476,10 @@ func scanTournaments(resultRows Rows) ([]domain.Tournament, error) {
 		var teamName sql.NullString
 		var teamShortName sql.NullString
 		var teamCountryCode sql.NullString
+		var teamLogoURL sql.NullString
+		var teamPrimaryColor sql.NullString
+		var teamSecondaryColor sql.NullString
+		var teamKind sql.NullString
 		var positionLabel sql.NullString
 
 		if err := resultRows.Scan(
@@ -500,6 +504,10 @@ func scanTournaments(resultRows Rows) ([]domain.Tournament, error) {
 			&teamName,
 			&teamShortName,
 			&teamCountryCode,
+			&teamLogoURL,
+			&teamPrimaryColor,
+			&teamSecondaryColor,
+			&teamKind,
 			&positionLabel,
 		); err != nil {
 			return nil, err
@@ -554,10 +562,14 @@ func scanTournaments(resultRows Rows) ([]domain.Tournament, error) {
 		tournaments[tournamentIndex].Groups[groupIndex].Teams = append(
 			tournaments[tournamentIndex].Groups[groupIndex].Teams,
 			domain.Team{
-				ID:          teamID.String,
-				Name:        stringValue(teamName),
-				ShortName:   stringValue(teamShortName),
-				CountryCode: stringValue(teamCountryCode),
+				ID:             teamID.String,
+				Name:           stringValue(teamName),
+				ShortName:      stringValue(teamShortName),
+				CountryCode:    stringValue(teamCountryCode),
+				LogoURL:        stringValue(teamLogoURL),
+				PrimaryColor:   stringValue(teamPrimaryColor),
+				SecondaryColor: stringValue(teamSecondaryColor),
+				Kind:           stringValue(teamKind),
 			},
 		)
 	}
@@ -617,10 +629,18 @@ func scanMatches(resultRows Rows) ([]domain.Match, error) {
 		var homeTeamName sql.NullString
 		var homeTeamShortName sql.NullString
 		var homeTeamCountryCode sql.NullString
+		var homeTeamLogoURL sql.NullString
+		var homeTeamPrimaryColor sql.NullString
+		var homeTeamSecondaryColor sql.NullString
+		var homeTeamKind sql.NullString
 		var awayTeamID sql.NullString
 		var awayTeamName sql.NullString
 		var awayTeamShortName sql.NullString
 		var awayTeamCountryCode sql.NullString
+		var awayTeamLogoURL sql.NullString
+		var awayTeamPrimaryColor sql.NullString
+		var awayTeamSecondaryColor sql.NullString
+		var awayTeamKind sql.NullString
 		var homeSlot sql.NullString
 		var awaySlot sql.NullString
 		var homeSlotType sql.NullString
@@ -647,10 +667,18 @@ func scanMatches(resultRows Rows) ([]domain.Match, error) {
 			&homeTeamName,
 			&homeTeamShortName,
 			&homeTeamCountryCode,
+			&homeTeamLogoURL,
+			&homeTeamPrimaryColor,
+			&homeTeamSecondaryColor,
+			&homeTeamKind,
 			&awayTeamID,
 			&awayTeamName,
 			&awayTeamShortName,
 			&awayTeamCountryCode,
+			&awayTeamLogoURL,
+			&awayTeamPrimaryColor,
+			&awayTeamSecondaryColor,
+			&awayTeamKind,
 			&homeSlot,
 			&awaySlot,
 			&homeSlotType,
@@ -676,8 +704,8 @@ func scanMatches(resultRows Rows) ([]domain.Match, error) {
 			GroupID:        stringValue(groupID),
 			GroupName:      stringValue(groupName),
 			MatchNumber:    intValue(matchNumber),
-			HomeTeam:       teamValue(homeTeamID, homeTeamName, homeTeamShortName, homeTeamCountryCode),
-			AwayTeam:       teamValue(awayTeamID, awayTeamName, awayTeamShortName, awayTeamCountryCode),
+			HomeTeam:       teamValue(homeTeamID, homeTeamName, homeTeamShortName, homeTeamCountryCode, homeTeamLogoURL, homeTeamPrimaryColor, homeTeamSecondaryColor, homeTeamKind),
+			AwayTeam:       teamValue(awayTeamID, awayTeamName, awayTeamShortName, awayTeamCountryCode, awayTeamLogoURL, awayTeamPrimaryColor, awayTeamSecondaryColor, awayTeamKind),
 			HomeSlot:       stringValue(homeSlot),
 			AwaySlot:       stringValue(awaySlot),
 			HomeSlotConfig: slotValue(homeSlotType, homeSlotSourceID, homeSlotRank, homeSlot),
@@ -811,16 +839,20 @@ func nullableTime(value time.Time) any {
 	return value.UTC()
 }
 
-func teamValue(id, name, shortName, countryCode sql.NullString) domain.Team {
+func teamValue(id, name, shortName, countryCode, logoURL, primaryColor, secondaryColor, kind sql.NullString) domain.Team {
 	if !id.Valid {
 		return domain.Team{}
 	}
 
 	return domain.Team{
-		ID:          id.String,
-		Name:        stringValue(name),
-		ShortName:   stringValue(shortName),
-		CountryCode: stringValue(countryCode),
+		ID:             id.String,
+		Name:           stringValue(name),
+		ShortName:      stringValue(shortName),
+		CountryCode:    stringValue(countryCode),
+		LogoURL:        stringValue(logoURL),
+		PrimaryColor:   stringValue(primaryColor),
+		SecondaryColor: stringValue(secondaryColor),
+		Kind:           stringValue(kind),
 	}
 }
 
@@ -847,6 +879,10 @@ SELECT
     tm.name,
     tm.short_name,
     tm.country_code,
+    COALESCE(tm.logo_url, ''),
+    COALESCE(tm.primary_color, ''),
+    COALESCE(tm.secondary_color, ''),
+    COALESCE(tm.kind, ''),
     gt.position_label
 FROM tournaments t
 LEFT JOIN tournament_groups g ON g.tournament_id = t.id
@@ -997,10 +1033,18 @@ SELECT
     ht.name,
     ht.short_name,
     ht.country_code,
+    COALESCE(ht.logo_url, ''),
+    COALESCE(ht.primary_color, ''),
+    COALESCE(ht.secondary_color, ''),
+    COALESCE(ht.kind, ''),
     at.id::text,
     at.name,
     at.short_name,
     at.country_code,
+    COALESCE(at.logo_url, ''),
+    COALESCE(at.primary_color, ''),
+    COALESCE(at.secondary_color, ''),
+    COALESCE(at.kind, ''),
     m.home_slot,
     m.away_slot,
     m.home_slot_type,

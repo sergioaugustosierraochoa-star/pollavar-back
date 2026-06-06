@@ -79,7 +79,13 @@ Este repositorio contiene migraciones SQL en `migrations/`. Ejecutalas con la he
 ./scripts/run-worldcup-2026-seed.sh
 ```
 
-4. Levantar API:
+4. Cargar seed de super administrador:
+
+```sh
+./scripts/run-superadmin-seed.sh
+```
+
+5. Levantar API:
 
 ```sh
 go run ./cmd/api
@@ -102,7 +108,20 @@ GET /api/v1/status
 
 El proyecto incluye seed de super administrador con cambio de contrasena obligatorio. Luego del primer login, el backend bloquea endpoints sensibles hasta que se cambie la contrasena.
 
-Revisa los scripts de seed en `scripts/` para conocer o ajustar credenciales locales antes de usarlas.
+Ejecutar seed:
+
+```sh
+./scripts/run-superadmin-seed.sh
+```
+
+Credenciales locales iniciales:
+
+```txt
+Usuario: superadmin
+Contrasena temporal: Superadmin123!
+```
+
+Puedes revisar o ajustar el SQL en `scripts/seed-superadmin.sql` antes de ejecutarlo.
 
 ## Scripts Y Comandos
 
@@ -134,6 +153,18 @@ Levantar PostgreSQL:
 
 ```sh
 docker compose up -d postgres
+```
+
+Seed de super admin:
+
+```sh
+./scripts/run-superadmin-seed.sh
+```
+
+Seed del Mundial 2026:
+
+```sh
+./scripts/run-worldcup-2026-seed.sh
 ```
 
 Detener PostgreSQL:

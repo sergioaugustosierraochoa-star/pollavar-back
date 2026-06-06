@@ -528,10 +528,12 @@ func (f *fakeRows) Scan(dest ...any) error {
 
 func row(values ...any) []any {
 	if len(values) == 15 {
-		expanded := make([]any, 0, 22)
+		expanded := make([]any, 0, 26)
 		expanded = append(expanded, values[:7]...)
 		expanded = append(expanded, "", "", "", "#0F766E", "#111827", "#F59E0B", []string{"points", "goal_difference", "goals_for"})
-		expanded = append(expanded, values[7:]...)
+		expanded = append(expanded, values[7:14]...)
+		expanded = append(expanded, "", "", "", "national_team")
+		expanded = append(expanded, values[14:]...)
 		return expanded
 	}
 
@@ -540,8 +542,12 @@ func row(values ...any) []any {
 
 func matchRow(values ...any) []any {
 	if len(values) == 22 {
-		expanded := make([]any, 0, 28)
-		expanded = append(expanded, values[:19]...)
+		expanded := make([]any, 0, 36)
+		expanded = append(expanded, values[:13]...)
+		expanded = append(expanded, "", "", "", "national_team")
+		expanded = append(expanded, values[13:17]...)
+		expanded = append(expanded, "", "", "", "national_team")
+		expanded = append(expanded, values[17:19]...)
 		expanded = append(expanded, nil, nil, nil, nil, nil, nil)
 		expanded = append(expanded, values[19:]...)
 		return expanded

@@ -33,10 +33,14 @@ type Group struct {
 }
 
 type Team struct {
-	ID          string
-	Name        string
-	ShortName   string
-	CountryCode string
+	ID             string
+	Name           string
+	ShortName      string
+	CountryCode    string
+	LogoURL        string
+	PrimaryColor   string
+	SecondaryColor string
+	Kind           string
 }
 
 type Match struct {

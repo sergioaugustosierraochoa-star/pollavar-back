@@ -17,7 +17,7 @@ import (
 func TestPredictionRepositoryGetMatchMapsMatch(t *testing.T) {
 	startsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
 	db := &fakePredictionQueryer{
-		row: predictionRow("match-id", "tournament-id", "stage-id", "Group Stage", "group", nil, "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "team-south-africa", "South Africa", "RSA", "ZAF", "MEX", "RSA", startsAt, "Mexico City Stadium", "scheduled"),
+		row: predictionRow("match-id", "tournament-id", "stage-id", "Group Stage", "group", nil, "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "", "", "", "national_team", "team-south-africa", "South Africa", "RSA", "ZAF", "", "", "", "national_team", "MEX", "RSA", nil, nil, nil, nil, nil, nil, startsAt, "Mexico City Stadium", "scheduled"),
 	}
 
 	match, err := NewPredictionRepository(db).GetMatch(context.Background(), "tournament-id", "match-id")
@@ -65,8 +65,8 @@ func TestPredictionRepositoryGetMatchErrors(t *testing.T) {
 func TestPredictionRepositoryListMatchesMapsRows(t *testing.T) {
 	startsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
 	rows := &fakePredictionRows{values: [][]any{
-		predictionValues("match-1", "tournament-id", "stage-id", "Group Stage", "group", nil, "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "team-south-africa", "South Africa", "RSA", "ZAF", "MEX", "RSA", startsAt, "Mexico City Stadium", "scheduled"),
-		predictionValues("match-2", "tournament-id", "stage-id", "Final", "knockout", int64(2), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "W1", "L2", "match_winner", "match-1", nil, "match_loser", "match-2", nil, nil, nil, "scheduled"),
+		predictionValues("match-1", "tournament-id", "stage-id", "Group Stage", "group", nil, "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "", "", "", "national_team", "team-south-africa", "South Africa", "RSA", "ZAF", "", "", "", "national_team", "MEX", "RSA", nil, nil, nil, nil, nil, nil, startsAt, "Mexico City Stadium", "scheduled"),
+		predictionValues("match-2", "tournament-id", "stage-id", "Final", "knockout", int64(2), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "W1", "L2", "match_winner", "match-1", nil, "match_loser", "match-2", nil, nil, nil, "scheduled"),
 	}}
 	db := &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: rows}}
 
@@ -106,7 +106,7 @@ func TestPredictionRepositoryListMatchesErrors(t *testing.T) {
 		{
 			name: "scan error",
 			db: &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: &fakePredictionRows{
-				values:  [][]any{predictionValues("match-1", "tournament-id", "stage-id", "Group Stage", "group", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled")},
+				values:  [][]any{predictionValues("match-1", "tournament-id", "stage-id", "Group Stage", "group", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled")},
 				scanErr: scanErr,
 			}}},
 			wantErr: scanErr,
@@ -114,7 +114,7 @@ func TestPredictionRepositoryListMatchesErrors(t *testing.T) {
 		{
 			name: "rows error",
 			db: &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: &fakePredictionRows{
-				values: [][]any{predictionValues("match-1", "tournament-id", "stage-id", "Group Stage", "group", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled")},
+				values: [][]any{predictionValues("match-1", "tournament-id", "stage-id", "Group Stage", "group", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled")},
 				err:    rowsErr,
 			}}},
 			wantErr: rowsErr,
@@ -1721,8 +1721,12 @@ func predictionValues(values ...any) []any {
 		expanded = append(expanded, values[14:]...)
 		return expanded
 	case 22:
-		expanded := make([]any, 0, 28)
-		expanded = append(expanded, values[:19]...)
+		expanded := make([]any, 0, 36)
+		expanded = append(expanded, values[:13]...)
+		expanded = append(expanded, "", "", "", "national_team")
+		expanded = append(expanded, values[13:17]...)
+		expanded = append(expanded, "", "", "", "national_team")
+		expanded = append(expanded, values[17:19]...)
 		expanded = append(expanded, nil, nil, nil, nil, nil, nil)
 		expanded = append(expanded, values[19:]...)
 		return expanded
