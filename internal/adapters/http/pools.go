@@ -184,6 +184,31 @@ func (a *API) listPayments(w http.ResponseWriter, req *http.Request) {
 	})
 }
 
+func (a *API) downloadPaymentsCSV(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	collection, err := a.pools.ListPoolPayments(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	payload, err := encodePaymentsCSV(collection)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", paymentsCSVDisposition(collection))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
+}
+
 func (a *API) upsertPayment(w http.ResponseWriter, req *http.Request) {
 	user, ok := a.authenticatedUser(w, req)
 	if !ok {

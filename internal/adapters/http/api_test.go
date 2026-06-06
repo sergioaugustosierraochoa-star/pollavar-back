@@ -803,6 +803,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"ABC123"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/payments", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertPaymentsCSVStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/payments.csv", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/participant-id", `{"amount_cents":5000000,"currency":"COP","payment_method":"bank_transfer","reference":"TRX-123","status":"confirmed"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/prize-rules", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/prize-rules", `{"rules":[{"position":1,"percentage":70,"description":"Primero"},{"position":2,"percentage":30,"description":"Segundo"}]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -1612,6 +1613,7 @@ func TestAPIErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"ABC123"}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/payments", "", nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/payments.csv", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/user-id", `{"amount_cents":5000000}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/prize-rules", "", nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/prize-rules", `{"rules":[{"position":1,"percentage":100}]}`, nil, http.StatusUnauthorized)
@@ -1740,6 +1742,7 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", "{", headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools/join", `{"invite_code":"missing"}`, headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/payments", "", headers, http.StatusNotFound)
+	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/payments.csv", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/user-id", "{", headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/user-id", `{"status":"confirmed"}`, headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/missing-user", `{"amount_cents":5000000}`, headers, http.StatusNotFound)
@@ -1979,6 +1982,34 @@ func assertCSVStatus(t *testing.T, handler http.Handler, method string, path str
 	}
 	body := recorder.Body.String()
 	if !strings.Contains(body, "snapshot_id,pool_id,match_id") || !strings.Contains(body, "user-id,Admin,true,2,1") || !strings.Contains(body, "missing-user-id,Missing,false") {
+		t.Fatalf("%s %s unexpected csv body: %s", method, path, body)
+	}
+}
+
+func assertPaymentsCSVStatus(t *testing.T, handler http.Handler, method string, path string, headers map[string]string, status int) {
+	t.Helper()
+
+	request := httptest.NewRequest(method, path, nil)
+	for key, value := range headers {
+		request.Header.Set(key, value)
+	}
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != status {
+		t.Fatalf("%s %s status = %d, want %d, body=%s", method, path, recorder.Code, status, recorder.Body.String())
+	}
+	if recorder.Header().Get("Content-Type") != "text/csv; charset=utf-8" {
+		t.Fatalf("%s %s content-type = %q", method, path, recorder.Header().Get("Content-Type"))
+	}
+	if recorder.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("%s %s missing nosniff header", method, path)
+	}
+	if !strings.Contains(recorder.Header().Get("Content-Disposition"), "payments-pool-id.csv") {
+		t.Fatalf("%s %s disposition = %q", method, path, recorder.Header().Get("Content-Disposition"))
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, "pool_id,user_id,amount_cents") || !strings.Contains(body, "pool-id,participant-id,5000000") {
 		t.Fatalf("%s %s unexpected csv body: %s", method, path, body)
 	}
 }
