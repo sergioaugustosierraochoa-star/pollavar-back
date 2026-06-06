@@ -183,6 +183,41 @@ func TestGenerateWinnerAdvancementRulesNormalizesTextFields(t *testing.T) {
 	}
 }
 
+func TestGenerateWinnerAdvancementRulesUsesByeRuleForDirectPass(t *testing.T) {
+	rules, err := GenerateWinnerAdvancementRules(WinnerAdvancementConfig{
+		TournamentID: "tournament-1",
+		FromStageID:  "playoff",
+		ToStageID:    "quarterfinal",
+		RuleIDPrefix: "playoff-advance",
+		SourceMatches: []Match{
+			{
+				ID:             "playoff-1",
+				MatchNumber:    1,
+				HomeSlotConfig: MatchSlot{Type: MatchSlotRankingTopN, Rank: 1, Label: "Seed #1"},
+				AwaySlotConfig: MatchSlot{Type: MatchSlotBye, Rank: 1, Label: "BYE"},
+			},
+			{
+				ID:             "playoff-2",
+				MatchNumber:    2,
+				HomeSlotConfig: MatchSlot{Type: MatchSlotRankingTopN, Rank: 2, Label: "Seed #2"},
+				AwaySlotConfig: MatchSlot{Type: MatchSlotRankingTopN, Rank: 3, Label: "Seed #3"},
+			},
+		},
+		TargetMatches: []Match{{ID: "quarterfinal-1", MatchNumber: 3}},
+		PriorityStart: 1,
+	})
+
+	if err != nil {
+		t.Fatalf("GenerateWinnerAdvancementRules returned error: %v", err)
+	}
+	if rules[0].RuleType != AdvancementRuleBye || rules[0].Label != "Pase directo partido 1" {
+		t.Fatalf("first rule should advance bye directly: %#v", rules[0])
+	}
+	if rules[1].RuleType != AdvancementRuleMatchWinner {
+		t.Fatalf("second rule should remain winner based: %#v", rules[1])
+	}
+}
+
 func TestGenerateRankingTopNAdvancementRulesUsesRankingSlots(t *testing.T) {
 	rules, err := GenerateRankingTopNAdvancementRules(RankingTopNAdvancementConfig{
 		TournamentID:  "tournament-1",

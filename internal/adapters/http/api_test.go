@@ -1230,11 +1230,14 @@ func TestAPIGenerateKnockoutBracket(t *testing.T) {
 			if len(input.Slots) != 2 || input.Slots[0].Type != domain.MatchSlotRankingTopN || input.Slots[0].Label != "Seed #1" {
 				t.Fatalf("unexpected slot input: %#v", input.Slots)
 			}
+			if len(input.SourceMatches) != 2 || input.SourceMatches[0].AwaySlotConfig.Type != domain.MatchSlotBye {
+				t.Fatalf("unexpected source match slot input: %#v", input.SourceMatches)
+			}
 			return testGeneratedBracket(), nil
 		},
 	}, poolUseCaseStub{}, predictionUseCaseStub{})
 
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/tournaments/tournament-id/brackets/generate", strings.NewReader(`{"stage_id":"round-2","stage_name":"Round 2","match_id_prefix":"round-2-match","match_number_start":3,"slots":[{"type":"ranking_top_n","source_id":"league-top","rank":1,"label":"Seed #1"},{"type":"ranking_top_n","source_id":"league-top","rank":2,"label":"Seed #2"}],"from_stage_id":"round-1","from_stage_name":"Round 1","rule_id_prefix":"round-1-winner","rule_priority_start":7,"source_matches":[{"id":"source-1","match_number":1},{"id":"source-2","match_number":2}]}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/tournaments/tournament-id/brackets/generate", strings.NewReader(`{"stage_id":"round-2","stage_name":"Round 2","match_id_prefix":"round-2-match","match_number_start":3,"slots":[{"type":"ranking_top_n","source_id":"league-top","rank":1,"label":"Seed #1"},{"type":"ranking_top_n","source_id":"league-top","rank":2,"label":"Seed #2"}],"from_stage_id":"round-1","from_stage_name":"Round 1","rule_id_prefix":"round-1-winner","rule_priority_start":7,"source_matches":[{"id":"source-1","match_number":1,"home_slot_config":{"type":"ranking_top_n","source_id":"league-top","rank":1,"label":"Seed #1"},"away_slot_config":{"type":"bye","source_id":"bye-1","rank":1,"label":"BYE"}},{"id":"source-2","match_number":2}]}`))
 	request.Header.Set("Authorization", "Bearer token")
 	recorder := httptest.NewRecorder()
 

@@ -2709,7 +2709,7 @@ components:
           example: 10
         source_matches:
           type: array
-          description: Partidos fuente cuyos ganadores se enlazan a los partidos generados.
+          description: Partidos fuente cuyos ganadores o pases directos se enlazan a los partidos generados.
           items:
             $ref: "#/components/schemas/SourceMatch"
     SourceMatch:
@@ -2727,6 +2727,10 @@ components:
           format: int32
           minimum: 1
           example: 57
+        home_slot_config:
+          $ref: "#/components/schemas/MatchSlot"
+        away_slot_config:
+          $ref: "#/components/schemas/MatchSlot"
     GeneratedBracketEnvelope:
       type: object
       additionalProperties: false

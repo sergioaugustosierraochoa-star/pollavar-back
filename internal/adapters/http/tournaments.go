@@ -30,8 +30,10 @@ type matchSlotRequest struct {
 }
 
 type sourceMatchRequest struct {
-	ID          string `json:"id"`
-	MatchNumber int    `json:"match_number"`
+	ID             string           `json:"id"`
+	MatchNumber    int              `json:"match_number"`
+	HomeSlotConfig matchSlotRequest `json:"home_slot_config"`
+	AwaySlotConfig matchSlotRequest `json:"away_slot_config"`
 }
 
 type generatedBracketResponse struct {
@@ -86,12 +88,7 @@ func canManageTournaments(user domain.User) bool {
 func mapMatchSlotRequests(slots []matchSlotRequest) []domain.MatchSlot {
 	mapped := make([]domain.MatchSlot, 0, len(slots))
 	for _, slot := range slots {
-		mapped = append(mapped, domain.MatchSlot{
-			Type:     slot.Type,
-			SourceID: slot.SourceID,
-			Rank:     slot.Rank,
-			Label:    slot.Label,
-		})
+		mapped = append(mapped, mapMatchSlotRequest(slot))
 	}
 
 	return mapped
@@ -101,12 +98,23 @@ func mapSourceMatchRequests(matches []sourceMatchRequest) []domain.Match {
 	mapped := make([]domain.Match, 0, len(matches))
 	for _, match := range matches {
 		mapped = append(mapped, domain.Match{
-			ID:          match.ID,
-			MatchNumber: match.MatchNumber,
+			ID:             match.ID,
+			MatchNumber:    match.MatchNumber,
+			HomeSlotConfig: mapMatchSlotRequest(match.HomeSlotConfig),
+			AwaySlotConfig: mapMatchSlotRequest(match.AwaySlotConfig),
 		})
 	}
 
 	return mapped
+}
+
+func mapMatchSlotRequest(slot matchSlotRequest) domain.MatchSlot {
+	return domain.MatchSlot{
+		Type:     slot.Type,
+		SourceID: slot.SourceID,
+		Rank:     slot.Rank,
+		Label:    slot.Label,
+	}
 }
 
 func mapGeneratedBracket(bracket ports.GeneratedBracket) generatedBracketResponse {

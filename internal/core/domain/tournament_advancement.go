@@ -12,6 +12,7 @@ const (
 	MatchSlotGroupPosition       = "group_position"
 	MatchSlotBestGroupRank       = "best_group_rank"
 	MatchSlotRankingTopN         = "ranking_top_n"
+	MatchSlotBye                 = "bye"
 	MatchResultStatusFinal       = "final"
 )
 

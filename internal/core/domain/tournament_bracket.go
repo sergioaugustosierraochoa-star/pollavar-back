@@ -89,6 +89,12 @@ func GenerateWinnerAdvancementRules(config WinnerAdvancementConfig) ([]Advanceme
 		if index%2 == 1 {
 			targetSlot = "away"
 		}
+		ruleType := AdvancementRuleMatchWinner
+		ruleLabel := fmt.Sprintf("Ganador partido %d", sourceMatch.MatchNumber)
+		if sourceMatchHasBye(sourceMatch) {
+			ruleType = AdvancementRuleBye
+			ruleLabel = fmt.Sprintf("Pase directo partido %d", sourceMatch.MatchNumber)
+		}
 		rules = append(rules, AdvancementRule{
 			ID:                fmt.Sprintf("%s-%d", config.RuleIDPrefix, index+1),
 			TournamentID:      config.TournamentID,
@@ -96,18 +102,24 @@ func GenerateWinnerAdvancementRules(config WinnerAdvancementConfig) ([]Advanceme
 			FromStageName:     config.FromStageName,
 			ToStageID:         config.ToStageID,
 			ToStageName:       config.ToStageName,
-			RuleType:          AdvancementRuleMatchWinner,
+			RuleType:          ruleType,
 			SourceMatchID:     sourceMatch.ID,
 			SourceMatchNumber: sourceMatch.MatchNumber,
 			TargetMatchID:     targetMatch.ID,
 			TargetMatchNumber: targetMatch.MatchNumber,
 			TargetSlot:        targetSlot,
 			Priority:          config.PriorityStart + index,
-			Label:             fmt.Sprintf("Ganador partido %d", sourceMatch.MatchNumber),
+			Label:             ruleLabel,
 		})
 	}
 
 	return rules, nil
+}
+
+func sourceMatchHasBye(match Match) bool {
+	homeBye := match.HomeSlotConfig.Type == MatchSlotBye
+	awayBye := match.AwaySlotConfig.Type == MatchSlotBye
+	return homeBye != awayBye
 }
 
 func GenerateRankingTopNAdvancementRules(config RankingTopNAdvancementConfig) ([]AdvancementRule, error) {
