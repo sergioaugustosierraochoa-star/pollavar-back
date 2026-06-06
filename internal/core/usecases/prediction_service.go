@@ -1501,8 +1501,23 @@ func scoreMatchPredictions(pool domain.Pool, predictions []domain.Prediction, re
 			exactMatch = true
 		}
 
+		differenceMatch := false
+		differenceRule, differenceRuleExists := rulesByCode[domain.ScoringRuleScoreDifference]
+		if differenceRuleExists && differenceRule.Enabled && !exactMatch && predictionHasScore(prediction) && predictionScoreDifference(prediction) == matchResultScoreDifference(result) {
+			events = append(events, domain.PointEvent{
+				PoolID:       pool.ID,
+				UserID:       prediction.UserID,
+				PredictionID: prediction.ID,
+				RuleCode:     differenceRule.Code,
+				Points:       differenceRule.Points,
+				Explanation:  "Diferencia correcta",
+				CreatedAt:    createdAt,
+			})
+			differenceMatch = true
+		}
+
 		resultRule, resultRuleExists := rulesByCode[domain.ScoringRuleMatchResult]
-		if resultRuleExists && resultRule.Enabled && !(exactMatch && scoringMode == domain.MatchResultScoringModeExclusive) && predictionOutcome(prediction) == resultOutcome {
+		if resultRuleExists && resultRule.Enabled && !((exactMatch || differenceMatch) && scoringMode == domain.MatchResultScoringModeExclusive) && predictionOutcome(prediction) == resultOutcome {
 			events = append(events, domain.PointEvent{
 				PoolID:       pool.ID,
 				UserID:       prediction.UserID,
@@ -1528,6 +1543,14 @@ func scoreMatchPredictions(pool domain.Pool, predictions []domain.Prediction, re
 	}
 
 	return events
+}
+
+func predictionScoreDifference(prediction domain.Prediction) int {
+	return prediction.HomeScore - prediction.AwayScore
+}
+
+func matchResultScoreDifference(result domain.MatchResult) int {
+	return result.HomeScore - result.AwayScore
 }
 
 func buildMatchUnderdogBonus(poolID string, matchID string, input ports.SaveMatchUnderdogBonusInput, now time.Time) (domain.MatchUnderdogBonus, error) {

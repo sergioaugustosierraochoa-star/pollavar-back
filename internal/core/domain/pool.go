@@ -10,6 +10,7 @@ const (
 
 const (
 	ScoringRuleExactScore         = "exact_score"
+	ScoringRuleScoreDifference    = "score_difference"
 	ScoringRuleMatchResult        = "match_result"
 	ScoringRuleGroupPositionExact = "group_position_exact"
 	ScoringRuleUnderdogBonus      = "underdog_bonus"
@@ -195,6 +196,7 @@ type EffectiveMatchPredictionSettings struct {
 func DefaultScoringRules() []ScoringRule {
 	return []ScoringRule{
 		{Code: ScoringRuleExactScore, Points: 5, Enabled: true},
+		{Code: ScoringRuleScoreDifference, Points: 2, Enabled: true},
 		{Code: ScoringRuleMatchResult, Points: 3, Enabled: true},
 		{Code: ScoringRuleGroupPositionExact, Points: 2, Enabled: true},
 		{Code: ScoringRuleUnderdogBonus, Points: 2, Enabled: false},

@@ -83,15 +83,15 @@ func TestPoolRepositoryCreateMapsPool(t *testing.T) {
 		t.Fatalf("Create args = %#v", db.queryRowArgs)
 	}
 	codes, ok := db.queryRowArgs[25].([]string)
-	if !ok || len(codes) != 4 || codes[0] != domain.ScoringRuleExactScore || codes[1] != domain.ScoringRuleMatchResult || codes[2] != domain.ScoringRuleGroupPositionExact || codes[3] != domain.ScoringRuleUnderdogBonus {
+	if !ok || len(codes) != 5 || codes[0] != domain.ScoringRuleExactScore || codes[1] != domain.ScoringRuleScoreDifference || codes[2] != domain.ScoringRuleMatchResult || codes[3] != domain.ScoringRuleGroupPositionExact || codes[4] != domain.ScoringRuleUnderdogBonus {
 		t.Fatalf("Create scoring rule codes = %#v", db.queryRowArgs[25])
 	}
 	points, ok := db.queryRowArgs[26].([]int)
-	if !ok || len(points) != 4 || points[0] != 5 || points[1] != 3 || points[2] != 2 || points[3] != 2 {
+	if !ok || len(points) != 5 || points[0] != 5 || points[1] != 2 || points[2] != 3 || points[3] != 2 || points[4] != 2 {
 		t.Fatalf("Create scoring rule points = %#v", db.queryRowArgs[26])
 	}
 	enabled, ok := db.queryRowArgs[27].([]bool)
-	if !ok || len(enabled) != 4 || !enabled[0] || !enabled[1] || !enabled[2] || enabled[3] {
+	if !ok || len(enabled) != 5 || !enabled[0] || !enabled[1] || !enabled[2] || !enabled[3] || enabled[4] {
 		t.Fatalf("Create scoring rule enabled flags = %#v", db.queryRowArgs[27])
 	}
 	if !strings.Contains(db.queryRow, "INSERT INTO scoring_rules") {
@@ -102,6 +102,7 @@ func TestPoolRepositoryCreateMapsPool(t *testing.T) {
 func TestPoolRepositoryListScoringRulesMapsRules(t *testing.T) {
 	db := &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{
 		poolValues(domain.ScoringRuleExactScore, 5, true),
+		poolValues(domain.ScoringRuleScoreDifference, 2, true),
 		poolValues(domain.ScoringRuleMatchResult, 3, false),
 		poolValues(domain.ScoringRuleGroupPositionExact, 2, true),
 	}}}
@@ -111,16 +112,19 @@ func TestPoolRepositoryListScoringRulesMapsRules(t *testing.T) {
 		t.Fatalf("ListScoringRules returned error: %v", err)
 	}
 
-	if len(rules) != 3 ||
+	if len(rules) != 4 ||
 		rules[0].Code != domain.ScoringRuleExactScore ||
 		rules[0].Points != 5 ||
 		!rules[0].Enabled ||
-		rules[1].Code != domain.ScoringRuleMatchResult ||
-		rules[1].Points != 3 ||
-		rules[1].Enabled ||
-		rules[2].Code != domain.ScoringRuleGroupPositionExact ||
-		rules[2].Points != 2 ||
-		!rules[2].Enabled {
+		rules[1].Code != domain.ScoringRuleScoreDifference ||
+		rules[1].Points != 2 ||
+		!rules[1].Enabled ||
+		rules[2].Code != domain.ScoringRuleMatchResult ||
+		rules[2].Points != 3 ||
+		rules[2].Enabled ||
+		rules[3].Code != domain.ScoringRuleGroupPositionExact ||
+		rules[3].Points != 2 ||
+		!rules[3].Enabled {
 		t.Fatalf("ListScoringRules returned unexpected rules: %#v", rules)
 	}
 	if !strings.Contains(db.query, "FROM scoring_rules") {
@@ -134,12 +138,14 @@ func TestPoolRepositoryListScoringRulesMapsRules(t *testing.T) {
 func TestPoolRepositoryReplaceScoringRulesMapsRules(t *testing.T) {
 	db := &fakePoolQueryer{rows: &fakePoolRows{values: [][]any{
 		poolValues(domain.ScoringRuleExactScore, 7, true),
+		poolValues(domain.ScoringRuleScoreDifference, 3, true),
 		poolValues(domain.ScoringRuleMatchResult, 2, false),
 		poolValues(domain.ScoringRuleGroupPositionExact, 4, true),
 	}}}
 
 	rules, err := NewPoolRepository(db).ReplaceScoringRules(context.Background(), " pool-id ", []domain.ScoringRule{
 		{Code: domain.ScoringRuleExactScore, Points: 7, Enabled: true},
+		{Code: domain.ScoringRuleScoreDifference, Points: 3, Enabled: true},
 		{Code: domain.ScoringRuleMatchResult, Points: 2, Enabled: false},
 		{Code: domain.ScoringRuleGroupPositionExact, Points: 4, Enabled: true},
 	})
@@ -147,16 +153,19 @@ func TestPoolRepositoryReplaceScoringRulesMapsRules(t *testing.T) {
 		t.Fatalf("ReplaceScoringRules returned error: %v", err)
 	}
 
-	if len(rules) != 3 ||
+	if len(rules) != 4 ||
 		rules[0].Code != domain.ScoringRuleExactScore ||
 		rules[0].Points != 7 ||
 		!rules[0].Enabled ||
-		rules[1].Code != domain.ScoringRuleMatchResult ||
-		rules[1].Points != 2 ||
-		rules[1].Enabled ||
-		rules[2].Code != domain.ScoringRuleGroupPositionExact ||
-		rules[2].Points != 4 ||
-		!rules[2].Enabled {
+		rules[1].Code != domain.ScoringRuleScoreDifference ||
+		rules[1].Points != 3 ||
+		!rules[1].Enabled ||
+		rules[2].Code != domain.ScoringRuleMatchResult ||
+		rules[2].Points != 2 ||
+		rules[2].Enabled ||
+		rules[3].Code != domain.ScoringRuleGroupPositionExact ||
+		rules[3].Points != 4 ||
+		!rules[3].Enabled {
 		t.Fatalf("ReplaceScoringRules returned unexpected rules: %#v", rules)
 	}
 	if !strings.Contains(db.query, "INSERT INTO scoring_rules") || !strings.Contains(db.query, "ON CONFLICT (pool_id, code) DO UPDATE") {
@@ -166,15 +175,15 @@ func TestPoolRepositoryReplaceScoringRulesMapsRules(t *testing.T) {
 		t.Fatalf("ReplaceScoringRules args = %#v", db.queryArgs)
 	}
 	codes, ok := db.queryArgs[1].([]string)
-	if !ok || len(codes) != 3 || codes[0] != domain.ScoringRuleExactScore || codes[1] != domain.ScoringRuleMatchResult || codes[2] != domain.ScoringRuleGroupPositionExact {
+	if !ok || len(codes) != 4 || codes[0] != domain.ScoringRuleExactScore || codes[1] != domain.ScoringRuleScoreDifference || codes[2] != domain.ScoringRuleMatchResult || codes[3] != domain.ScoringRuleGroupPositionExact {
 		t.Fatalf("ReplaceScoringRules codes = %#v", db.queryArgs[1])
 	}
 	points, ok := db.queryArgs[2].([]int)
-	if !ok || len(points) != 3 || points[0] != 7 || points[1] != 2 || points[2] != 4 {
+	if !ok || len(points) != 4 || points[0] != 7 || points[1] != 3 || points[2] != 2 || points[3] != 4 {
 		t.Fatalf("ReplaceScoringRules points = %#v", db.queryArgs[2])
 	}
 	enabled, ok := db.queryArgs[3].([]bool)
-	if !ok || len(enabled) != 3 || !enabled[0] || enabled[1] || !enabled[2] {
+	if !ok || len(enabled) != 4 || !enabled[0] || !enabled[1] || enabled[2] || !enabled[3] {
 		t.Fatalf("ReplaceScoringRules enabled flags = %#v", db.queryArgs[3])
 	}
 }

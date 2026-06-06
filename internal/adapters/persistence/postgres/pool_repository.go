@@ -859,8 +859,9 @@ FROM scoring_rules
 WHERE pool_id = $1
 ORDER BY CASE code
     WHEN 'exact_score' THEN 1
-    WHEN 'match_result' THEN 2
-    WHEN 'group_position_exact' THEN 3
+    WHEN 'score_difference' THEN 2
+    WHEN 'match_result' THEN 3
+    WHEN 'group_position_exact' THEN 4
     ELSE 99
 END, code
 `
@@ -884,8 +885,9 @@ SELECT code, points, enabled
 FROM inserted
 ORDER BY CASE code
     WHEN 'exact_score' THEN 1
-    WHEN 'match_result' THEN 2
-    WHEN 'group_position_exact' THEN 3
+    WHEN 'score_difference' THEN 2
+    WHEN 'match_result' THEN 3
+    WHEN 'group_position_exact' THEN 4
     ELSE 99
 END, code
 `

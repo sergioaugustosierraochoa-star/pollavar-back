@@ -169,19 +169,22 @@ func TestPoolServiceCreatePool(t *testing.T) {
 	if createdPool.Theme.LogoURL != "https://cdn.example.com/logo.png" || createdPool.Theme.BannerURL != "/assets/banner.png" {
 		t.Fatalf("CreatePool assigned unexpected theme assets: %#v", createdPool.Theme)
 	}
-	if len(createdPool.ScoringRules) != 4 ||
+	if len(createdPool.ScoringRules) != 5 ||
 		createdPool.ScoringRules[0].Code != domain.ScoringRuleExactScore ||
 		createdPool.ScoringRules[0].Points != 5 ||
 		!createdPool.ScoringRules[0].Enabled ||
-		createdPool.ScoringRules[1].Code != domain.ScoringRuleMatchResult ||
-		createdPool.ScoringRules[1].Points != 3 ||
+		createdPool.ScoringRules[1].Code != domain.ScoringRuleScoreDifference ||
+		createdPool.ScoringRules[1].Points != 2 ||
 		!createdPool.ScoringRules[1].Enabled ||
-		createdPool.ScoringRules[2].Code != domain.ScoringRuleGroupPositionExact ||
-		createdPool.ScoringRules[2].Points != 2 ||
+		createdPool.ScoringRules[2].Code != domain.ScoringRuleMatchResult ||
+		createdPool.ScoringRules[2].Points != 3 ||
 		!createdPool.ScoringRules[2].Enabled ||
-		createdPool.ScoringRules[3].Code != domain.ScoringRuleUnderdogBonus ||
+		createdPool.ScoringRules[3].Code != domain.ScoringRuleGroupPositionExact ||
 		createdPool.ScoringRules[3].Points != 2 ||
-		createdPool.ScoringRules[3].Enabled {
+		!createdPool.ScoringRules[3].Enabled ||
+		createdPool.ScoringRules[4].Code != domain.ScoringRuleUnderdogBonus ||
+		createdPool.ScoringRules[4].Points != 2 ||
+		createdPool.ScoringRules[4].Enabled {
 		t.Fatalf("CreatePool assigned unexpected scoring rules: %#v", createdPool.ScoringRules)
 	}
 	if !createdPool.Theme.CreatedAt.Equal(now) || !createdPool.Theme.UpdatedAt.Equal(now) {
@@ -708,19 +711,22 @@ func TestPoolServiceListPoolScoringRules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListPoolScoringRules returned error: %v", err)
 	}
-	if len(rules) != 4 ||
+	if len(rules) != 5 ||
 		rules[0].Code != domain.ScoringRuleExactScore ||
 		rules[0].Points != 7 ||
 		rules[0].Enabled ||
-		rules[1].Code != domain.ScoringRuleMatchResult ||
-		rules[1].Points != 3 ||
+		rules[1].Code != domain.ScoringRuleScoreDifference ||
+		rules[1].Points != 2 ||
 		!rules[1].Enabled ||
-		rules[2].Code != domain.ScoringRuleGroupPositionExact ||
-		rules[2].Points != 2 ||
+		rules[2].Code != domain.ScoringRuleMatchResult ||
+		rules[2].Points != 3 ||
 		!rules[2].Enabled ||
-		rules[3].Code != domain.ScoringRuleUnderdogBonus ||
+		rules[3].Code != domain.ScoringRuleGroupPositionExact ||
 		rules[3].Points != 2 ||
-		rules[3].Enabled {
+		!rules[3].Enabled ||
+		rules[4].Code != domain.ScoringRuleUnderdogBonus ||
+		rules[4].Points != 2 ||
+		rules[4].Enabled {
 		t.Fatalf("ListPoolScoringRules returned unexpected rules: %#v", rules)
 	}
 }
@@ -739,7 +745,7 @@ func TestPoolServiceListPoolScoringRulesDefaultsWhenEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListPoolScoringRules returned error: %v", err)
 	}
-	if len(rules) != 4 || rules[0].Points != 5 || rules[1].Points != 3 || rules[2].Points != 2 || rules[3].Code != domain.ScoringRuleUnderdogBonus || rules[3].Enabled {
+	if len(rules) != 5 || rules[0].Points != 5 || rules[1].Code != domain.ScoringRuleScoreDifference || rules[1].Points != 2 || rules[2].Points != 3 || rules[4].Code != domain.ScoringRuleUnderdogBonus || rules[4].Enabled {
 		t.Fatalf("ListPoolScoringRules defaults = %#v", rules)
 	}
 }
@@ -794,19 +800,22 @@ func TestPoolServiceUpdatePoolScoringRules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpdatePoolScoringRules returned error: %v", err)
 	}
-	if len(rules) != 4 || len(replacedRules) != 4 {
+	if len(rules) != 5 || len(replacedRules) != 5 {
 		t.Fatalf("UpdatePoolScoringRules returned unexpected rules: %#v replaced=%#v", rules, replacedRules)
 	}
 	if rules[0].Code != domain.ScoringRuleExactScore || rules[0].Points != 7 || rules[0].Enabled {
 		t.Fatalf("UpdatePoolScoringRules did not apply custom exact score: %#v", rules)
 	}
-	if rules[1].Code != domain.ScoringRuleMatchResult || rules[1].Points != 3 || !rules[1].Enabled {
+	if rules[1].Code != domain.ScoringRuleScoreDifference || rules[1].Points != 2 || !rules[1].Enabled {
+		t.Fatalf("UpdatePoolScoringRules did not preserve default score difference: %#v", rules)
+	}
+	if rules[2].Code != domain.ScoringRuleMatchResult || rules[2].Points != 3 || !rules[2].Enabled {
 		t.Fatalf("UpdatePoolScoringRules did not preserve default match result: %#v", rules)
 	}
-	if rules[2].Code != domain.ScoringRuleGroupPositionExact || rules[2].Points != 2 || !rules[2].Enabled {
+	if rules[3].Code != domain.ScoringRuleGroupPositionExact || rules[3].Points != 2 || !rules[3].Enabled {
 		t.Fatalf("UpdatePoolScoringRules did not preserve default group position: %#v", rules)
 	}
-	if rules[3].Code != domain.ScoringRuleUnderdogBonus || rules[3].Points != 2 || rules[3].Enabled {
+	if rules[4].Code != domain.ScoringRuleUnderdogBonus || rules[4].Points != 2 || rules[4].Enabled {
 		t.Fatalf("UpdatePoolScoringRules did not preserve disabled underdog bonus: %#v", rules)
 	}
 }

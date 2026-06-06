@@ -1954,6 +1954,7 @@ func TestPredictionServiceSaveMatchResultCalculatesPointEvents(t *testing.T) {
 				CurrentUserRole: domain.PoolParticipantRoleAdmin,
 				Participants: []domain.PoolParticipant{
 					{UserID: "user-exact", UserName: "Exact"},
+					{UserID: "user-difference", UserName: "Difference"},
 					{UserID: "user-result", Username: "result"},
 					{UserID: "user-wrong", UserName: "Wrong"},
 					{UserID: "user-missing", UserName: "Missing"},
@@ -1979,7 +1980,8 @@ func TestPredictionServiceSaveMatchResultCalculatesPointEvents(t *testing.T) {
 			}
 			return []domain.Prediction{
 				{ID: "prediction-exact", PoolID: poolID, UserID: "user-exact", MatchID: matchID, HomeScore: 2, AwayScore: 1, CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)},
-				{ID: "prediction-result", PoolID: poolID, UserID: "user-result", MatchID: matchID, HomeScore: 1, AwayScore: 0, CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)},
+				{ID: "prediction-difference", PoolID: poolID, UserID: "user-difference", MatchID: matchID, HomeScore: 1, AwayScore: 0, CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)},
+				{ID: "prediction-result", PoolID: poolID, UserID: "user-result", MatchID: matchID, HomeScore: 3, AwayScore: 1, CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)},
 				{ID: "prediction-wrong", PoolID: poolID, UserID: "user-wrong", MatchID: matchID, HomeScore: 0, AwayScore: 2, CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)},
 			}, nil
 		},
@@ -2024,17 +2026,20 @@ func TestPredictionServiceSaveMatchResultCalculatesPointEvents(t *testing.T) {
 	if savedResult.HomeScore != 2 || savedResult.AwayScore != 1 {
 		t.Fatalf("SaveMatchResult saved unexpected result: %#v", savedResult)
 	}
-	if len(snapshotEntries) != 4 || !snapshotEntries[0].HasPrediction || snapshotEntries[0].ParticipantName != "Exact" || snapshotEntries[3].HasPrediction || snapshotEntries[3].ParticipantName != "Missing" {
-		t.Fatalf("SaveMatchResult snapshot entries = %#v, want three predictions and one missing", snapshotEntries)
+	if len(snapshotEntries) != 5 || !snapshotEntries[0].HasPrediction || snapshotEntries[0].ParticipantName != "Exact" || snapshotEntries[4].HasPrediction || snapshotEntries[4].ParticipantName != "Missing" {
+		t.Fatalf("SaveMatchResult snapshot entries = %#v, want four predictions and one missing", snapshotEntries)
 	}
-	if len(savedEvents) != 2 {
-		t.Fatalf("SaveMatchResult saved events = %#v, want 2", savedEvents)
+	if len(savedEvents) != 3 {
+		t.Fatalf("SaveMatchResult saved events = %#v, want 3", savedEvents)
 	}
 	if savedEvents[0].PredictionID != "prediction-exact" || savedEvents[0].RuleCode != domain.ScoringRuleExactScore || savedEvents[0].Points != 5 || savedEvents[0].Explanation != "Marcador exacto" {
 		t.Fatalf("unexpected exact event: %#v", savedEvents[0])
 	}
-	if savedEvents[1].PredictionID != "prediction-result" || savedEvents[1].RuleCode != domain.ScoringRuleMatchResult || savedEvents[1].Points != 3 || savedEvents[1].Explanation != "Resultado correcto" {
-		t.Fatalf("unexpected result event: %#v", savedEvents[1])
+	if savedEvents[1].PredictionID != "prediction-difference" || savedEvents[1].RuleCode != domain.ScoringRuleScoreDifference || savedEvents[1].Points != 2 || savedEvents[1].Explanation != "Diferencia correcta" {
+		t.Fatalf("unexpected difference event: %#v", savedEvents[1])
+	}
+	if savedEvents[2].PredictionID != "prediction-result" || savedEvents[2].RuleCode != domain.ScoringRuleMatchResult || savedEvents[2].Points != 3 || savedEvents[2].Explanation != "Resultado correcto" {
+		t.Fatalf("unexpected result event: %#v", savedEvents[2])
 	}
 }
 
@@ -2057,6 +2062,14 @@ func TestScoreMatchPredictionsSupportsOutcomeOnlyAndCumulativeMode(t *testing.T)
 			Outcome:   domain.MatchOutcomeHome,
 		},
 		{
+			ID:        "prediction-difference",
+			UserID:    "user-difference",
+			HasScore:  true,
+			HomeScore: 1,
+			AwayScore: 0,
+			Outcome:   domain.MatchOutcomeHome,
+		},
+		{
 			ID:      "prediction-outcome",
 			UserID:  "user-outcome",
 			Outcome: domain.MatchOutcomeHome,
@@ -2068,8 +2081,8 @@ func TestScoreMatchPredictionsSupportsOutcomeOnlyAndCumulativeMode(t *testing.T)
 		},
 	}, domain.MatchResult{PoolID: "pool-id", MatchID: "match-id", HomeScore: 2, AwayScore: 1}, domain.DefaultScoringRules(), nil, settings, now)
 
-	if len(events) != 3 {
-		t.Fatalf("scoreMatchPredictions events = %#v, want exact, cumulative result and outcome result", events)
+	if len(events) != 5 {
+		t.Fatalf("scoreMatchPredictions events = %#v, want exact, difference and cumulative results", events)
 	}
 	if events[0].PredictionID != "prediction-exact" || events[0].RuleCode != domain.ScoringRuleExactScore {
 		t.Fatalf("first event = %#v, want exact score", events[0])
@@ -2077,8 +2090,14 @@ func TestScoreMatchPredictionsSupportsOutcomeOnlyAndCumulativeMode(t *testing.T)
 	if events[1].PredictionID != "prediction-exact" || events[1].RuleCode != domain.ScoringRuleMatchResult {
 		t.Fatalf("second event = %#v, want cumulative match result for exact prediction", events[1])
 	}
-	if events[2].PredictionID != "prediction-outcome" || events[2].RuleCode != domain.ScoringRuleMatchResult {
-		t.Fatalf("third event = %#v, want outcome-only match result", events[2])
+	if events[2].PredictionID != "prediction-difference" || events[2].RuleCode != domain.ScoringRuleScoreDifference {
+		t.Fatalf("third event = %#v, want score difference", events[2])
+	}
+	if events[3].PredictionID != "prediction-difference" || events[3].RuleCode != domain.ScoringRuleMatchResult {
+		t.Fatalf("fourth event = %#v, want cumulative match result for difference prediction", events[3])
+	}
+	if events[4].PredictionID != "prediction-outcome" || events[4].RuleCode != domain.ScoringRuleMatchResult {
+		t.Fatalf("fifth event = %#v, want outcome-only match result", events[4])
 	}
 }
 
