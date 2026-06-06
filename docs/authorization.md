@@ -32,7 +32,7 @@ The backend is the source of truth for authorization. Frontend visibility only i
 | Manage payments | No | Yes | Yes | No implicit pool access |
 | Load official match/global results | No | Yes | No | No implicit pool access |
 | Generate closed prediction snapshots | No | Yes | No | No implicit pool access |
-| Configure tournament brackets/tiebreakers | No | Requires admin endpoint policy | No | Yes where endpoint is global |
+| Configure tournament brackets/tiebreakers | No | No | No | Yes |
 
 ## Error Semantics
 
@@ -42,4 +42,3 @@ The backend is the source of truth for authorization. Frontend visibility only i
 | Authenticated user lacks permission | `403 forbidden` |
 | User is not a member of a pool | Repository should avoid leaking pool details and return a not-found or forbidden-safe error according to the endpoint contract. |
 | User must change password first | `403 password_change_required` |
-

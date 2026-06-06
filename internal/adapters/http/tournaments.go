@@ -156,7 +156,7 @@ func (a *API) updateMatchSlotOverride(w http.ResponseWriter, req *http.Request) 
 }
 
 func canManageTournaments(user domain.User) bool {
-	return user.Role == domain.UserRolePoolAdmin || user.Role == domain.UserRoleSuperAdmin
+	return user.Role == domain.UserRoleSuperAdmin
 }
 
 func mapMatchSlotRequests(slots []matchSlotRequest) []domain.MatchSlot {

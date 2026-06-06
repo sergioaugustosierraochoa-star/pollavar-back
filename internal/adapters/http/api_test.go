@@ -1614,6 +1614,20 @@ func TestAPIGenerateKnockoutBracketErrors(t *testing.T) {
 		},
 	}, poolUseCaseStub{}, predictionUseCaseStub{})
 	assertStatus(t, forbiddenHandler, http.MethodPost, "/api/v1/tournaments/tournament-id/brackets/generate", `{"stage_id":"round-2"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusForbidden)
+
+	globalPoolAdminHandler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(context.Context, string) (domain.User, error) {
+			user := testUser(now)
+			user.Role = domain.UserRolePoolAdmin
+			return user, nil
+		},
+	}, tournamentUseCaseStub{
+		generateBracket: func(context.Context, ports.GenerateKnockoutBracketInput) (ports.GeneratedBracket, error) {
+			t.Fatal("GenerateKnockoutBracket should not be called for global pool_admin users")
+			return ports.GeneratedBracket{}, nil
+		},
+	}, poolUseCaseStub{}, predictionUseCaseStub{})
+	assertStatus(t, globalPoolAdminHandler, http.MethodPost, "/api/v1/tournaments/tournament-id/brackets/generate", `{"stage_id":"round-2"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusForbidden)
 }
 
 func TestAPIUpdateTournamentTiebreakersErrors(t *testing.T) {
