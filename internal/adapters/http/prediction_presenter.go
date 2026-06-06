@@ -263,6 +263,8 @@ type predictionMatchStatusResponse struct {
 	Scored            bool                 `json:"scored"`
 	Points            int                  `json:"points"`
 	OfficialResult    *matchResultResponse `json:"official_result,omitempty"`
+	ResolvedHomeTeam  *teamResponse        `json:"resolved_home_team,omitempty"`
+	ResolvedAwayTeam  *teamResponse        `json:"resolved_away_team,omitempty"`
 }
 
 type rankingEntryResponse struct {
@@ -712,6 +714,8 @@ func mapPredictionMatchStatus(status domain.PredictionMatchStatus) predictionMat
 		Scored:            status.Scored,
 		Points:            status.Points,
 		OfficialResult:    mapMatchResultPointer(status.OfficialResult),
+		ResolvedHomeTeam:  mapOptionalTeam(status.ResolvedHomeTeam),
+		ResolvedAwayTeam:  mapOptionalTeam(status.ResolvedAwayTeam),
 	}
 }
 

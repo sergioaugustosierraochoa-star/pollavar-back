@@ -108,6 +108,7 @@ type predictionRepositoryStub struct {
 	activity                          func(context.Context, string) (bool, error)
 	getMatch                          func(context.Context, string, string) (domain.Match, error)
 	matches                           func(context.Context, string) ([]domain.Match, error)
+	advancementRules                  func(context.Context, string) ([]domain.AdvancementRule, error)
 	matchResults                      func(context.Context, string) ([]domain.MatchResult, error)
 	auditLogs                         func(context.Context, string, string) ([]domain.MatchResultAuditLog, error)
 	listBonuses                       func(context.Context, string) ([]domain.MatchUnderdogBonus, error)
@@ -155,6 +156,13 @@ func (s predictionRepositoryStub) ListMatches(ctx context.Context, tournamentID 
 		return nil, errors.New("unexpected list matches")
 	}
 	return s.matches(ctx, tournamentID)
+}
+
+func (s predictionRepositoryStub) ListAdvancementRules(ctx context.Context, tournamentID string) ([]domain.AdvancementRule, error) {
+	if s.advancementRules == nil {
+		return []domain.AdvancementRule{}, nil
+	}
+	return s.advancementRules(ctx, tournamentID)
 }
 
 func (s predictionRepositoryStub) ListMatchResults(ctx context.Context, poolID string) ([]domain.MatchResult, error) {
@@ -3120,6 +3128,21 @@ func TestPredictionServiceListUserPredictionStatuses(t *testing.T) {
 				{ID: "match-closed", StartsAt: now.Add(6 * time.Hour)},
 				{ID: "match-result", StartsAt: now.Add(-2 * time.Hour)},
 				{ID: "match-scored", StartsAt: now.Add(-2 * time.Hour)},
+				{
+					ID:       "match-source",
+					HomeTeam: domain.Team{ID: "team-a", Name: "Alpha", ShortName: "ALP"},
+					AwayTeam: domain.Team{ID: "team-b", Name: "Beta", ShortName: "BET"},
+					StartsAt: now.Add(-2 * time.Hour),
+				},
+				{ID: "match-target", StartsAt: now.Add(24 * time.Hour), HomeSlot: "W match-source"},
+			}, nil
+		},
+		advancementRules: func(_ context.Context, tournamentID string) ([]domain.AdvancementRule, error) {
+			if tournamentID != "tournament-id" {
+				t.Fatalf("ListAdvancementRules tournament = %q, want tournament-id", tournamentID)
+			}
+			return []domain.AdvancementRule{
+				{RuleType: domain.AdvancementRuleMatchWinner, SourceMatchID: "match-source", TargetMatchID: "match-target", TargetSlot: "home"},
 			}, nil
 		},
 		list: func(_ context.Context, poolID string, userID string) ([]domain.Prediction, error) {
@@ -3139,6 +3162,7 @@ func TestPredictionServiceListUserPredictionStatuses(t *testing.T) {
 			return []domain.MatchResult{
 				{MatchID: "match-result", HomeScore: 1, AwayScore: 1, ResultStatus: "final", RecordedAt: recordedAt},
 				{MatchID: "match-scored", HomeScore: 2, AwayScore: 0, ResultStatus: "final", RecordedAt: recordedAt},
+				{MatchID: "match-source", HomeScore: 3, AwayScore: 1, ResultStatus: "final", RecordedAt: recordedAt},
 			}, nil
 		},
 		pointTotals: func(_ context.Context, poolID string, userID string) ([]domain.PredictionPointTotal, error) {
@@ -3157,8 +3181,8 @@ func TestPredictionServiceListUserPredictionStatuses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListUserPredictionStatuses returned error: %v", err)
 	}
-	if len(statuses) != 5 {
-		t.Fatalf("statuses length = %d, want 5: %#v", len(statuses), statuses)
+	if len(statuses) != 7 {
+		t.Fatalf("statuses length = %d, want 7: %#v", len(statuses), statuses)
 	}
 
 	assertPredictionStatus(t, statuses[0], "match-pending", "", domain.PredictionMatchStatusPending, false, false, false, false, 0)
@@ -3166,12 +3190,17 @@ func TestPredictionServiceListUserPredictionStatuses(t *testing.T) {
 	assertPredictionStatus(t, statuses[2], "match-closed", "prediction-closed", domain.PredictionMatchStatusClosed, true, true, false, false, 0)
 	assertPredictionStatus(t, statuses[3], "match-result", "", domain.PredictionMatchStatusOfficialResult, false, true, true, false, 0)
 	assertPredictionStatus(t, statuses[4], "match-scored", "prediction-scored", domain.PredictionMatchStatusScored, true, true, true, true, 5)
+	assertPredictionStatus(t, statuses[5], "match-source", "", domain.PredictionMatchStatusOfficialResult, false, true, true, false, 0)
+	assertPredictionStatus(t, statuses[6], "match-target", "", domain.PredictionMatchStatusPending, false, false, false, false, 0)
 
 	if statuses[3].OfficialResult == nil || statuses[3].OfficialResult.HomeScore != 1 || statuses[3].OfficialResult.AwayScore != 1 {
 		t.Fatalf("official result not mapped: %#v", statuses[3].OfficialResult)
 	}
 	if statuses[4].OfficialResult == nil || statuses[4].OfficialResult.HomeScore != 2 || !statuses[4].OfficialResult.RecordedAt.Equal(recordedAt) {
 		t.Fatalf("scored official result not mapped: %#v", statuses[4].OfficialResult)
+	}
+	if statuses[6].ResolvedHomeTeam.ID != "team-a" || statuses[6].ResolvedHomeTeam.ShortName != "ALP" {
+		t.Fatalf("resolved home team not mapped: %#v", statuses[6].ResolvedHomeTeam)
 	}
 }
 

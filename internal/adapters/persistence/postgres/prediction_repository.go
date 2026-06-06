@@ -68,6 +68,24 @@ func (r PredictionRepository) ListMatches(ctx context.Context, tournamentID stri
 	return matches, nil
 }
 
+func (r PredictionRepository) ListAdvancementRules(ctx context.Context, tournamentID string) ([]domain.AdvancementRule, error) {
+	rows, err := r.db.Query(ctx, advancementRulesByTournamentQuery, strings.TrimSpace(tournamentID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	rules, err := scanAdvancementRules(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return rules, nil
+}
+
 func (r PredictionRepository) ListMatchResults(ctx context.Context, poolID string) ([]domain.MatchResult, error) {
 	rows, err := r.db.Query(ctx, matchResultsByPoolQuery, poolID)
 	if err != nil {

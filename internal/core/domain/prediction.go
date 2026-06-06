@@ -153,6 +153,8 @@ type PredictionMatchStatus struct {
 	Scored            bool
 	Points            int
 	OfficialResult    *MatchResult
+	ResolvedHomeTeam  Team
+	ResolvedAwayTeam  Team
 }
 
 type PredictionClosure struct {

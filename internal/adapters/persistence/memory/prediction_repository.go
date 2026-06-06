@@ -24,6 +24,7 @@ type PredictionRepository struct {
 	results           map[string]domain.MatchResult
 	snapshots         map[string]domain.PredictionSnapshot
 	bonuses           map[string]domain.MatchUnderdogBonus
+	advancementRules  map[string][]domain.AdvancementRule
 	auditLogs         []domain.MatchResultAuditLog
 	pointEvents       []domain.PointEvent
 }
@@ -41,10 +42,12 @@ func NewPredictionRepository() *PredictionRepository {
 		results:           make(map[string]domain.MatchResult),
 		snapshots:         make(map[string]domain.PredictionSnapshot),
 		bonuses:           make(map[string]domain.MatchUnderdogBonus),
+		advancementRules:  make(map[string][]domain.AdvancementRule),
 	}
 	for _, match := range worldCup2026Matches() {
 		repository.matches[matchKey(match.TournamentID, match.ID)] = match
 	}
+	repository.advancementRules["fifa-world-cup-2026"] = worldCup2026AdvancementRules()
 
 	return repository
 }
@@ -91,6 +94,17 @@ func (r *PredictionRepository) ListMatches(ctx context.Context, tournamentID str
 	})
 
 	return slices.Clone(matches), nil
+}
+
+func (r *PredictionRepository) ListAdvancementRules(ctx context.Context, tournamentID string) ([]domain.AdvancementRule, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	return slices.Clone(r.advancementRules[strings.TrimSpace(tournamentID)]), nil
 }
 
 func (r *PredictionRepository) ListMatchResults(ctx context.Context, poolID string) ([]domain.MatchResult, error) {

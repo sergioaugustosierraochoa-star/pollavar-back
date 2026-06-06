@@ -4314,6 +4314,14 @@ components:
           nullable: true
           allOf:
             - $ref: "#/components/schemas/MatchResult"
+        resolved_home_team:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/Team"
+        resolved_away_team:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/Team"
     RankingEntry:
       type: object
       additionalProperties: false

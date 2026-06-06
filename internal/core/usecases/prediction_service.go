@@ -958,6 +958,10 @@ func (s PredictionService) ListUserPredictionStatuses(ctx context.Context, poolI
 	if err != nil {
 		return nil, err
 	}
+	advancementRules, err := s.predictions.ListAdvancementRules(ctx, pool.TournamentID)
+	if err != nil {
+		return nil, err
+	}
 	predictions, err := s.predictions.ListByPoolUser(ctx, pool.ID, normalizedUserID)
 	if err != nil {
 		return nil, err
@@ -970,6 +974,7 @@ func (s PredictionService) ListUserPredictionStatuses(ctx context.Context, poolI
 	if err != nil {
 		return nil, err
 	}
+	resolvedMatches := domain.ResolveMatchAdvancementSlots(matches, advancementRules, results)
 
 	predictionsByMatch := indexPredictionsByMatch(predictions)
 	resultsByMatch := indexMatchResultsByMatch(results)
@@ -977,7 +982,7 @@ func (s PredictionService) ListUserPredictionStatuses(ctx context.Context, poolI
 	statuses := make([]domain.PredictionMatchStatus, 0, len(matches))
 	now := s.now().UTC()
 
-	for _, match := range matches {
+	for _, match := range resolvedMatches {
 		prediction, hasPrediction := predictionsByMatch[match.ID]
 		result, hasOfficialResult := resultsByMatch[match.ID]
 		pointTotal, hasPointTotal := pointTotalsByPrediction[prediction.ID]
@@ -1001,6 +1006,8 @@ func (s PredictionService) ListUserPredictionStatuses(ctx context.Context, poolI
 			Scored:            scored,
 			Points:            pointTotal.Points,
 			OfficialResult:    officialResult,
+			ResolvedHomeTeam:  match.HomeTeam,
+			ResolvedAwayTeam:  match.AwayTeam,
 		})
 	}
 

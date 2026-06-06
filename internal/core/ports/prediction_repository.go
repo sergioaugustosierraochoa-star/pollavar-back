@@ -11,6 +11,7 @@ type PredictionRepository interface {
 	PredictionActivityReader
 	GetMatch(ctx context.Context, tournamentID string, matchID string) (domain.Match, error)
 	ListMatches(ctx context.Context, tournamentID string) ([]domain.Match, error)
+	ListAdvancementRules(ctx context.Context, tournamentID string) ([]domain.AdvancementRule, error)
 	ListMatchResults(ctx context.Context, poolID string) ([]domain.MatchResult, error)
 	ListMatchResultAuditLogs(ctx context.Context, poolID string, matchID string) ([]domain.MatchResultAuditLog, error)
 	ListMatchUnderdogBonuses(ctx context.Context, poolID string) ([]domain.MatchUnderdogBonus, error)
