@@ -43,8 +43,9 @@ func (s authUseCaseStub) Profile(ctx context.Context, token string) (domain.User
 }
 
 type tournamentUseCaseStub struct {
-	list func(context.Context) ([]domain.Tournament, error)
-	get  func(context.Context, string) (domain.Tournament, error)
+	list            func(context.Context) ([]domain.Tournament, error)
+	get             func(context.Context, string) (domain.Tournament, error)
+	generateBracket func(context.Context, ports.GenerateKnockoutBracketInput) (ports.GeneratedBracket, error)
 }
 
 func (s tournamentUseCaseStub) ListTournaments(ctx context.Context) ([]domain.Tournament, error) {
@@ -61,8 +62,11 @@ func (s tournamentUseCaseStub) GetTournament(ctx context.Context, slug string) (
 	return s.get(ctx, slug)
 }
 
-func (s tournamentUseCaseStub) GenerateKnockoutBracket(context.Context, ports.GenerateKnockoutBracketInput) (ports.GeneratedBracket, error) {
-	return ports.GeneratedBracket{}, errors.New("unexpected generate bracket")
+func (s tournamentUseCaseStub) GenerateKnockoutBracket(ctx context.Context, input ports.GenerateKnockoutBracketInput) (ports.GeneratedBracket, error) {
+	if s.generateBracket == nil {
+		return ports.GeneratedBracket{}, errors.New("unexpected generate bracket")
+	}
+	return s.generateBracket(ctx, input)
 }
 
 type poolUseCaseStub struct {
@@ -473,6 +477,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var saveStandingPredictionInput ports.SaveStandingPredictionInput
 	var listStandingPredictionsPoolID string
 	var listStandingPredictionsUserID string
+	var generateBracketInput ports.GenerateKnockoutBracketInput
 
 	handler := NewAPI(config.Config{AppEnv: "test"}, authUseCaseStub{
 		register: func(_ context.Context, input ports.RegisterUserInput) (ports.AuthResult, error) {
@@ -485,7 +490,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 		},
 		profile: func(_ context.Context, token string) (domain.User, error) {
 			profileToken = token
-			return testUser(now), nil
+			return testAdminUser(now), nil
 		},
 	}, tournamentUseCaseStub{
 		list: func(context.Context) ([]domain.Tournament, error) {
@@ -496,6 +501,10 @@ func TestAPISuccessRoutes(t *testing.T) {
 				t.Fatalf("unexpected slug: %s", slug)
 			}
 			return testTournament(now), nil
+		},
+		generateBracket: func(_ context.Context, input ports.GenerateKnockoutBracketInput) (ports.GeneratedBracket, error) {
+			generateBracketInput = input
+			return testGeneratedBracket(), nil
 		},
 	}, poolUseCaseStub{
 		create: func(_ context.Context, input ports.CreatePoolInput) (domain.Pool, error) {
@@ -739,6 +748,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/auth/me", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments", "", nil, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments/fifa-world-cup-2026", "", nil, http.StatusOK)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/tournaments/tournament-id/brackets/generate", `{"stage_id":"round-2","stage_name":"Round 2","match_id_prefix":"round-2-match","match_number_start":3,"slots":[{"type":"match_winner","source_id":"source-1","rank":1,"label":"Winner 1"},{"type":"match_winner","source_id":"source-2","rank":1,"label":"Winner 2"}],"from_stage_id":"round-1","from_stage_name":"Round 1","rule_id_prefix":"round-1-winner","rule_priority_start":7,"source_matches":[{"id":"source-1","match_number":1},{"id":"source-2","match_number":2}]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusCreated)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/pools", `{"tournament_slug":"fifa-world-cup-2026","name":"Mundial","description":"Oficina","entry_fee_cents":5000000,"currency":"COP","collection_responsible_user_id":"collector-id","prediction_close_hours_before":6,"theme":{"display_name":"Oficina FC","logo_url":"https://cdn.example.com/logo.png","banner_url":"/assets/banner.png","mascot_url":"","primary_color":"#0F766E","secondary_color":"#111827","accent_color":"#F59E0B"}}`, map[string]string{"Authorization": "Bearer token"}, http.StatusCreated)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
@@ -791,6 +801,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 	}
 	if profileToken != "token" {
 		t.Fatalf("profile token = %q, want token", profileToken)
+	}
+	if generateBracketInput.TournamentID != "tournament-id" || generateBracketInput.StageID != "round-2" || len(generateBracketInput.Slots) != 2 || len(generateBracketInput.SourceMatches) != 2 {
+		t.Fatalf("generate bracket input not forwarded: %#v", generateBracketInput)
 	}
 	if createPoolInput.Name != "Mundial" || createPoolInput.CreatedByUserID != "user-id" || createPoolInput.PredictionCloseHoursBefore != 6 {
 		t.Fatalf("create pool input not forwarded: %#v", createPoolInput)
@@ -1201,6 +1214,82 @@ func TestAPIPrizePreviewMapsResponse(t *testing.T) {
 	if len(payload.Data.Payouts) != 2 || payload.Data.Payouts[0].EstimatedAmountCents != 7000000 || payload.Data.Payouts[1].EstimatedAmountCents != 3000000 {
 		t.Fatalf("unexpected prize payouts payload: %#v", payload.Data.Payouts)
 	}
+}
+
+func TestAPIGenerateKnockoutBracket(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	handler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(context.Context, string) (domain.User, error) {
+			return testAdminUser(now), nil
+		},
+	}, tournamentUseCaseStub{
+		generateBracket: func(_ context.Context, input ports.GenerateKnockoutBracketInput) (ports.GeneratedBracket, error) {
+			if input.TournamentID != "tournament-id" || input.StageName != "Round 2" || input.RulePriorityStart != 7 {
+				t.Fatalf("unexpected generate bracket input: %#v", input)
+			}
+			if len(input.Slots) != 2 || input.Slots[0].Type != domain.MatchSlotRankingTopN || input.Slots[0].Label != "Seed #1" {
+				t.Fatalf("unexpected slot input: %#v", input.Slots)
+			}
+			return testGeneratedBracket(), nil
+		},
+	}, poolUseCaseStub{}, predictionUseCaseStub{})
+
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/tournaments/tournament-id/brackets/generate", strings.NewReader(`{"stage_id":"round-2","stage_name":"Round 2","match_id_prefix":"round-2-match","match_number_start":3,"slots":[{"type":"ranking_top_n","source_id":"league-top","rank":1,"label":"Seed #1"},{"type":"ranking_top_n","source_id":"league-top","rank":2,"label":"Seed #2"}],"from_stage_id":"round-1","from_stage_name":"Round 1","rule_id_prefix":"round-1-winner","rule_priority_start":7,"source_matches":[{"id":"source-1","match_number":1},{"id":"source-2","match_number":2}]}`))
+	request.Header.Set("Authorization", "Bearer token")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want %d, body=%s", recorder.Code, http.StatusCreated, recorder.Body.String())
+	}
+	var payload struct {
+		Data generatedBracketResponse `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("invalid generated bracket response json: %v", err)
+	}
+	if len(payload.Data.Matches) != 1 || payload.Data.Matches[0].ID != "generated-match-id" {
+		t.Fatalf("unexpected generated matches payload: %#v", payload.Data.Matches)
+	}
+	if len(payload.Data.AdvancementRules) != 1 || payload.Data.AdvancementRules[0].TargetMatchID != "generated-match-id" {
+		t.Fatalf("unexpected generated rules payload: %#v", payload.Data.AdvancementRules)
+	}
+}
+
+func TestAPIGenerateKnockoutBracketErrors(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	unauthorizedHandler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(context.Context, string) (domain.User, error) {
+			return domain.User{}, domain.ErrUnauthorized
+		},
+	}, tournamentUseCaseStub{}, poolUseCaseStub{}, predictionUseCaseStub{})
+	assertStatus(t, unauthorizedHandler, http.MethodPost, "/api/v1/tournaments/tournament-id/brackets/generate", `{"stage_id":"round-2"}`, nil, http.StatusUnauthorized)
+
+	handler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(context.Context, string) (domain.User, error) {
+			return testAdminUser(now), nil
+		},
+	}, tournamentUseCaseStub{
+		generateBracket: func(context.Context, ports.GenerateKnockoutBracketInput) (ports.GeneratedBracket, error) {
+			return ports.GeneratedBracket{}, domain.ErrInvalidInput
+		},
+	}, poolUseCaseStub{}, predictionUseCaseStub{})
+
+	assertStatus(t, handler, http.MethodPost, "/api/v1/tournaments/tournament-id/brackets/generate", `{`, map[string]string{"Authorization": "Bearer token"}, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPost, "/api/v1/tournaments/tournament-id/brackets/generate", `{"stage_id":"round-2"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusBadRequest)
+
+	forbiddenHandler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(context.Context, string) (domain.User, error) {
+			return testUser(now), nil
+		},
+	}, tournamentUseCaseStub{
+		generateBracket: func(context.Context, ports.GenerateKnockoutBracketInput) (ports.GeneratedBracket, error) {
+			t.Fatal("GenerateKnockoutBracket should not be called for non admin users")
+			return ports.GeneratedBracket{}, nil
+		},
+	}, poolUseCaseStub{}, predictionUseCaseStub{})
+	assertStatus(t, forbiddenHandler, http.MethodPost, "/api/v1/tournaments/tournament-id/brackets/generate", `{"stage_id":"round-2"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusForbidden)
 }
 
 func TestAPIErrorRoutes(t *testing.T) {
@@ -1707,6 +1796,12 @@ func testUser(now time.Time) domain.User {
 	}
 }
 
+func testAdminUser(now time.Time) domain.User {
+	user := testUser(now)
+	user.Role = domain.UserRoleSuperAdmin
+	return user
+}
+
 func testTournament(now time.Time) domain.Tournament {
 	return domain.Tournament{
 		ID:         "fifa-world-cup-2026",
@@ -1743,6 +1838,41 @@ func testTournament(now time.Time) domain.Tournament {
 				Status:       "scheduled",
 			},
 		},
+	}
+}
+
+func testGeneratedBracket() ports.GeneratedBracket {
+	return ports.GeneratedBracket{
+		Matches: []domain.Match{{
+			ID:             "generated-match-id",
+			TournamentID:   "tournament-id",
+			StageID:        "round-2",
+			StageName:      "Round 2",
+			StageType:      domain.StageTypeKnockout,
+			StageRoundSize: 2,
+			MatchNumber:    3,
+			HomeSlot:       "Seed #1",
+			AwaySlot:       "Seed #2",
+			HomeSlotConfig: domain.MatchSlot{Type: domain.MatchSlotRankingTopN, SourceID: "league-top", Rank: 1, Label: "Seed #1"},
+			AwaySlotConfig: domain.MatchSlot{Type: domain.MatchSlotRankingTopN, SourceID: "league-top", Rank: 2, Label: "Seed #2"},
+			Status:         domain.MatchStatusScheduled,
+		}},
+		AdvancementRules: []domain.AdvancementRule{{
+			ID:                "generated-rule-id",
+			TournamentID:      "tournament-id",
+			FromStageID:       "round-1",
+			FromStageName:     "Round 1",
+			ToStageID:         "round-2",
+			ToStageName:       "Round 2",
+			RuleType:          domain.AdvancementRuleMatchWinner,
+			SourceMatchID:     "source-1",
+			SourceMatchNumber: 1,
+			TargetMatchID:     "generated-match-id",
+			TargetMatchNumber: 3,
+			TargetSlot:        "home",
+			Priority:          7,
+			Label:             "Ganador partido 1",
+		}},
 	}
 }
 

@@ -213,6 +213,74 @@ paths:
                 code: tournament_not_found
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/tournaments/{id}/brackets/generate:
+    post:
+      tags:
+        - Tournaments
+      summary: Genera una ronda eliminatoria configurable para un torneo.
+      operationId: generateKnockoutBracket
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID del torneo.
+          schema:
+            type: string
+          example: fifa-world-cup-2026
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateKnockoutBracketRequest"
+      responses:
+        "201":
+          description: Bracket generado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GeneratedBracketEnvelope"
+        "400":
+          description: Request invalido o configuracion invalida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalid_request:
+                  value:
+                    code: invalid_request
+                invalid_input:
+                  value:
+                    code: invalid_input
+        "401":
+          description: No autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "403":
+          description: Sin permisos para generar brackets del torneo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: forbidden
+        "404":
+          description: Torneo no encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: tournament_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools:
     post:
       tags:
@@ -2588,6 +2656,100 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/Tournament"
+    GenerateKnockoutBracketRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - stage_id
+        - stage_name
+        - match_id_prefix
+        - match_number_start
+        - slots
+      properties:
+        stage_id:
+          type: string
+          example: round-of-32
+        stage_name:
+          type: string
+          example: Round of 32
+        stage_type:
+          type: string
+          description: Tipo de fase; si se omite, backend usa knockout.
+          example: knockout
+        match_id_prefix:
+          type: string
+          description: Prefijo interno para los IDs temporales generados antes de persistir.
+          example: round-of-32-match
+        match_number_start:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 73
+        slots:
+          type: array
+          minItems: 2
+          description: Slots en orden de emparejamiento: 1 vs 2, 3 vs 4, etc.
+          items:
+            $ref: "#/components/schemas/MatchSlot"
+        from_stage_id:
+          type: string
+          description: Fase origen para crear reglas de avance de ganadores.
+          example: group-stage
+        from_stage_name:
+          type: string
+          example: Group Stage
+        rule_id_prefix:
+          type: string
+          description: Prefijo interno para IDs temporales de reglas de avance.
+          example: round-of-32-advance
+        rule_priority_start:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 10
+        source_matches:
+          type: array
+          description: Partidos fuente cuyos ganadores se enlazan a los partidos generados.
+          items:
+            $ref: "#/components/schemas/SourceMatch"
+    SourceMatch:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - match_number
+      properties:
+        id:
+          type: string
+          example: match-57
+        match_number:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 57
+    GeneratedBracketEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: "#/components/schemas/GeneratedBracket"
+    GeneratedBracket:
+      type: object
+      additionalProperties: false
+      required:
+        - matches
+        - advancement_rules
+      properties:
+        matches:
+          type: array
+          items:
+            $ref: "#/components/schemas/Match"
+        advancement_rules:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdvancementRule"
     Tournament:
       type: object
       additionalProperties: false
