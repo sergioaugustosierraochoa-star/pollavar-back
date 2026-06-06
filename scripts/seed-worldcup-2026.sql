@@ -381,3 +381,45 @@ SET
     away_slot_source_id = EXCLUDED.away_slot_source_id,
     starts_at = EXCLUDED.starts_at,
     venue = EXCLUDED.venue;
+
+WITH tournament AS (
+    SELECT id FROM tournaments WHERE slug = 'fifa-world-cup-2026'
+),
+group_stage AS (
+    SELECT s.id, s.tournament_id
+    FROM stages s
+    JOIN tournament t ON t.id = s.tournament_id
+    WHERE s.name = 'Group Stage'
+),
+rules(rule_type, source_rank, qualifiers, priority, label) AS (
+    VALUES
+        ('top_n_per_group', NULL::int, 2, 1, 'Clasifican los dos primeros de cada grupo'),
+        ('best_group_rank', 3, 8, 2, 'Clasifican los ocho mejores terceros')
+)
+INSERT INTO advancement_rules (
+    tournament_id,
+    from_stage_id,
+    rule_type,
+    source_rank,
+    qualifiers,
+    priority,
+    label
+)
+SELECT
+    group_stage.tournament_id,
+    group_stage.id,
+    rules.rule_type,
+    rules.source_rank,
+    rules.qualifiers,
+    rules.priority,
+    rules.label
+FROM group_stage
+CROSS JOIN rules
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM advancement_rules ar
+    WHERE ar.tournament_id = group_stage.tournament_id
+      AND ar.from_stage_id = group_stage.id
+      AND ar.rule_type = rules.rule_type
+      AND COALESCE(ar.source_rank, 0) = COALESCE(rules.source_rank, 0)
+);

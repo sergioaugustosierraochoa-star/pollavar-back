@@ -20,16 +20,17 @@ type tournamentSummaryResponse struct {
 }
 
 type tournamentResponse struct {
-	ID            string                  `json:"id"`
-	Name          string                  `json:"name"`
-	Slug          string                  `json:"slug"`
-	Sport         string                  `json:"sport"`
-	FormatCode    string                  `json:"format_code"`
-	StartsAt      time.Time               `json:"starts_at"`
-	EndsAt        time.Time               `json:"ends_at"`
-	ThemeTemplate tournamentThemeResponse `json:"theme_template"`
-	Groups        []groupResponse         `json:"groups"`
-	Matches       []matchResponse         `json:"matches"`
+	ID               string                    `json:"id"`
+	Name             string                    `json:"name"`
+	Slug             string                    `json:"slug"`
+	Sport            string                    `json:"sport"`
+	FormatCode       string                    `json:"format_code"`
+	StartsAt         time.Time                 `json:"starts_at"`
+	EndsAt           time.Time                 `json:"ends_at"`
+	ThemeTemplate    tournamentThemeResponse   `json:"theme_template"`
+	Groups           []groupResponse           `json:"groups"`
+	Matches          []matchResponse           `json:"matches"`
+	AdvancementRules []advancementRuleResponse `json:"advancement_rules"`
 }
 
 type tournamentThemeResponse struct {
@@ -82,6 +83,26 @@ type slotResponse struct {
 	Label    string `json:"label"`
 }
 
+type advancementRuleResponse struct {
+	ID                string `json:"id"`
+	TournamentID      string `json:"tournament_id"`
+	FromStageID       string `json:"from_stage_id"`
+	FromStageName     string `json:"from_stage_name"`
+	ToStageID         string `json:"to_stage_id"`
+	ToStageName       string `json:"to_stage_name"`
+	RuleType          string `json:"rule_type"`
+	Rank              int    `json:"rank"`
+	Qualifiers        int    `json:"qualifiers"`
+	SourceRank        int    `json:"source_rank"`
+	SourceMatchID     string `json:"source_match_id"`
+	SourceMatchNumber int    `json:"source_match_number"`
+	TargetMatchID     string `json:"target_match_id"`
+	TargetMatchNumber int    `json:"target_match_number"`
+	TargetSlot        string `json:"target_slot"`
+	Priority          int    `json:"priority"`
+	Label             string `json:"label"`
+}
+
 func mapTournamentSummaries(tournaments []domain.Tournament) []tournamentSummaryResponse {
 	responses := make([]tournamentSummaryResponse, 0, len(tournaments))
 	for _, tournament := range tournaments {
@@ -115,18 +136,23 @@ func mapTournament(tournament domain.Tournament) tournamentResponse {
 	for _, match := range tournament.Matches {
 		matches = append(matches, mapMatch(match))
 	}
+	advancementRules := make([]advancementRuleResponse, 0, len(tournament.AdvancementRules))
+	for _, rule := range tournament.AdvancementRules {
+		advancementRules = append(advancementRules, mapAdvancementRule(rule))
+	}
 
 	return tournamentResponse{
-		ID:            tournament.ID,
-		Name:          tournament.Name,
-		Slug:          tournament.Slug,
-		Sport:         tournament.Sport,
-		FormatCode:    tournament.FormatCode,
-		StartsAt:      tournament.StartsAt,
-		EndsAt:        tournament.EndsAt,
-		ThemeTemplate: mapTournamentTheme(tournament.ThemeTemplate),
-		Groups:        groups,
-		Matches:       matches,
+		ID:               tournament.ID,
+		Name:             tournament.Name,
+		Slug:             tournament.Slug,
+		Sport:            tournament.Sport,
+		FormatCode:       tournament.FormatCode,
+		StartsAt:         tournament.StartsAt,
+		EndsAt:           tournament.EndsAt,
+		ThemeTemplate:    mapTournamentTheme(tournament.ThemeTemplate),
+		Groups:           groups,
+		Matches:          matches,
+		AdvancementRules: advancementRules,
 	}
 }
 
@@ -195,6 +221,28 @@ func mapSlot(slot domain.MatchSlot, fallbackLabel string) slotResponse {
 		SourceID: slot.SourceID,
 		Rank:     slot.Rank,
 		Label:    slot.Label,
+	}
+}
+
+func mapAdvancementRule(rule domain.AdvancementRule) advancementRuleResponse {
+	return advancementRuleResponse{
+		ID:                rule.ID,
+		TournamentID:      rule.TournamentID,
+		FromStageID:       rule.FromStageID,
+		FromStageName:     rule.FromStageName,
+		ToStageID:         rule.ToStageID,
+		ToStageName:       rule.ToStageName,
+		RuleType:          rule.RuleType,
+		Rank:              rule.Rank,
+		Qualifiers:        rule.Qualifiers,
+		SourceRank:        rule.SourceRank,
+		SourceMatchID:     rule.SourceMatchID,
+		SourceMatchNumber: rule.SourceMatchNumber,
+		TargetMatchID:     rule.TargetMatchID,
+		TargetMatchNumber: rule.TargetMatchNumber,
+		TargetSlot:        rule.TargetSlot,
+		Priority:          rule.Priority,
+		Label:             rule.Label,
 	}
 }
 

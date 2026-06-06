@@ -22,6 +22,9 @@ func TestTournamentRepositoryListReturnsClone(t *testing.T) {
 	if len(tournaments[0].Matches) != 0 {
 		t.Fatalf("List returned %d matches, want none", len(tournaments[0].Matches))
 	}
+	if len(tournaments[0].AdvancementRules) != 0 {
+		t.Fatalf("List returned %d advancement rules, want none", len(tournaments[0].AdvancementRules))
+	}
 
 	tournaments[0].Name = "mutated"
 	tournaments[0].Groups[0].Teams[0].Name = "mutated team"
@@ -61,6 +64,9 @@ func TestTournamentRepositoryGetBySlug(t *testing.T) {
 	if len(tournament.Matches) != 72 {
 		t.Fatalf("len(tournament.Matches) = %d, want 72", len(tournament.Matches))
 	}
+	if len(tournament.AdvancementRules) != 2 {
+		t.Fatalf("len(tournament.AdvancementRules) = %d, want 2", len(tournament.AdvancementRules))
+	}
 	firstMatch := tournament.Matches[0]
 	if firstMatch.MatchNumber != 1 || firstMatch.HomeTeam.ShortName != "MEX" || firstMatch.AwayTeam.ShortName != "RSA" {
 		t.Fatalf("unexpected first match: %#v", firstMatch)
@@ -74,12 +80,16 @@ func TestTournamentRepositoryGetBySlug(t *testing.T) {
 	}
 
 	tournament.Matches[0].Venue = "mutated venue"
+	tournament.AdvancementRules[0].Label = "mutated rule"
 	again, err := repository.GetBySlug(context.Background(), "fifa-world-cup-2026")
 	if err != nil {
 		t.Fatalf("GetBySlug returned error: %v", err)
 	}
 	if again.Matches[0].Venue == "mutated venue" {
 		t.Fatal("GetBySlug should return cloned matches")
+	}
+	if again.AdvancementRules[0].Label == "mutated rule" {
+		t.Fatal("GetBySlug should return cloned advancement rules")
 	}
 }
 

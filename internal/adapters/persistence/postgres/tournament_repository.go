@@ -46,6 +46,11 @@ func (r TournamentRepository) GetBySlug(ctx context.Context, slug string) (domai
 		return domain.Tournament{}, err
 	}
 	tournament.Matches = matches
+	advancementRules, err := r.queryAdvancementRules(ctx, tournament.ID)
+	if err != nil {
+		return domain.Tournament{}, err
+	}
+	tournament.AdvancementRules = advancementRules
 
 	return tournament, nil
 }
@@ -206,6 +211,24 @@ func (r TournamentRepository) queryMatches(ctx context.Context, tournamentID str
 	return matches, nil
 }
 
+func (r TournamentRepository) queryAdvancementRules(ctx context.Context, tournamentID string) ([]domain.AdvancementRule, error) {
+	resultRows, err := r.db.Query(ctx, advancementRulesByTournamentQuery, tournamentID)
+	if err != nil {
+		return nil, err
+	}
+	defer resultRows.Close()
+
+	rules, err := scanAdvancementRules(resultRows)
+	if err != nil {
+		return nil, err
+	}
+	if err := resultRows.Err(); err != nil {
+		return nil, err
+	}
+
+	return rules, nil
+}
+
 func scanMatches(resultRows Rows) ([]domain.Match, error) {
 	matches := make([]domain.Match, 0)
 	for resultRows.Next() {
@@ -303,6 +326,65 @@ func slotValue(slotType sql.NullString, sourceID sql.NullString, rank sql.NullIn
 		Rank:     intValue(rank),
 		Label:    stringValue(label),
 	}
+}
+
+func scanAdvancementRules(resultRows Rows) ([]domain.AdvancementRule, error) {
+	rules := make([]domain.AdvancementRule, 0)
+	for resultRows.Next() {
+		var rule domain.AdvancementRule
+		var fromStageID sql.NullString
+		var fromStageName sql.NullString
+		var toStageID sql.NullString
+		var toStageName sql.NullString
+		var rank sql.NullInt64
+		var qualifiers sql.NullInt64
+		var sourceRank sql.NullInt64
+		var sourceMatchID sql.NullString
+		var sourceMatchNumber sql.NullInt64
+		var targetMatchID sql.NullString
+		var targetMatchNumber sql.NullInt64
+		var targetSlot sql.NullString
+		var priority sql.NullInt64
+
+		if err := resultRows.Scan(
+			&rule.ID,
+			&rule.TournamentID,
+			&fromStageID,
+			&fromStageName,
+			&toStageID,
+			&toStageName,
+			&rule.RuleType,
+			&rank,
+			&qualifiers,
+			&sourceRank,
+			&sourceMatchID,
+			&sourceMatchNumber,
+			&targetMatchID,
+			&targetMatchNumber,
+			&targetSlot,
+			&priority,
+			&rule.Label,
+		); err != nil {
+			return nil, err
+		}
+
+		rule.FromStageID = stringValue(fromStageID)
+		rule.FromStageName = stringValue(fromStageName)
+		rule.ToStageID = stringValue(toStageID)
+		rule.ToStageName = stringValue(toStageName)
+		rule.Rank = intValue(rank)
+		rule.Qualifiers = intValue(qualifiers)
+		rule.SourceRank = intValue(sourceRank)
+		rule.SourceMatchID = stringValue(sourceMatchID)
+		rule.SourceMatchNumber = intValue(sourceMatchNumber)
+		rule.TargetMatchID = stringValue(targetMatchID)
+		rule.TargetMatchNumber = intValue(targetMatchNumber)
+		rule.TargetSlot = stringValue(targetSlot)
+		rule.Priority = intValue(priority)
+		rules = append(rules, rule)
+	}
+
+	return rules, nil
 }
 
 func timeValue(value sql.NullTime) time.Time {
@@ -417,4 +499,32 @@ LEFT JOIN teams ht ON ht.id = m.home_team_id
 LEFT JOIN teams at ON at.id = m.away_team_id
 WHERE m.tournament_id = $1
 ORDER BY m.match_number NULLS LAST, m.starts_at NULLS LAST, m.id
+`
+
+const advancementRulesByTournamentQuery = `
+SELECT
+    ar.id::text,
+    ar.tournament_id::text,
+    ar.from_stage_id::text,
+    from_stage.name,
+    ar.to_stage_id::text,
+    to_stage.name,
+    ar.rule_type,
+    ar.rank,
+    ar.qualifiers,
+    ar.source_rank,
+    ar.source_match_id::text,
+    source_match.match_number,
+    ar.target_match_id::text,
+    target_match.match_number,
+    ar.target_slot,
+    ar.priority,
+    ar.label
+FROM advancement_rules ar
+LEFT JOIN stages from_stage ON from_stage.id = ar.from_stage_id
+LEFT JOIN stages to_stage ON to_stage.id = ar.to_stage_id
+LEFT JOIN matches source_match ON source_match.id = ar.source_match_id
+LEFT JOIN matches target_match ON target_match.id = ar.target_match_id
+WHERE ar.tournament_id = $1
+ORDER BY ar.priority, ar.rule_type, ar.rank NULLS LAST, ar.id
 `

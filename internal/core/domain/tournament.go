@@ -3,16 +3,17 @@ package domain
 import "time"
 
 type Tournament struct {
-	ID            string
-	Name          string
-	Slug          string
-	Sport         string
-	FormatCode    string
-	StartsAt      time.Time
-	EndsAt        time.Time
-	ThemeTemplate TournamentTheme
-	Groups        []Group
-	Matches       []Match
+	ID               string
+	Name             string
+	Slug             string
+	Sport            string
+	FormatCode       string
+	StartsAt         time.Time
+	EndsAt           time.Time
+	ThemeTemplate    TournamentTheme
+	Groups           []Group
+	Matches          []Match
+	AdvancementRules []AdvancementRule
 }
 
 type TournamentTheme struct {
@@ -63,4 +64,24 @@ type MatchSlot struct {
 	SourceID string
 	Rank     int
 	Label    string
+}
+
+type AdvancementRule struct {
+	ID                string
+	TournamentID      string
+	FromStageID       string
+	FromStageName     string
+	ToStageID         string
+	ToStageName       string
+	RuleType          string
+	Rank              int
+	Qualifiers        int
+	SourceRank        int
+	SourceMatchID     string
+	SourceMatchNumber int
+	TargetMatchID     string
+	TargetMatchNumber int
+	TargetSlot        string
+	Priority          int
+	Label             string
 }

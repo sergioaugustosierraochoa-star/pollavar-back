@@ -2602,6 +2602,7 @@ components:
         - theme_template
         - groups
         - matches
+        - advancement_rules
       properties:
         id:
           type: string
@@ -2634,6 +2635,10 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Match"
+        advancement_rules:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdvancementRule"
     TournamentThemeTemplate:
       type: object
       additionalProperties: false
@@ -2820,6 +2825,103 @@ components:
           type: string
           description: Texto legible para mostrar mientras el slot no este resuelto.
           example: 1A
+    AdvancementRule:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - tournament_id
+        - from_stage_id
+        - from_stage_name
+        - to_stage_id
+        - to_stage_name
+        - rule_type
+        - rank
+        - qualifiers
+        - source_rank
+        - source_match_id
+        - source_match_number
+        - target_match_id
+        - target_match_number
+        - target_slot
+        - priority
+        - label
+      properties:
+        id:
+          type: string
+          example: advancement-rule-1
+        tournament_id:
+          type: string
+          example: fifa-world-cup-2026
+        from_stage_id:
+          type: string
+          example: group-stage
+        from_stage_name:
+          type: string
+          example: Group Stage
+        to_stage_id:
+          type: string
+          example: round-of-32
+        to_stage_name:
+          type: string
+          example: Round of 32
+        rule_type:
+          type: string
+          enum:
+            - top_n_per_group
+            - best_group_rank
+            - ranking_top_n
+            - match_winner
+            - match_loser
+            - bye
+          example: top_n_per_group
+        rank:
+          type: integer
+          format: int32
+          description: Orden/posicion especifica de la regla cuando aplica.
+          example: 1
+        qualifiers:
+          type: integer
+          format: int32
+          description: Cantidad de clasificados que produce la regla cuando aplica.
+          example: 2
+        source_rank:
+          type: integer
+          format: int32
+          description: Posicion origen dentro de grupo/liga cuando aplica; por ejemplo 3 para mejores terceros.
+          example: 3
+        source_match_id:
+          type: string
+          description: Partido origen cuando la regla usa ganador o perdedor de un partido.
+          example: match-49
+        source_match_number:
+          type: integer
+          format: int32
+          description: Numero visible del partido origen cuando existe.
+          example: 49
+        target_match_id:
+          type: string
+          description: Partido destino cuando la regla llena un slot concreto.
+          example: match-49
+        target_match_number:
+          type: integer
+          format: int32
+          description: Numero visible del partido destino cuando existe.
+          example: 49
+        target_slot:
+          type: string
+          enum:
+            - ""
+            - home
+            - away
+          example: home
+        priority:
+          type: integer
+          format: int32
+          example: 1
+        label:
+          type: string
+          example: Clasifican los dos primeros de cada grupo
     CreatePoolRequest:
       type: object
       additionalProperties: false

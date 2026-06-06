@@ -28,6 +28,7 @@ func (r TournamentRepository) List(ctx context.Context) ([]domain.Tournament, er
 	for _, tournament := range r.tournaments {
 		summary := cloneTournament(tournament)
 		summary.Matches = nil
+		summary.AdvancementRules = nil
 		tournaments = append(tournaments, summary)
 	}
 
@@ -51,6 +52,7 @@ func (r TournamentRepository) GetBySlug(ctx context.Context, slug string) (domai
 func cloneTournament(tournament domain.Tournament) domain.Tournament {
 	tournament.Groups = cloneGroups(tournament.Groups)
 	tournament.Matches = slices.Clone(tournament.Matches)
+	tournament.AdvancementRules = slices.Clone(tournament.AdvancementRules)
 
 	return tournament
 }
@@ -93,7 +95,34 @@ func worldCup2026() domain.Tournament {
 			group("K", team("Portugal", "POR", "PRT"), team("DR Congo", "COD", "COD"), team("Uzbekistan", "UZB", "UZB"), team("Colombia", "COL", "COL")),
 			group("L", team("England", "ENG", "ENG"), team("Croatia", "CRO", "HRV"), team("Ghana", "GHA", "GHA"), team("Panama", "PAN", "PAN")),
 		},
-		Matches: worldCup2026Matches(),
+		Matches:          worldCup2026Matches(),
+		AdvancementRules: worldCup2026AdvancementRules(),
+	}
+}
+
+func worldCup2026AdvancementRules() []domain.AdvancementRule {
+	return []domain.AdvancementRule{
+		{
+			ID:            "fifa-world-cup-2026-advance-top-2",
+			TournamentID:  "fifa-world-cup-2026",
+			FromStageID:   "fifa-world-cup-2026-group-stage",
+			FromStageName: "Group Stage",
+			RuleType:      "top_n_per_group",
+			Qualifiers:    2,
+			Priority:      1,
+			Label:         "Clasifican los dos primeros de cada grupo",
+		},
+		{
+			ID:            "fifa-world-cup-2026-advance-best-thirds",
+			TournamentID:  "fifa-world-cup-2026",
+			FromStageID:   "fifa-world-cup-2026-group-stage",
+			FromStageName: "Group Stage",
+			RuleType:      "best_group_rank",
+			SourceRank:    3,
+			Qualifiers:    8,
+			Priority:      2,
+			Label:         "Clasifican los ocho mejores terceros",
+		},
 	}
 }
 

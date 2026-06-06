@@ -82,6 +82,10 @@ func TestTournamentRepositoryGetBySlugMapsTournament(t *testing.T) {
 			&fakeRows{values: [][]any{
 				matchRow("match-1", "tournament-1", "stage-1", "Group Stage", "group", nil, "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "team-south-africa", "South Africa", "RSA", "ZAF", "MEX", "RSA", matchStartsAt, "Mexico City Stadium", "scheduled"),
 			}},
+			&fakeRows{values: [][]any{
+				advancementRuleRow("rule-1", "tournament-1", "stage-1", "Group Stage", "stage-2", "Round of 32", "top_n_per_group", nil, int64(2), nil, nil, nil, nil, nil, nil, int64(1), "Top 2 per group"),
+				advancementRuleRow("rule-2", "tournament-1", "stage-2", "Round of 32", "stage-3", "Round of 16", "match_winner", nil, nil, nil, "match-49", int64(49), "match-57", int64(57), "home", int64(2), "Ganador partido 49"),
+			}},
 		},
 	}
 
@@ -90,14 +94,17 @@ func TestTournamentRepositoryGetBySlugMapsTournament(t *testing.T) {
 		t.Fatalf("GetBySlug returned error: %v", err)
 	}
 
-	if len(db.argsHistory) != 2 || db.argsHistory[0][0] != "fifa-world-cup-2026" || db.argsHistory[1][0] != "tournament-1" {
-		t.Fatalf("GetBySlug args history = %#v, want slug then tournament id", db.argsHistory)
+	if len(db.argsHistory) != 3 || db.argsHistory[0][0] != "fifa-world-cup-2026" || db.argsHistory[1][0] != "tournament-1" || db.argsHistory[2][0] != "tournament-1" {
+		t.Fatalf("GetBySlug args history = %#v, want slug then tournament id twice", db.argsHistory)
 	}
 	if !strings.Contains(db.queries[0], "WHERE t.slug = $1") {
 		t.Fatalf("GetBySlug query should filter by slug: %s", db.queries[0])
 	}
 	if !strings.Contains(db.queries[1], "FROM matches m") {
 		t.Fatalf("GetBySlug should query matches: %s", db.queries[1])
+	}
+	if !strings.Contains(db.queries[2], "FROM advancement_rules ar") {
+		t.Fatalf("GetBySlug should query advancement rules: %s", db.queries[2])
 	}
 	if tournament.Slug != "fifa-world-cup-2026" {
 		t.Fatalf("slug = %q, want fifa-world-cup-2026", tournament.Slug)
@@ -114,6 +121,17 @@ func TestTournamentRepositoryGetBySlugMapsTournament(t *testing.T) {
 	}
 	if !match.StartsAt.Equal(matchStartsAt) || match.Venue != "Mexico City Stadium" || match.Status != "scheduled" {
 		t.Fatalf("unexpected match details: %#v", match)
+	}
+	if len(tournament.AdvancementRules) != 2 {
+		t.Fatalf("len(tournament.AdvancementRules) = %d, want 2", len(tournament.AdvancementRules))
+	}
+	rule := tournament.AdvancementRules[0]
+	if rule.RuleType != "top_n_per_group" || rule.FromStageName != "Group Stage" || rule.ToStageName != "Round of 32" || rule.Qualifiers != 2 || rule.Label != "Top 2 per group" {
+		t.Fatalf("unexpected advancement rule: %#v", rule)
+	}
+	winnerRule := tournament.AdvancementRules[1]
+	if winnerRule.RuleType != "match_winner" || winnerRule.SourceMatchID != "match-49" || winnerRule.SourceMatchNumber != 49 || winnerRule.TargetMatchID != "match-57" || winnerRule.TargetMatchNumber != 57 || winnerRule.TargetSlot != "home" {
+		t.Fatalf("unexpected match winner advancement rule: %#v", winnerRule)
 	}
 }
 
@@ -194,6 +212,24 @@ func TestTournamentRepositoryGetBySlugReturnsMatchScanError(t *testing.T) {
 	_, err := NewTournamentRepository(db).GetBySlug(context.Background(), "fifa-world-cup-2026")
 	if !errors.Is(err, scanErr) {
 		t.Fatalf("err = %v, want match scan error", err)
+	}
+}
+
+func TestTournamentRepositoryGetBySlugReturnsAdvancementRulesQueryError(t *testing.T) {
+	queryErr := errors.New("advancement rules query failed")
+	db := &fakeQueryer{
+		rowsQueue: []Rows{
+			&fakeRows{values: [][]any{
+				row("tournament-1", "FIFA World Cup 2026", "fifa-world-cup-2026", "football", "groups", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil),
+			}},
+			&fakeRows{},
+		},
+		errQueue: []error{nil, nil, queryErr},
+	}
+
+	_, err := NewTournamentRepository(db).GetBySlug(context.Background(), "fifa-world-cup-2026")
+	if !errors.Is(err, queryErr) {
+		t.Fatalf("err = %v, want advancement rules query error", err)
 	}
 }
 
@@ -353,6 +389,10 @@ func matchRow(values ...any) []any {
 		return expanded
 	}
 
+	return values
+}
+
+func advancementRuleRow(values ...any) []any {
 	return values
 }
 
