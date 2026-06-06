@@ -1663,6 +1663,20 @@ func TestAPIUpdateTournamentTiebreakersErrors(t *testing.T) {
 		},
 	}, poolUseCaseStub{}, predictionUseCaseStub{})
 	assertStatus(t, forbiddenHandler, http.MethodPut, "/api/v1/tournaments/tournament-id/tiebreakers", `{"tiebreakers":["points"]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusForbidden)
+
+	globalPoolAdminHandler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(context.Context, string) (domain.User, error) {
+			user := testUser(now)
+			user.Role = domain.UserRolePoolAdmin
+			return user, nil
+		},
+	}, tournamentUseCaseStub{
+		updateTie: func(context.Context, ports.UpdateTournamentTiebreakersInput) (domain.Tournament, error) {
+			t.Fatal("UpdateTournamentTiebreakers should not be called for global pool_admin users")
+			return domain.Tournament{}, nil
+		},
+	}, poolUseCaseStub{}, predictionUseCaseStub{})
+	assertStatus(t, globalPoolAdminHandler, http.MethodPut, "/api/v1/tournaments/tournament-id/tiebreakers", `{"tiebreakers":["points"]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusForbidden)
 }
 
 func TestAPIUpdateMatchSlotOverrideErrors(t *testing.T) {
@@ -1698,6 +1712,20 @@ func TestAPIUpdateMatchSlotOverrideErrors(t *testing.T) {
 		},
 	}, poolUseCaseStub{}, predictionUseCaseStub{})
 	assertStatus(t, forbiddenHandler, http.MethodPut, "/api/v1/tournaments/tournament-id/matches/semi-2/slots", `{"reason":"manual"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusForbidden)
+
+	globalPoolAdminHandler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(context.Context, string) (domain.User, error) {
+			user := testUser(now)
+			user.Role = domain.UserRolePoolAdmin
+			return user, nil
+		},
+	}, tournamentUseCaseStub{
+		updateSlots: func(context.Context, ports.UpdateMatchSlotOverrideInput) (domain.Tournament, error) {
+			t.Fatal("UpdateMatchSlotOverride should not be called for global pool_admin users")
+			return domain.Tournament{}, nil
+		},
+	}, poolUseCaseStub{}, predictionUseCaseStub{})
+	assertStatus(t, globalPoolAdminHandler, http.MethodPut, "/api/v1/tournaments/tournament-id/matches/semi-2/slots", `{"reason":"manual"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusForbidden)
 }
 
 func TestAPIPendingPasswordChangeBlocksProtectedRoutes(t *testing.T) {
