@@ -1618,7 +1618,7 @@ func TestAPIGenerateKnockoutBracketErrors(t *testing.T) {
 	globalPoolAdminHandler := NewAPI(config.Config{}, authUseCaseStub{
 		profile: func(context.Context, string) (domain.User, error) {
 			user := testUser(now)
-			user.Role = domain.UserRolePoolAdmin
+			user.Role = domain.UserRole("pool_admin")
 			return user, nil
 		},
 	}, tournamentUseCaseStub{
@@ -1667,7 +1667,7 @@ func TestAPIUpdateTournamentTiebreakersErrors(t *testing.T) {
 	globalPoolAdminHandler := NewAPI(config.Config{}, authUseCaseStub{
 		profile: func(context.Context, string) (domain.User, error) {
 			user := testUser(now)
-			user.Role = domain.UserRolePoolAdmin
+			user.Role = domain.UserRole("pool_admin")
 			return user, nil
 		},
 	}, tournamentUseCaseStub{
@@ -1716,7 +1716,7 @@ func TestAPIUpdateMatchSlotOverrideErrors(t *testing.T) {
 	globalPoolAdminHandler := NewAPI(config.Config{}, authUseCaseStub{
 		profile: func(context.Context, string) (domain.User, error) {
 			user := testUser(now)
-			user.Role = domain.UserRolePoolAdmin
+			user.Role = domain.UserRole("pool_admin")
 			return user, nil
 		},
 	}, tournamentUseCaseStub{

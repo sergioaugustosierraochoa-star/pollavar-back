@@ -11,12 +11,12 @@ The backend is the source of truth for authorization. Frontend visibility only i
 
 | Role | Scope | Meaning |
 | --- | --- | --- |
-| `participant` | Global and pool | Regular user that can join pools and submit predictions. |
+| `participant` | Global and pool | Global default user role, and regular pool member role. |
 | `pool_admin` | Pool | User that can configure and operate a specific pool. |
 | `collection_responsible` | Pool responsibility | User configured as responsible for payment collection in a pool. |
 | `superadmin` | Global | Platform operator. Reserved for platform-wide administration. |
 
-`users.role = pool_admin` exists for backward compatibility, but pool administration must be decided with `pool_participants.role` for the target pool.
+Global roles are limited to `participant` and `superadmin`. Pool administration is always decided with `pool_participants.role` for the target pool.
 
 ## Permissions
 

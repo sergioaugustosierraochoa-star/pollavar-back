@@ -6,7 +6,6 @@ type UserRole string
 
 const (
 	UserRoleParticipant UserRole = "participant"
-	UserRolePoolAdmin   UserRole = "pool_admin"
 	UserRoleSuperAdmin  UserRole = "superadmin"
 )
 

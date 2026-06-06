@@ -3371,6 +3371,9 @@ components:
           example: admin@example.com
         role:
           type: string
+          enum:
+            - participant
+            - superadmin
           example: participant
         must_change_password:
           type: boolean
