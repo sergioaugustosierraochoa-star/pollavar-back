@@ -55,19 +55,22 @@ type teamResponse struct {
 }
 
 type matchResponse struct {
-	ID           string        `json:"id"`
-	TournamentID string        `json:"tournament_id"`
-	StageID      string        `json:"stage_id"`
-	GroupID      string        `json:"group_id"`
-	GroupName    string        `json:"group_name"`
-	MatchNumber  int           `json:"match_number"`
-	HomeTeam     *teamResponse `json:"home_team,omitempty"`
-	AwayTeam     *teamResponse `json:"away_team,omitempty"`
-	HomeSlot     string        `json:"home_slot"`
-	AwaySlot     string        `json:"away_slot"`
-	StartsAt     time.Time     `json:"starts_at"`
-	Venue        string        `json:"venue"`
-	Status       string        `json:"status"`
+	ID             string        `json:"id"`
+	TournamentID   string        `json:"tournament_id"`
+	StageID        string        `json:"stage_id"`
+	StageName      string        `json:"stage_name"`
+	StageType      string        `json:"stage_type"`
+	StageRoundSize int           `json:"stage_round_size"`
+	GroupID        string        `json:"group_id"`
+	GroupName      string        `json:"group_name"`
+	MatchNumber    int           `json:"match_number"`
+	HomeTeam       *teamResponse `json:"home_team,omitempty"`
+	AwayTeam       *teamResponse `json:"away_team,omitempty"`
+	HomeSlot       string        `json:"home_slot"`
+	AwaySlot       string        `json:"away_slot"`
+	StartsAt       time.Time     `json:"starts_at"`
+	Venue          string        `json:"venue"`
+	Status         string        `json:"status"`
 }
 
 func mapTournamentSummaries(tournaments []domain.Tournament) []tournamentSummaryResponse {
@@ -153,19 +156,22 @@ func mapTeam(team domain.Team) teamResponse {
 
 func mapMatch(match domain.Match) matchResponse {
 	return matchResponse{
-		ID:           match.ID,
-		TournamentID: match.TournamentID,
-		StageID:      match.StageID,
-		GroupID:      match.GroupID,
-		GroupName:    match.GroupName,
-		MatchNumber:  match.MatchNumber,
-		HomeTeam:     mapOptionalTeam(match.HomeTeam),
-		AwayTeam:     mapOptionalTeam(match.AwayTeam),
-		HomeSlot:     match.HomeSlot,
-		AwaySlot:     match.AwaySlot,
-		StartsAt:     match.StartsAt,
-		Venue:        match.Venue,
-		Status:       match.Status,
+		ID:             match.ID,
+		TournamentID:   match.TournamentID,
+		StageID:        match.StageID,
+		StageName:      match.StageName,
+		StageType:      match.StageType,
+		StageRoundSize: match.StageRoundSize,
+		GroupID:        match.GroupID,
+		GroupName:      match.GroupName,
+		MatchNumber:    match.MatchNumber,
+		HomeTeam:       mapOptionalTeam(match.HomeTeam),
+		AwayTeam:       mapOptionalTeam(match.AwayTeam),
+		HomeSlot:       match.HomeSlot,
+		AwaySlot:       match.AwaySlot,
+		StartsAt:       match.StartsAt,
+		Venue:          match.Venue,
+		Status:         match.Status,
 	}
 }
 

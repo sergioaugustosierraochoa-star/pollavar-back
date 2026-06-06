@@ -1480,6 +1480,7 @@ func scanPredictionMatch(row Row) (domain.Match, error) {
 	var match domain.Match
 	var groupID sql.NullString
 	var groupName sql.NullString
+	var stageRoundSize sql.NullInt64
 	var matchNumber sql.NullInt64
 	var homeTeamID sql.NullString
 	var homeTeamName sql.NullString
@@ -1500,6 +1501,7 @@ func scanPredictionMatch(row Row) (domain.Match, error) {
 		&match.StageID,
 		&match.StageName,
 		&match.StageType,
+		&stageRoundSize,
 		&groupID,
 		&groupName,
 		&matchNumber,
@@ -1523,6 +1525,7 @@ func scanPredictionMatch(row Row) (domain.Match, error) {
 
 	match.GroupID = stringValue(groupID)
 	match.GroupName = stringValue(groupName)
+	match.StageRoundSize = intValue(stageRoundSize)
 	match.MatchNumber = intValue(matchNumber)
 	match.HomeTeam = teamValue(homeTeamID, homeTeamName, homeTeamShortName, homeTeamCountryCode)
 	match.AwayTeam = teamValue(awayTeamID, awayTeamName, awayTeamShortName, awayTeamCountryCode)
@@ -1943,6 +1946,7 @@ SELECT
     m.stage_id::text,
     s.name,
     s.stage_type,
+    s.round_size,
     m.group_id::text,
     g.name,
     m.match_number,
@@ -1974,6 +1978,7 @@ SELECT
     m.stage_id::text,
     s.name,
     s.stage_type,
+    s.round_size,
     m.group_id::text,
     g.name,
     m.match_number,

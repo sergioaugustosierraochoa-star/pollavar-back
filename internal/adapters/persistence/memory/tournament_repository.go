@@ -195,21 +195,22 @@ func worldCup2026Matches() []domain.Match {
 
 func fixture(number int, groupName string, home string, away string, startsAt time.Time, venue string, teams map[string]domain.Team) domain.Match {
 	return domain.Match{
-		ID:           fmt.Sprintf("fifa-world-cup-2026-match-%03d", number),
-		TournamentID: "fifa-world-cup-2026",
-		StageID:      "fifa-world-cup-2026-group-stage",
-		StageName:    "Group Stage",
-		StageType:    "group",
-		GroupID:      "group-" + groupName,
-		GroupName:    groupName,
-		MatchNumber:  number,
-		HomeTeam:     teams[home],
-		AwayTeam:     teams[away],
-		HomeSlot:     home,
-		AwaySlot:     away,
-		StartsAt:     startsAt,
-		Venue:        venue,
-		Status:       "scheduled",
+		ID:             fmt.Sprintf("fifa-world-cup-2026-match-%03d", number),
+		TournamentID:   "fifa-world-cup-2026",
+		StageID:        "fifa-world-cup-2026-group-stage",
+		StageName:      "Group Stage",
+		StageType:      "group",
+		StageRoundSize: 0,
+		GroupID:        "group-" + groupName,
+		GroupName:      groupName,
+		MatchNumber:    number,
+		HomeTeam:       teams[home],
+		AwayTeam:       teams[away],
+		HomeSlot:       home,
+		AwaySlot:       away,
+		StartsAt:       startsAt,
+		Venue:          venue,
+		Status:         "scheduled",
 	}
 }
 

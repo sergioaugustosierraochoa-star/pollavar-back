@@ -38,19 +38,20 @@ type Team struct {
 }
 
 type Match struct {
-	ID           string
-	TournamentID string
-	StageID      string
-	StageName    string
-	StageType    string
-	GroupID      string
-	GroupName    string
-	MatchNumber  int
-	HomeTeam     Team
-	AwayTeam     Team
-	HomeSlot     string
-	AwaySlot     string
-	StartsAt     time.Time
-	Venue        string
-	Status       string
+	ID             string
+	TournamentID   string
+	StageID        string
+	StageName      string
+	StageType      string
+	StageRoundSize int
+	GroupID        string
+	GroupName      string
+	MatchNumber    int
+	HomeTeam       Team
+	AwayTeam       Team
+	HomeSlot       string
+	AwaySlot       string
+	StartsAt       time.Time
+	Venue          string
+	Status         string
 }

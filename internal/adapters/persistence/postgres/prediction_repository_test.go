@@ -17,7 +17,7 @@ import (
 func TestPredictionRepositoryGetMatchMapsMatch(t *testing.T) {
 	startsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
 	db := &fakePredictionQueryer{
-		row: predictionRow("match-id", "tournament-id", "stage-id", "Group Stage", "group", "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "team-south-africa", "South Africa", "RSA", "ZAF", "MEX", "RSA", startsAt, "Mexico City Stadium", "scheduled"),
+		row: predictionRow("match-id", "tournament-id", "stage-id", "Group Stage", "group", nil, "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "team-south-africa", "South Africa", "RSA", "ZAF", "MEX", "RSA", startsAt, "Mexico City Stadium", "scheduled"),
 	}
 
 	match, err := NewPredictionRepository(db).GetMatch(context.Background(), "tournament-id", "match-id")
@@ -62,8 +62,8 @@ func TestPredictionRepositoryGetMatchErrors(t *testing.T) {
 func TestPredictionRepositoryListMatchesMapsRows(t *testing.T) {
 	startsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
 	rows := &fakePredictionRows{values: [][]any{
-		predictionValues("match-1", "tournament-id", "stage-id", "Group Stage", "group", "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "team-south-africa", "South Africa", "RSA", "ZAF", "MEX", "RSA", startsAt, "Mexico City Stadium", "scheduled"),
-		predictionValues("match-2", "tournament-id", "stage-id", "Final", "knockout", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "W1", "W2", nil, nil, "scheduled"),
+		predictionValues("match-1", "tournament-id", "stage-id", "Group Stage", "group", nil, "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "team-south-africa", "South Africa", "RSA", "ZAF", "MEX", "RSA", startsAt, "Mexico City Stadium", "scheduled"),
+		predictionValues("match-2", "tournament-id", "stage-id", "Final", "knockout", int64(2), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "W1", "W2", nil, nil, "scheduled"),
 	}}
 	db := &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: rows}}
 
@@ -100,7 +100,7 @@ func TestPredictionRepositoryListMatchesErrors(t *testing.T) {
 		{
 			name: "scan error",
 			db: &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: &fakePredictionRows{
-				values:  [][]any{predictionValues("match-1", "tournament-id", "stage-id", "Group Stage", "group", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled")},
+				values:  [][]any{predictionValues("match-1", "tournament-id", "stage-id", "Group Stage", "group", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled")},
 				scanErr: scanErr,
 			}}},
 			wantErr: scanErr,
@@ -108,7 +108,7 @@ func TestPredictionRepositoryListMatchesErrors(t *testing.T) {
 		{
 			name: "rows error",
 			db: &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: &fakePredictionRows{
-				values: [][]any{predictionValues("match-1", "tournament-id", "stage-id", "Group Stage", "group", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled")},
+				values: [][]any{predictionValues("match-1", "tournament-id", "stage-id", "Group Stage", "group", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled")},
 				err:    rowsErr,
 			}}},
 			wantErr: rowsErr,

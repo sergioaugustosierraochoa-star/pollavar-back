@@ -2712,6 +2712,9 @@ components:
         - id
         - tournament_id
         - stage_id
+        - stage_name
+        - stage_type
+        - stage_round_size
         - group_id
         - group_name
         - match_number
@@ -2730,6 +2733,17 @@ components:
         stage_id:
           type: string
           example: group-stage
+        stage_name:
+          type: string
+          example: Group Stage
+        stage_type:
+          type: string
+          example: group
+        stage_round_size:
+          type: integer
+          format: int32
+          description: Tamaño del cuadro para fases eliminatorias; 0 cuando no aplica.
+          example: 0
         group_id:
           type: string
           example: group-a

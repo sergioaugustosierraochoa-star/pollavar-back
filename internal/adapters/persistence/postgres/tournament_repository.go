@@ -214,6 +214,7 @@ func scanMatches(resultRows Rows) ([]domain.Match, error) {
 		var stageID string
 		var stageName string
 		var stageType string
+		var stageRoundSize sql.NullInt64
 		var groupID sql.NullString
 		var groupName sql.NullString
 		var matchNumber sql.NullInt64
@@ -237,6 +238,7 @@ func scanMatches(resultRows Rows) ([]domain.Match, error) {
 			&stageID,
 			&stageName,
 			&stageType,
+			&stageRoundSize,
 			&groupID,
 			&groupName,
 			&matchNumber,
@@ -258,21 +260,22 @@ func scanMatches(resultRows Rows) ([]domain.Match, error) {
 		}
 
 		matches = append(matches, domain.Match{
-			ID:           matchID,
-			TournamentID: tournamentID,
-			StageID:      stageID,
-			StageName:    stageName,
-			StageType:    stageType,
-			GroupID:      stringValue(groupID),
-			GroupName:    stringValue(groupName),
-			MatchNumber:  intValue(matchNumber),
-			HomeTeam:     teamValue(homeTeamID, homeTeamName, homeTeamShortName, homeTeamCountryCode),
-			AwayTeam:     teamValue(awayTeamID, awayTeamName, awayTeamShortName, awayTeamCountryCode),
-			HomeSlot:     stringValue(homeSlot),
-			AwaySlot:     stringValue(awaySlot),
-			StartsAt:     timeValue(startsAt),
-			Venue:        stringValue(venue),
-			Status:       status,
+			ID:             matchID,
+			TournamentID:   tournamentID,
+			StageID:        stageID,
+			StageName:      stageName,
+			StageType:      stageType,
+			StageRoundSize: intValue(stageRoundSize),
+			GroupID:        stringValue(groupID),
+			GroupName:      stringValue(groupName),
+			MatchNumber:    intValue(matchNumber),
+			HomeTeam:       teamValue(homeTeamID, homeTeamName, homeTeamShortName, homeTeamCountryCode),
+			AwayTeam:       teamValue(awayTeamID, awayTeamName, awayTeamShortName, awayTeamCountryCode),
+			HomeSlot:       stringValue(homeSlot),
+			AwaySlot:       stringValue(awaySlot),
+			StartsAt:       timeValue(startsAt),
+			Venue:          stringValue(venue),
+			Status:         status,
 		})
 	}
 
@@ -361,6 +364,7 @@ SELECT
     m.stage_id::text,
     s.name,
     s.stage_type,
+    s.round_size,
     m.group_id::text,
     g.name,
     m.match_number,
