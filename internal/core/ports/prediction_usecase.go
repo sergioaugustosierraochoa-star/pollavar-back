@@ -170,6 +170,7 @@ type PredictionUseCase interface {
 	ListUserPredictionStatuses(ctx context.Context, poolID string, userID string) ([]domain.PredictionMatchStatus, error)
 	ListPoolRanking(ctx context.Context, poolID string, userID string) ([]domain.RankingEntry, error)
 	ListUserPointDetails(ctx context.Context, poolID string, userID string, targetUserID string) ([]domain.PointEventDetail, error)
+	ListUserClosedPredictions(ctx context.Context, poolID string, userID string, targetUserID string) ([]domain.ClosedPrediction, error)
 	SaveStandingPrediction(ctx context.Context, input SaveStandingPredictionInput) (domain.StandingPrediction, error)
 	ListUserStandingPredictions(ctx context.Context, poolID string, userID string) ([]domain.StandingPrediction, error)
 }

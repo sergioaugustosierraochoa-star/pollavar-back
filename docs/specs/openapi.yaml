@@ -2689,6 +2689,59 @@ paths:
                     code: user_not_found
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/ranking/{user_id}/closed-predictions:
+    get:
+      tags:
+        - Predictions
+      summary: Lista los pronosticos cerrados visibles de un participante.
+      operationId: listUserClosedPredictions
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+        - name: user_id
+          in: path
+          required: true
+          description: ID del participante dentro de la polla.
+          schema:
+            type: string
+          example: user-id
+      responses:
+        "200":
+          description: Pronosticos de partidos que ya cerraron para el participante.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClosedPredictionListEnvelope"
+        "401":
+          description: Usuario no autenticado o fuera de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "404":
+          description: Polla o participante no encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                pool:
+                  value:
+                    code: pool_not_found
+                user:
+                  value:
+                    code: user_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/predictions/{match_id}:
     put:
       tags:
@@ -4504,6 +4557,16 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PointEventDetail"
+    ClosedPredictionListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClosedPrediction"
     PredictionSummary:
       type: object
       additionalProperties: false
@@ -5298,6 +5361,89 @@ components:
           example: true
         participant:
           $ref: "#/components/schemas/PoolParticipant"
+    ClosedPrediction:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - user_id
+        - match_id
+        - match_number
+        - stage_name
+        - group_name
+        - home_team_name
+        - away_team_name
+        - starts_at
+        - closes_at
+        - has_score
+        - home_score
+        - away_score
+        - outcome
+        - predicted_at
+        - last_updated_at
+      properties:
+        id:
+          type: string
+          example: prediction-id
+        pool_id:
+          type: string
+          example: pool-id
+        user_id:
+          type: string
+          example: user-id
+        match_id:
+          type: string
+          example: match-id
+        match_number:
+          type: integer
+          format: int32
+          example: 12
+        stage_name:
+          type: string
+          example: Fase de grupos
+        group_name:
+          type: string
+          example: Grupo A
+        home_team_name:
+          type: string
+          example: Mexico
+        away_team_name:
+          type: string
+          example: Canada
+        starts_at:
+          type: string
+          format: date-time
+        closes_at:
+          type: string
+          format: date-time
+        has_score:
+          type: boolean
+          example: true
+        home_score:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 2
+        away_score:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 1
+        outcome:
+          type: string
+          enum:
+            - home
+            - draw
+            - away
+            - ""
+          example: home
+        predicted_at:
+          type: string
+          format: date-time
+        last_updated_at:
+          type: string
+          format: date-time
     RankingTiebreakerCode:
       type: string
       enum:

@@ -1191,6 +1191,61 @@ func (s PredictionService) ListUserPointDetails(ctx context.Context, poolID stri
 	return s.predictions.ListPointEventDetailsByPoolUser(ctx, pool.ID, normalizedTargetUserID)
 }
 
+func (s PredictionService) ListUserClosedPredictions(ctx context.Context, poolID string, userID string, targetUserID string) ([]domain.ClosedPrediction, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	normalizedTargetUserID := strings.TrimSpace(targetUserID)
+	if normalizedPoolID == "" || normalizedUserID == "" || normalizedTargetUserID == "" {
+		return nil, domain.ErrUnauthorized
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return nil, err
+	}
+	if !poolHasParticipant(pool, normalizedTargetUserID) {
+		return nil, domain.ErrUserNotFound
+	}
+
+	matches, err := s.predictions.ListMatches(ctx, pool.TournamentID)
+	if err != nil {
+		return nil, err
+	}
+	predictions, err := s.predictions.ListByPoolUser(ctx, pool.ID, normalizedTargetUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	predictionsByMatch := make(map[string]domain.Prediction, len(predictions))
+	for _, prediction := range predictions {
+		predictionsByMatch[prediction.MatchID] = prediction
+	}
+
+	now := s.now().UTC()
+	closed := make([]domain.ClosedPrediction, 0)
+	for _, match := range matches {
+		if !isMatchPredictionClosed(match, pool.PredictionCloseHoursBefore, now) {
+			continue
+		}
+		prediction, ok := predictionsByMatch[match.ID]
+		if !ok {
+			continue
+		}
+		closed = append(closed, domain.ClosedPrediction{
+			Prediction: prediction,
+			Match:      match,
+			ClosesAt:   match.StartsAt.Add(-time.Duration(pool.PredictionCloseHoursBefore) * time.Hour),
+		})
+	}
+	sort.SliceStable(closed, func(i int, j int) bool {
+		if !closed[i].Match.StartsAt.Equal(closed[j].Match.StartsAt) {
+			return closed[i].Match.StartsAt.Before(closed[j].Match.StartsAt)
+		}
+		return closed[i].Match.MatchNumber < closed[j].Match.MatchNumber
+	})
+	return closed, nil
+}
+
 func (s PredictionService) SaveStandingPrediction(ctx context.Context, input ports.SaveStandingPredictionInput) (domain.StandingPrediction, error) {
 	poolID := strings.TrimSpace(input.PoolID)
 	userID := strings.TrimSpace(input.UserID)

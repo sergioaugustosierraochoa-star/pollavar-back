@@ -92,6 +92,7 @@ func (a *API) routes() {
 	a.mux.HandleFunc("GET /api/v1/pools/{id}/official-standings/audit-logs", a.listOfficialStandingAuditLogs)
 	a.mux.HandleFunc("GET /api/v1/pools/{id}/ranking", a.listRanking)
 	a.mux.HandleFunc("GET /api/v1/pools/{id}/ranking/{user_id}/points", a.listPointDetails)
+	a.mux.HandleFunc("GET /api/v1/pools/{id}/ranking/{user_id}/closed-predictions", a.listClosedPredictions)
 	a.mux.HandleFunc("GET /api/v1/pools/{id}/predictions", a.listPredictions)
 	a.mux.HandleFunc("GET /api/v1/pools/{id}/predictions/summary", a.getPredictionSummary)
 	a.mux.HandleFunc("GET /api/v1/pools/{id}/predictions/statuses", a.listPredictionStatuses)

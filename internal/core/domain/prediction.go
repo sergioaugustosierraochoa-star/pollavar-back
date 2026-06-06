@@ -46,6 +46,12 @@ type Prediction struct {
 	UpdatedAt time.Time
 }
 
+type ClosedPrediction struct {
+	Prediction Prediction
+	Match      Match
+	ClosesAt   time.Time
+}
+
 type StandingPrediction struct {
 	ID        string
 	PoolID    string

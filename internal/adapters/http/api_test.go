@@ -270,6 +270,7 @@ type predictionUseCaseStub struct {
 	statuses              func(context.Context, string, string) ([]domain.PredictionMatchStatus, error)
 	ranking               func(context.Context, string, string) ([]domain.RankingEntry, error)
 	pointDetails          func(context.Context, string, string, string) ([]domain.PointEventDetail, error)
+	closedPredictions     func(context.Context, string, string, string) ([]domain.ClosedPrediction, error)
 	saveStanding          func(context.Context, ports.SaveStandingPredictionInput) (domain.StandingPrediction, error)
 	listStandings         func(context.Context, string, string) ([]domain.StandingPrediction, error)
 }
@@ -447,6 +448,13 @@ func (s predictionUseCaseStub) ListUserPredictions(ctx context.Context, poolID s
 		return nil, errors.New("unexpected list predictions")
 	}
 	return s.list(ctx, poolID, userID)
+}
+
+func (s predictionUseCaseStub) ListUserClosedPredictions(ctx context.Context, poolID string, userID string, targetUserID string) ([]domain.ClosedPrediction, error) {
+	if s.closedPredictions == nil {
+		return nil, errors.New("unexpected list closed predictions")
+	}
+	return s.closedPredictions(ctx, poolID, userID, targetUserID)
 }
 
 func (s predictionUseCaseStub) GetPredictionSummary(ctx context.Context, poolID string, userID string) (domain.PredictionSummary, error) {

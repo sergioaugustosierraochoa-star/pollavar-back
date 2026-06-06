@@ -320,6 +320,26 @@ type pointEventDetailResponse struct {
 	CreatedAt            time.Time `json:"created_at"`
 }
 
+type closedPredictionResponse struct {
+	ID            string    `json:"id"`
+	PoolID        string    `json:"pool_id"`
+	UserID        string    `json:"user_id"`
+	MatchID       string    `json:"match_id"`
+	MatchNumber   int       `json:"match_number"`
+	StageName     string    `json:"stage_name"`
+	GroupName     string    `json:"group_name"`
+	HomeTeamName  string    `json:"home_team_name"`
+	AwayTeamName  string    `json:"away_team_name"`
+	StartsAt      time.Time `json:"starts_at"`
+	ClosesAt      time.Time `json:"closes_at"`
+	HasScore      bool      `json:"has_score"`
+	HomeScore     int       `json:"home_score"`
+	AwayScore     int       `json:"away_score"`
+	Outcome       string    `json:"outcome"`
+	PredictedAt   time.Time `json:"predicted_at"`
+	LastUpdatedAt time.Time `json:"last_updated_at"`
+}
+
 func mapPredictions(predictions []domain.Prediction) []predictionResponse {
 	responses := make([]predictionResponse, 0, len(predictions))
 	for _, prediction := range predictions {
@@ -454,6 +474,14 @@ func mapPointEventDetails(details []domain.PointEventDetail) []pointEventDetailR
 		responses = append(responses, mapPointEventDetail(detail))
 	}
 
+	return responses
+}
+
+func mapClosedPredictions(predictions []domain.ClosedPrediction) []closedPredictionResponse {
+	responses := make([]closedPredictionResponse, 0, len(predictions))
+	for _, prediction := range predictions {
+		responses = append(responses, mapClosedPrediction(prediction))
+	}
 	return responses
 }
 
@@ -764,6 +792,28 @@ func mapMatchResult(result domain.MatchResult) matchResultResponse {
 		AwayScore:    result.AwayScore,
 		ResultStatus: result.ResultStatus,
 		RecordedAt:   result.RecordedAt,
+	}
+}
+
+func mapClosedPrediction(closed domain.ClosedPrediction) closedPredictionResponse {
+	return closedPredictionResponse{
+		ID:            closed.Prediction.ID,
+		PoolID:        closed.Prediction.PoolID,
+		UserID:        closed.Prediction.UserID,
+		MatchID:       closed.Prediction.MatchID,
+		MatchNumber:   closed.Match.MatchNumber,
+		StageName:     closed.Match.StageName,
+		GroupName:     closed.Match.GroupName,
+		HomeTeamName:  closed.Match.HomeTeam.Name,
+		AwayTeamName:  closed.Match.AwayTeam.Name,
+		StartsAt:      closed.Match.StartsAt,
+		ClosesAt:      closed.ClosesAt,
+		HasScore:      closed.Prediction.HasScore,
+		HomeScore:     closed.Prediction.HomeScore,
+		AwayScore:     closed.Prediction.AwayScore,
+		Outcome:       string(closed.Prediction.Outcome),
+		PredictedAt:   closed.Prediction.CreatedAt,
+		LastUpdatedAt: closed.Prediction.UpdatedAt,
 	}
 }
 

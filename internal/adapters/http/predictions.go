@@ -899,6 +899,23 @@ func (a *API) listPointDetails(w http.ResponseWriter, req *http.Request) {
 	})
 }
 
+func (a *API) listClosedPredictions(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	predictions, err := a.predictions.ListUserClosedPredictions(req.Context(), req.PathValue("id"), user.ID, req.PathValue("user_id"))
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapClosedPredictions(predictions),
+	})
+}
+
 func writePredictionError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, domain.ErrInvalidInput):
