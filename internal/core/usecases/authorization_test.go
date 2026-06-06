@@ -10,14 +10,17 @@ import (
 
 func TestRequirePoolAdmin(t *testing.T) {
 	tests := []struct {
-		name    string
-		poolID  string
-		userID  string
-		pool    domain.Pool
-		wantErr error
+		name                 string
+		poolID               string
+		userID               string
+		wantRepositoryUserID string
+		pool                 domain.Pool
+		getErr               error
+		wantErr              error
 	}{
 		{name: "blank", poolID: " ", userID: "user-id", wantErr: domain.ErrUnauthorized},
 		{name: "participant", poolID: "pool-id", userID: "user-id", pool: domain.Pool{CurrentUserRole: domain.PoolParticipantRoleParticipant}, wantErr: domain.ErrForbidden},
+		{name: "admin from another pool", poolID: "pool-id", userID: "admin-id", wantRepositoryUserID: "admin-id", getErr: domain.ErrPoolNotFound, wantErr: domain.ErrPoolNotFound},
 		{name: "admin", poolID: " pool-id ", userID: " user-id ", pool: domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}},
 	}
 
@@ -28,8 +31,15 @@ func TestRequirePoolAdmin(t *testing.T) {
 					if tt.wantErr == domain.ErrUnauthorized {
 						t.Fatal("GetByIDForUser should not be called for blank input")
 					}
-					if poolID != "pool-id" || userID != "user-id" {
-						t.Fatalf("GetByIDForUser = %q/%q, want pool-id/user-id", poolID, userID)
+					wantUserID := tt.wantRepositoryUserID
+					if wantUserID == "" {
+						wantUserID = "user-id"
+					}
+					if poolID != "pool-id" || userID != wantUserID {
+						t.Fatalf("GetByIDForUser = %q/%q, want pool-id/%s", poolID, userID, wantUserID)
+					}
+					if tt.getErr != nil {
+						return domain.Pool{}, tt.getErr
 					}
 					return tt.pool, nil
 				},

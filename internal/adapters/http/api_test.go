@@ -1728,6 +1728,219 @@ func TestAPIUpdateMatchSlotOverrideErrors(t *testing.T) {
 	assertStatus(t, globalPoolAdminHandler, http.MethodPut, "/api/v1/tournaments/tournament-id/matches/semi-2/slots", `{"reason":"manual"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusForbidden)
 }
 
+func TestAPIAdministrativePoolEndpointsMapForbidden(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	headers := map[string]string{"Authorization": "Bearer token"}
+
+	cases := []struct {
+		name        string
+		method      string
+		path        string
+		body        string
+		pools       poolUseCaseStub
+		predictions predictionUseCaseStub
+	}{
+		{
+			name:   "update payment",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/payments/participant-id",
+			body:   `{"amount_cents":5000000,"currency":"COP","payment_method":"bank_transfer","reference":"TRX-1","status":"confirmed"}`,
+			pools: poolUseCaseStub{
+				upsertPayment: func(context.Context, ports.UpsertPoolPaymentInput) (domain.Payment, error) {
+					return domain.Payment{}, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "update prize rules",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/prize-rules",
+			body:   `{"rules":[{"position":1,"percentage":100,"description":"Ganador"}]}`,
+			pools: poolUseCaseStub{
+				updatePrizes: func(context.Context, ports.UpdatePrizeRulesInput) ([]domain.PrizeRule, error) {
+					return nil, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "update scoring rules",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/scoring-rules",
+			body:   `{"rules":[{"code":"exact_score","points":7,"enabled":true}]}`,
+			pools: poolUseCaseStub{
+				updateScoring: func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error) {
+					return nil, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "update prediction settings",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/prediction-settings",
+			body:   `{"prediction_mode":"outcome","match_result_scoring_mode":"cumulative"}`,
+			pools: poolUseCaseStub{
+				updateSettings: func(context.Context, ports.UpdatePredictionSettingsInput) (domain.Pool, error) {
+					return domain.Pool{}, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "update theme",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/theme",
+			body:   `{"display_name":"Mundialistas","logo_url":"https://cdn.example.com/logo.png","banner_url":"/assets/banner.png","primary_color":"#007A3D","secondary_color":"#101828","accent_color":"#C8A45D"}`,
+			pools: poolUseCaseStub{
+				updateTheme: func(context.Context, ports.UpdatePoolThemeInput) (domain.Pool, error) {
+					return domain.Pool{}, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "update ranking tie policy",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/ranking-tie-policy",
+			body:   `{"policy":"manual"}`,
+			pools: poolUseCaseStub{
+				updateTiePolicy: func(context.Context, ports.UpdateRankingTiePolicyInput) (domain.Pool, error) {
+					return domain.Pool{}, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "update ranking tiebreakers",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/ranking-tiebreakers",
+			body:   `{"tiebreakers":[{"code":"exact_score","enabled":true}]}`,
+			pools: poolUseCaseStub{
+				updateTiebreakers: func(context.Context, ports.UpdateRankingTiebreakersInput) ([]domain.RankingTiebreaker, error) {
+					return nil, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "update manual tiebreakers",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/ranking-manual-tiebreakers",
+			body:   `{"reason":"Decision auditada","decisions":[{"user_id":"participant-id"}]}`,
+			pools: poolUseCaseStub{
+				updateManualTies: func(context.Context, ports.UpdateRankingManualTiebreakersInput) ([]domain.RankingManualTiebreaker, error) {
+					return nil, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "generate prediction snapshot",
+			method: http.MethodPost,
+			path:   "/api/v1/pools/pool-id/matches/match-id/prediction-snapshot",
+			predictions: predictionUseCaseStub{
+				snapshot: func(context.Context, string, string, string) (domain.PredictionSnapshot, error) {
+					return domain.PredictionSnapshot{}, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "save underdog bonus",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/underdog-bonuses/match-id",
+			body:   `{"enabled":true,"outcome":"away","home_probability":70.5,"draw_probability":20,"away_probability":9.5}`,
+			predictions: predictionUseCaseStub{
+				saveBonus: func(context.Context, ports.SaveMatchUnderdogBonusInput) (domain.MatchUnderdogBonus, error) {
+					return domain.MatchUnderdogBonus{}, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "update prediction settings overrides",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/prediction-settings-overrides",
+			body:   `{"overrides":[{"scope_type":"stage","stage_id":"stage-id","prediction_mode":"outcome","match_result_scoring_mode":"cumulative","underdog_bonus_enabled":true,"underdog_bonus_points":5}]}`,
+			predictions: predictionUseCaseStub{
+				updateOverrides: func(context.Context, ports.UpdatePredictionSettingsOverridesInput) ([]domain.PredictionSettingsOverride, error) {
+					return nil, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "save global prediction template",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/global-prediction-templates/global_best_defense",
+			body:   `{"label":"Valla menos vencida","value_type":"team","sport":"football","category":"teams","resolution_mode":"manual","enabled":true,"points_enabled":true,"prize_enabled":false,"points":4,"sort_order":65,"default_enabled":false}`,
+			predictions: predictionUseCaseStub{
+				saveGlobalTemplate: func(context.Context, ports.GlobalPredictionTemplateInput) (domain.GlobalPredictionTemplate, error) {
+					return domain.GlobalPredictionTemplate{}, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "update global prediction definitions",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/global-prediction-definitions",
+			body:   `{"definitions":[{"code":"global_champion","label":"Campeon","value_type":"team","enabled":true,"points_enabled":true,"prize_enabled":false,"points":10,"sort_order":1}]}`,
+			predictions: predictionUseCaseStub{
+				updateGlobalDefs: func(context.Context, ports.UpdateGlobalPredictionDefinitionsInput) ([]domain.GlobalPredictionDefinition, error) {
+					return nil, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "save global result",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/global-results/global_champion",
+			body:   `{"value_text":"Colombia"}`,
+			predictions: predictionUseCaseStub{
+				saveGlobalResult: func(context.Context, ports.SaveGlobalPredictionResultInput) (domain.GlobalPredictionResult, error) {
+					return domain.GlobalPredictionResult{}, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "update global aliases",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/global-results/global_top_scorer/aliases",
+			body:   `{"alias_values":["Mbappe"]}`,
+			predictions: predictionUseCaseStub{
+				updateGlobalAliases: func(context.Context, ports.UpdateGlobalPredictionAliasesInput) (domain.GlobalPredictionAnswerSummary, error) {
+					return domain.GlobalPredictionAnswerSummary{}, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "save match result",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/match-results/match-id",
+			body:   `{"home_score":2,"away_score":1,"result_status":"final"}`,
+			predictions: predictionUseCaseStub{
+				saveResult: func(context.Context, ports.SaveMatchResultInput) (domain.MatchResult, error) {
+					return domain.MatchResult{}, domain.ErrForbidden
+				},
+			},
+		},
+		{
+			name:   "replace official standings",
+			method: http.MethodPut,
+			path:   "/api/v1/pools/pool-id/official-standings",
+			body:   `{"stage_id":"group-stage","group_id":"group-a","reason":"Ajuste oficial","standings":[{"team_id":"team-a","position":1},{"team_id":"team-b","position":2}]}`,
+			predictions: predictionUseCaseStub{
+				replaceOfficial: func(context.Context, ports.ReplaceOfficialStandingsInput) ([]domain.OfficialStanding, error) {
+					return nil, domain.ErrForbidden
+				},
+			},
+		},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := NewAPI(config.Config{}, authUseCaseStub{
+				profile: func(context.Context, string) (domain.User, error) {
+					return testUser(now), nil
+				},
+			}, tournamentUseCaseStub{}, tt.pools, tt.predictions)
+
+			assertStatus(t, handler, tt.method, tt.path, tt.body, headers, http.StatusForbidden)
+		})
+	}
+}
+
 func TestAPIPendingPasswordChangeBlocksProtectedRoutes(t *testing.T) {
 	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
 	changePasswordCalled := false
