@@ -165,12 +165,9 @@ func (s PoolService) UpdatePoolRankingTiePolicy(ctx context.Context, input ports
 		return domain.Pool{}, domain.ErrInvalidInput
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	pool, _, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
 	if err != nil {
 		return domain.Pool{}, err
-	}
-	if !pool.CanManagePrizeRules() {
-		return domain.Pool{}, domain.ErrForbidden
 	}
 
 	if err := s.pools.UpdateRankingTiePolicy(ctx, pool.ID, policy, s.now().UTC()); err != nil {
@@ -206,12 +203,9 @@ func (s PoolService) UpdatePoolRankingTiebreakers(ctx context.Context, input por
 		return nil, domain.ErrUnauthorized
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	pool, _, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
 	if err != nil {
 		return nil, err
-	}
-	if !pool.CanManagePrizeRules() {
-		return nil, domain.ErrForbidden
 	}
 
 	tiebreakers, err := normalizeRankingTiebreakerInputs(pool.ID, input.Tiebreakers, s.now().UTC())
@@ -246,25 +240,22 @@ func (s PoolService) UpdatePoolRankingManualTiebreakers(ctx context.Context, inp
 		return nil, domain.ErrInvalidInput
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	pool, normalizedUserID, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
 	if err != nil {
 		return nil, err
-	}
-	if !pool.CanManagePrizeRules() {
-		return nil, domain.ErrForbidden
 	}
 
 	current, err := s.pools.ListRankingManualTiebreakers(ctx, pool.ID)
 	if err != nil {
 		return nil, err
 	}
-	decisions, err := normalizeRankingManualTiebreakerInputs(pool, userID, reason, input.Decisions, s.now().UTC())
+	decisions, err := normalizeRankingManualTiebreakerInputs(pool, normalizedUserID, reason, input.Decisions, s.now().UTC())
 	if err != nil {
 		return nil, err
 	}
 	audit := domain.RankingManualTiebreakerAuditLog{
 		PoolID:   pool.ID,
-		ActorID:  userID,
+		ActorID:  normalizedUserID,
 		Reason:   reason,
 		Previous: current,
 		Current:  decisions,
