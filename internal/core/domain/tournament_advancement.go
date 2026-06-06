@@ -7,6 +7,7 @@ const (
 	AdvancementRuleMatchLoser    = "match_loser"
 	AdvancementRuleTopNPerGroup  = "top_n_per_group"
 	AdvancementRuleBestGroupRank = "best_group_rank"
+	AdvancementRuleBye           = "bye"
 	MatchSlotGroupPosition       = "group_position"
 	MatchSlotBestGroupRank       = "best_group_rank"
 	MatchResultStatusFinal       = "final"
@@ -33,7 +34,7 @@ func ResolveMatchAdvancementSlots(matches []Match, rules []AdvancementRule, resu
 		changed := false
 		resolvedTargets := make(map[string]struct{}, len(rules))
 		for _, rule := range rules {
-			if rule.RuleType != AdvancementRuleMatchWinner && rule.RuleType != AdvancementRuleMatchLoser {
+			if rule.RuleType != AdvancementRuleMatchWinner && rule.RuleType != AdvancementRuleMatchLoser && rule.RuleType != AdvancementRuleBye {
 				continue
 			}
 			targetKey := advancementTargetKey(rule)
@@ -43,7 +44,10 @@ func ResolveMatchAdvancementSlots(matches []Match, rules []AdvancementRule, resu
 			sourceIndex, hasSource := matchIndexes[rule.SourceMatchID]
 			targetIndex, hasTarget := matchIndexes[rule.TargetMatchID]
 			result, hasResult := resultsByMatch[rule.SourceMatchID]
-			if !hasSource || !hasTarget || !hasResult {
+			if !hasSource || !hasTarget {
+				continue
+			}
+			if rule.RuleType != AdvancementRuleBye && !hasResult {
 				continue
 			}
 
@@ -337,6 +341,9 @@ func advancementTargetKey(rule AdvancementRule) string {
 }
 
 func advancedTeam(match Match, result MatchResult, ruleType string) (Team, bool) {
+	if ruleType == AdvancementRuleBye {
+		return byeTeam(match)
+	}
 	if result.HomeScore == result.AwayScore {
 		return Team{}, false
 	}
@@ -351,6 +358,16 @@ func advancedTeam(match Match, result MatchResult, ruleType string) (Team, bool)
 		return match.AwayTeam, true
 	}
 	return match.HomeTeam, true
+}
+
+func byeTeam(match Match) (Team, bool) {
+	if match.HomeTeam.ID != "" && match.AwayTeam.ID == "" {
+		return match.HomeTeam, true
+	}
+	if match.AwayTeam.ID != "" && match.HomeTeam.ID == "" {
+		return match.AwayTeam, true
+	}
+	return Team{}, false
 }
 
 func assignAdvancedTeam(match *Match, targetSlot string, team Team) bool {

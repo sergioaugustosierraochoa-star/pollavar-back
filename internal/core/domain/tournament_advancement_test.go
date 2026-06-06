@@ -95,6 +95,75 @@ func TestResolveMatchAdvancementSlotsKeepsFirstRuleForConflictingTarget(t *testi
 	}
 }
 
+func TestResolveMatchAdvancementSlotsResolvesBye(t *testing.T) {
+	matches := []Match{
+		{ID: "bye-source", HomeTeam: Team{ID: "team-a", Name: "Alpha"}},
+		{ID: "quarterfinal"},
+	}
+	rules := []AdvancementRule{{RuleType: AdvancementRuleBye, SourceMatchID: "bye-source", TargetMatchID: "quarterfinal", TargetSlot: "home"}}
+
+	resolved := ResolveMatchAdvancementSlots(matches, rules, nil)
+
+	if resolved[1].HomeTeam.ID != "team-a" {
+		t.Fatalf("bye target home team = %#v, want team-a", resolved[1].HomeTeam)
+	}
+	if matches[1].HomeTeam.ID != "" {
+		t.Fatalf("ResolveMatchAdvancementSlots should not mutate input matches: %#v", matches)
+	}
+}
+
+func TestResolveMatchAdvancementSlotsSkipsUnresolvedOrAmbiguousBye(t *testing.T) {
+	tests := []struct {
+		name        string
+		sourceMatch Match
+	}{
+		{name: "empty source", sourceMatch: Match{ID: "bye-source"}},
+		{
+			name: "two teams source",
+			sourceMatch: Match{
+				ID:       "bye-source",
+				HomeTeam: Team{ID: "team-a"},
+				AwayTeam: Team{ID: "team-b"},
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			matches := []Match{test.sourceMatch, {ID: "quarterfinal"}}
+			rules := []AdvancementRule{{RuleType: AdvancementRuleBye, SourceMatchID: "bye-source", TargetMatchID: "quarterfinal", TargetSlot: "home"}}
+
+			resolved := ResolveMatchAdvancementSlots(matches, rules, nil)
+
+			if resolved[1].HomeTeam.ID != "" {
+				t.Fatalf("unresolved or ambiguous bye should not resolve target: %#v", resolved[1].HomeTeam)
+			}
+		})
+	}
+}
+
+func TestResolveMatchAdvancementSlotsCascadesByeIntoWinnerRule(t *testing.T) {
+	matches := []Match{
+		{ID: "bye-source", AwayTeam: Team{ID: "team-a"}},
+		{ID: "quarterfinal", AwayTeam: Team{ID: "team-b"}},
+		{ID: "semifinal"},
+	}
+	rules := []AdvancementRule{
+		{RuleType: AdvancementRuleBye, SourceMatchID: "bye-source", TargetMatchID: "quarterfinal", TargetSlot: "home"},
+		{RuleType: AdvancementRuleMatchWinner, SourceMatchID: "quarterfinal", TargetMatchID: "semifinal", TargetSlot: "away"},
+	}
+	results := []MatchResult{{MatchID: "quarterfinal", HomeScore: 2, AwayScore: 0, ResultStatus: MatchResultStatusFinal}}
+
+	resolved := ResolveMatchAdvancementSlots(matches, rules, results)
+
+	if resolved[1].HomeTeam.ID != "team-a" {
+		t.Fatalf("quarterfinal home team = %#v, want bye team-a", resolved[1].HomeTeam)
+	}
+	if resolved[2].AwayTeam.ID != "team-a" {
+		t.Fatalf("semifinal away team = %#v, want cascaded winner team-a", resolved[2].AwayTeam)
+	}
+}
+
 func TestResolveMatchAdvancementSlotsResolvesTopNPerGroup(t *testing.T) {
 	matches := []Match{
 		{
