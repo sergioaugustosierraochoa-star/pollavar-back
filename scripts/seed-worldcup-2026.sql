@@ -335,6 +335,10 @@ INSERT INTO matches (
     away_team_id,
     home_slot,
     away_slot,
+    home_slot_type,
+    home_slot_source_id,
+    away_slot_type,
+    away_slot_source_id,
     starts_at,
     venue,
     status
@@ -348,6 +352,10 @@ SELECT
     away_team.id,
     f.home_short_name,
     f.away_short_name,
+    'team',
+    home_team.id,
+    'team',
+    away_team.id,
     f.starts_at,
     f.venue,
     'scheduled'
@@ -367,5 +375,9 @@ SET
     away_team_id = EXCLUDED.away_team_id,
     home_slot = EXCLUDED.home_slot,
     away_slot = EXCLUDED.away_slot,
+    home_slot_type = EXCLUDED.home_slot_type,
+    home_slot_source_id = EXCLUDED.home_slot_source_id,
+    away_slot_type = EXCLUDED.away_slot_type,
+    away_slot_source_id = EXCLUDED.away_slot_source_id,
     starts_at = EXCLUDED.starts_at,
     venue = EXCLUDED.venue;

@@ -68,9 +68,18 @@ type matchResponse struct {
 	AwayTeam       *teamResponse `json:"away_team,omitempty"`
 	HomeSlot       string        `json:"home_slot"`
 	AwaySlot       string        `json:"away_slot"`
+	HomeSlotConfig slotResponse  `json:"home_slot_config"`
+	AwaySlotConfig slotResponse  `json:"away_slot_config"`
 	StartsAt       time.Time     `json:"starts_at"`
 	Venue          string        `json:"venue"`
 	Status         string        `json:"status"`
+}
+
+type slotResponse struct {
+	Type     string `json:"type"`
+	SourceID string `json:"source_id"`
+	Rank     int    `json:"rank"`
+	Label    string `json:"label"`
 }
 
 func mapTournamentSummaries(tournaments []domain.Tournament) []tournamentSummaryResponse {
@@ -169,9 +178,23 @@ func mapMatch(match domain.Match) matchResponse {
 		AwayTeam:       mapOptionalTeam(match.AwayTeam),
 		HomeSlot:       match.HomeSlot,
 		AwaySlot:       match.AwaySlot,
+		HomeSlotConfig: mapSlot(match.HomeSlotConfig, match.HomeSlot),
+		AwaySlotConfig: mapSlot(match.AwaySlotConfig, match.AwaySlot),
 		StartsAt:       match.StartsAt,
 		Venue:          match.Venue,
 		Status:         match.Status,
+	}
+}
+
+func mapSlot(slot domain.MatchSlot, fallbackLabel string) slotResponse {
+	if slot.Label == "" {
+		slot.Label = fallbackLabel
+	}
+	return slotResponse{
+		Type:     slot.Type,
+		SourceID: slot.SourceID,
+		Rank:     slot.Rank,
+		Label:    slot.Label,
 	}
 }
 

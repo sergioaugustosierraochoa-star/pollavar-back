@@ -109,6 +109,9 @@ func TestTournamentRepositoryGetBySlugMapsTournament(t *testing.T) {
 	if match.MatchNumber != 1 || match.GroupName != "A" || match.HomeTeam.ShortName != "MEX" || match.AwayTeam.ShortName != "RSA" {
 		t.Fatalf("unexpected match mapping: %#v", match)
 	}
+	if match.HomeSlotConfig.Label != "MEX" || match.AwaySlotConfig.Label != "RSA" {
+		t.Fatalf("unexpected match slots: %#v %#v", match.HomeSlotConfig, match.AwaySlotConfig)
+	}
 	if !match.StartsAt.Equal(matchStartsAt) || match.Venue != "Mexico City Stadium" || match.Status != "scheduled" {
 		t.Fatalf("unexpected match details: %#v", match)
 	}
@@ -342,6 +345,14 @@ func row(values ...any) []any {
 }
 
 func matchRow(values ...any) []any {
+	if len(values) == 22 {
+		expanded := make([]any, 0, 28)
+		expanded = append(expanded, values[:19]...)
+		expanded = append(expanded, nil, nil, nil, nil, nil, nil)
+		expanded = append(expanded, values[19:]...)
+		return expanded
+	}
+
 	return values
 }
 

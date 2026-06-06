@@ -1492,6 +1492,12 @@ func scanPredictionMatch(row Row) (domain.Match, error) {
 	var awayTeamCountryCode sql.NullString
 	var homeSlot sql.NullString
 	var awaySlot sql.NullString
+	var homeSlotType sql.NullString
+	var homeSlotSourceID sql.NullString
+	var homeSlotRank sql.NullInt64
+	var awaySlotType sql.NullString
+	var awaySlotSourceID sql.NullString
+	var awaySlotRank sql.NullInt64
 	var startsAt sql.NullTime
 	var venue sql.NullString
 
@@ -1515,6 +1521,12 @@ func scanPredictionMatch(row Row) (domain.Match, error) {
 		&awayTeamCountryCode,
 		&homeSlot,
 		&awaySlot,
+		&homeSlotType,
+		&homeSlotSourceID,
+		&homeSlotRank,
+		&awaySlotType,
+		&awaySlotSourceID,
+		&awaySlotRank,
 		&startsAt,
 		&venue,
 		&match.Status,
@@ -1531,6 +1543,8 @@ func scanPredictionMatch(row Row) (domain.Match, error) {
 	match.AwayTeam = teamValue(awayTeamID, awayTeamName, awayTeamShortName, awayTeamCountryCode)
 	match.HomeSlot = stringValue(homeSlot)
 	match.AwaySlot = stringValue(awaySlot)
+	match.HomeSlotConfig = slotValue(homeSlotType, homeSlotSourceID, homeSlotRank, homeSlot)
+	match.AwaySlotConfig = slotValue(awaySlotType, awaySlotSourceID, awaySlotRank, awaySlot)
 	match.StartsAt = timeValue(startsAt)
 	match.Venue = stringValue(venue)
 
@@ -1960,6 +1974,12 @@ SELECT
     at.country_code,
     m.home_slot,
     m.away_slot,
+    m.home_slot_type,
+    m.home_slot_source_id,
+    m.home_slot_rank,
+    m.away_slot_type,
+    m.away_slot_source_id,
+    m.away_slot_rank,
     m.starts_at,
     m.venue,
     m.status
@@ -1992,6 +2012,12 @@ SELECT
     at.country_code,
     m.home_slot,
     m.away_slot,
+    m.home_slot_type,
+    m.home_slot_source_id,
+    m.home_slot_rank,
+    m.away_slot_type,
+    m.away_slot_source_id,
+    m.away_slot_rank,
     m.starts_at,
     m.venue,
     m.status

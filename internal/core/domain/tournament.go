@@ -51,7 +51,16 @@ type Match struct {
 	AwayTeam       Team
 	HomeSlot       string
 	AwaySlot       string
+	HomeSlotConfig MatchSlot
+	AwaySlotConfig MatchSlot
 	StartsAt       time.Time
 	Venue          string
 	Status         string
+}
+
+type MatchSlot struct {
+	Type     string
+	SourceID string
+	Rank     int
+	Label    string
 }

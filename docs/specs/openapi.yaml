@@ -2720,6 +2720,8 @@ components:
         - match_number
         - home_slot
         - away_slot
+        - home_slot_config
+        - away_slot_config
         - starts_at
         - venue
         - status
@@ -2768,6 +2770,10 @@ components:
         away_slot:
           type: string
           example: RSA
+        home_slot_config:
+          $ref: "#/components/schemas/MatchSlot"
+        away_slot_config:
+          $ref: "#/components/schemas/MatchSlot"
         starts_at:
           type: string
           format: date-time
@@ -2778,6 +2784,42 @@ components:
         status:
           type: string
           example: scheduled
+    MatchSlot:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - source_id
+        - rank
+        - label
+      properties:
+        type:
+          type: string
+          description: Tipo de origen del slot. Vacio para fixtures legados sin configuracion estructurada.
+          enum:
+            - ""
+            - team
+            - seed
+            - group_position
+            - best_group_rank
+            - match_winner
+            - match_loser
+            - bye
+            - placeholder
+          example: group_position
+        source_id:
+          type: string
+          description: ID de grupo, fase, partido, equipo o seed asociado al slot.
+          example: group-a
+        rank:
+          type: integer
+          format: int32
+          description: Posicion/ranking dentro del origen cuando aplica.
+          example: 1
+        label:
+          type: string
+          description: Texto legible para mostrar mientras el slot no este resuelto.
+          example: 1A
     CreatePoolRequest:
       type: object
       additionalProperties: false

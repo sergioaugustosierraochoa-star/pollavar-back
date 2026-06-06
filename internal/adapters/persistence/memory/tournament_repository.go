@@ -208,6 +208,8 @@ func fixture(number int, groupName string, home string, away string, startsAt ti
 		AwayTeam:       teams[away],
 		HomeSlot:       home,
 		AwaySlot:       away,
+		HomeSlotConfig: domain.MatchSlot{Type: "team", SourceID: teams[home].ID, Label: home},
+		AwaySlotConfig: domain.MatchSlot{Type: "team", SourceID: teams[away].ID, Label: away},
 		StartsAt:       startsAt,
 		Venue:          venue,
 		Status:         "scheduled",

@@ -31,6 +31,9 @@ func TestPredictionRepositoryGetMatchMapsMatch(t *testing.T) {
 	if match.ID != "match-id" || match.MatchNumber != 1 || match.GroupName != "A" || match.HomeTeam.ShortName != "MEX" || match.AwayTeam.CountryCode != "ZAF" {
 		t.Fatalf("GetMatch returned unexpected match: %#v", match)
 	}
+	if match.HomeSlotConfig.Label != "MEX" || match.AwaySlotConfig.Label != "RSA" {
+		t.Fatalf("GetMatch returned unexpected slot config: %#v %#v", match.HomeSlotConfig, match.AwaySlotConfig)
+	}
 	if !match.StartsAt.Equal(startsAt) || match.Venue != "Mexico City Stadium" || match.Status != "scheduled" {
 		t.Fatalf("GetMatch returned unexpected match details: %#v", match)
 	}
@@ -63,7 +66,7 @@ func TestPredictionRepositoryListMatchesMapsRows(t *testing.T) {
 	startsAt := time.Date(2026, time.June, 11, 19, 0, 0, 0, time.UTC)
 	rows := &fakePredictionRows{values: [][]any{
 		predictionValues("match-1", "tournament-id", "stage-id", "Group Stage", "group", nil, "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "team-south-africa", "South Africa", "RSA", "ZAF", "MEX", "RSA", startsAt, "Mexico City Stadium", "scheduled"),
-		predictionValues("match-2", "tournament-id", "stage-id", "Final", "knockout", int64(2), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "W1", "W2", nil, nil, "scheduled"),
+		predictionValues("match-2", "tournament-id", "stage-id", "Final", "knockout", int64(2), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "W1", "L2", "match_winner", "match-1", nil, "match_loser", "match-2", nil, nil, nil, "scheduled"),
 	}}
 	db := &fakePredictionQueryer{fakeQueryer: fakeQueryer{rows: rows}}
 
@@ -80,6 +83,9 @@ func TestPredictionRepositoryListMatchesMapsRows(t *testing.T) {
 	}
 	if len(matches) != 2 || matches[0].ID != "match-1" || matches[1].HomeSlot != "W1" || matches[1].MatchNumber != 0 {
 		t.Fatalf("ListMatches returned unexpected matches: %#v", matches)
+	}
+	if matches[1].HomeSlotConfig.Type != "match_winner" || matches[1].HomeSlotConfig.SourceID != "match-1" || matches[1].AwaySlotConfig.Type != "match_loser" {
+		t.Fatalf("ListMatches returned unexpected slot configs: %#v %#v", matches[1].HomeSlotConfig, matches[1].AwaySlotConfig)
 	}
 }
 
@@ -1710,6 +1716,12 @@ func predictionValues(values ...any) []any {
 		expanded = append(expanded, values[:14]...)
 		expanded = append(expanded, predictionOutcomeValue(values[12], values[13]))
 		expanded = append(expanded, values[14:]...)
+		return expanded
+	case 22:
+		expanded := make([]any, 0, 28)
+		expanded = append(expanded, values[:19]...)
+		expanded = append(expanded, nil, nil, nil, nil, nil, nil)
+		expanded = append(expanded, values[19:]...)
 		return expanded
 	default:
 	}

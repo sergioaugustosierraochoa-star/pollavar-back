@@ -30,4 +30,7 @@ func TestMapMatchOmitsMissingTeams(t *testing.T) {
 	if response.StartsAt != startsAt || response.HomeSlot != "A1" || response.AwaySlot != "A2" {
 		t.Fatalf("unexpected response: %#v", response)
 	}
+	if response.HomeSlotConfig.Label != "A1" || response.AwaySlotConfig.Label != "A2" {
+		t.Fatalf("unexpected slot response: %#v %#v", response.HomeSlotConfig, response.AwaySlotConfig)
+	}
 }
