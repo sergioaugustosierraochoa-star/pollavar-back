@@ -167,6 +167,61 @@ paths:
                 code: unauthorized
         "500":
           $ref: "#/components/responses/InternalError"
+    put:
+      tags:
+        - Auth
+      summary: Actualiza el perfil del usuario autenticado.
+      operationId: updateAuthenticatedProfile
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProfileRequest"
+            example:
+              name: Admin PollaVAR
+              username: admin
+              email: admin@example.com
+      responses:
+        "200":
+          description: Perfil actualizado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserEnvelope"
+        "400":
+          description: Request invalido o datos de perfil invalidos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalid_request:
+                  value:
+                    code: invalid_request
+                invalid_input:
+                  value:
+                    code: invalid_input
+        "401":
+          description: Token ausente, invalido o expirado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "409":
+          description: Username o correo ya registrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: already_exists
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/auth/password:
     put:
       tags:
@@ -3133,6 +3188,28 @@ components:
           minLength: 8
           maxLength: 128
           example: newsecret
+    UpdateProfileRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - username
+        - email
+      properties:
+        name:
+          type: string
+          minLength: 1
+          example: Admin PollaVAR
+        username:
+          type: string
+          minLength: 3
+          maxLength: 32
+          pattern: "^[a-z0-9_]+$"
+          example: admin
+        email:
+          type: string
+          format: email
+          example: admin@example.com
     AuthEnvelope:
       type: object
       additionalProperties: false

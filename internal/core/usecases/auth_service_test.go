@@ -11,10 +11,11 @@ import (
 )
 
 type userRepositoryStub struct {
-	create func(context.Context, domain.User, domain.UserCredentials) (domain.User, error)
-	find   func(context.Context, string) (domain.User, domain.UserCredentials, error)
-	get    func(context.Context, string) (domain.User, error)
-	update func(context.Context, domain.UserCredentials) error
+	create        func(context.Context, domain.User, domain.UserCredentials) (domain.User, error)
+	find          func(context.Context, string) (domain.User, domain.UserCredentials, error)
+	get           func(context.Context, string) (domain.User, error)
+	updateProfile func(context.Context, domain.User) (domain.User, error)
+	update        func(context.Context, domain.UserCredentials) error
 }
 
 func (s userRepositoryStub) Create(ctx context.Context, user domain.User, credentials domain.UserCredentials) (domain.User, error) {
@@ -27,6 +28,13 @@ func (s userRepositoryStub) FindByIdentifier(ctx context.Context, identifier str
 
 func (s userRepositoryStub) GetByID(ctx context.Context, id string) (domain.User, error) {
 	return s.get(ctx, id)
+}
+
+func (s userRepositoryStub) UpdateProfile(ctx context.Context, user domain.User) (domain.User, error) {
+	if s.updateProfile == nil {
+		return domain.User{}, errors.New("unexpected update profile")
+	}
+	return s.updateProfile(ctx, user)
 }
 
 func (s userRepositoryStub) UpdateCredentials(ctx context.Context, credentials domain.UserCredentials) error {
@@ -364,6 +372,41 @@ func TestAuthServiceProfileErrors(t *testing.T) {
 				t.Fatalf("Profile error = %v, want %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestAuthServiceUpdateProfile(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	var updatedUser domain.User
+	service := NewAuthService(userRepositoryStub{
+		get: func(_ context.Context, id string) (domain.User, error) {
+			return domain.User{ID: id, Name: "Old", Username: "old", Email: "old@example.com", Role: domain.UserRoleParticipant, CreatedAt: now.Add(-time.Hour)}, nil
+		},
+		updateProfile: func(_ context.Context, user domain.User) (domain.User, error) {
+			updatedUser = user
+			return user, nil
+		},
+	}, sessionRepositoryStub{
+		get: func(context.Context, string) (domain.Session, error) {
+			return domain.Session{Token: "token", UserID: "user-id", ExpiresAt: now.Add(time.Hour)}, nil
+		},
+	}, passwordHasherStub{})
+	service.now = func() time.Time { return now }
+
+	user, err := service.UpdateProfile(context.Background(), ports.UpdateProfileInput{
+		Token:    " token ",
+		Name:     " Nuevo Nombre ",
+		Username: "Nuevo.User",
+		Email:    "NUEVO@example.com",
+	})
+	if err != nil {
+		t.Fatalf("UpdateProfile returned error: %v", err)
+	}
+	if user.Username != "nuevo.user" || user.Email != "nuevo@example.com" || user.Name != "Nuevo Nombre" {
+		t.Fatalf("UpdateProfile returned unexpected user: %#v", user)
+	}
+	if updatedUser.ID != "user-id" || !updatedUser.UpdatedAt.Equal(now) {
+		t.Fatalf("UpdateProfile stored unexpected user: %#v", updatedUser)
 	}
 }
 

@@ -90,6 +90,24 @@ func (r UserRepository) GetByID(ctx context.Context, id string) (domain.User, er
 	return user, nil
 }
 
+func (r UserRepository) UpdateProfile(ctx context.Context, user domain.User) (domain.User, error) {
+	updatedUser, err := scanUser(r.db.QueryRow(ctx, updateProfileQuery,
+		user.ID,
+		user.Name,
+		strings.ToLower(user.Username),
+		strings.ToLower(user.Email),
+		user.UpdatedAt,
+	))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.User{}, domain.ErrUserNotFound
+		}
+		return domain.User{}, mapCreateUserError(err)
+	}
+
+	return updatedUser, nil
+}
+
 func (r UserRepository) UpdateCredentials(ctx context.Context, credentials domain.UserCredentials) error {
 	err := r.db.QueryRow(ctx, updateCredentialsQuery,
 		credentials.UserID,
@@ -227,6 +245,13 @@ const userByIDQuery = `
 SELECT id::text, name, username, email, role, created_at, updated_at
 FROM users
 WHERE id = $1
+`
+
+const updateProfileQuery = `
+UPDATE users
+SET name = $2, username = $3, email = $4, updated_at = $5
+WHERE id = $1
+RETURNING id::text, name, username, email, role, created_at, updated_at
 `
 
 const updateCredentialsQuery = `

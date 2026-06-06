@@ -42,6 +42,7 @@ func (a *API) routes() {
 	a.mux.HandleFunc("POST /api/v1/auth/register", a.register)
 	a.mux.HandleFunc("POST /api/v1/auth/login", a.login)
 	a.mux.HandleFunc("GET /api/v1/auth/me", a.profile)
+	a.mux.HandleFunc("PUT /api/v1/auth/me", a.updateProfile)
 	a.mux.HandleFunc("PUT /api/v1/auth/password", a.changePassword)
 	a.mux.HandleFunc("GET /api/v1/tournaments", a.listTournaments)
 	a.mux.HandleFunc("GET /api/v1/tournaments/{slug}", a.getTournament)

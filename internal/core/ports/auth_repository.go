@@ -11,6 +11,7 @@ type UserRepository interface {
 	Create(ctx context.Context, user domain.User, credentials domain.UserCredentials) (domain.User, error)
 	FindByIdentifier(ctx context.Context, identifier string) (domain.User, domain.UserCredentials, error)
 	GetByID(ctx context.Context, id string) (domain.User, error)
+	UpdateProfile(ctx context.Context, user domain.User) (domain.User, error)
 	UpdateCredentials(ctx context.Context, credentials domain.UserCredentials) error
 }
 

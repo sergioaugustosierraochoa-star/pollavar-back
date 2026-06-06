@@ -108,6 +108,39 @@ func (r *UserRepository) GetByID(ctx context.Context, id string) (domain.User, e
 	return user, nil
 }
 
+func (r *UserRepository) UpdateProfile(ctx context.Context, user domain.User) (domain.User, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.User{}, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	userID := strings.TrimSpace(user.ID)
+	current, exists := r.users[userID]
+	if !exists {
+		return domain.User{}, domain.ErrUserNotFound
+	}
+	username := strings.ToLower(strings.TrimSpace(user.Username))
+	email := strings.ToLower(strings.TrimSpace(user.Email))
+	if existingUserID, exists := r.byUsername[username]; exists && existingUserID != userID {
+		return domain.User{}, domain.ErrUserAlreadyExists
+	}
+	if existingUserID, exists := r.byEmail[email]; exists && existingUserID != userID {
+		return domain.User{}, domain.ErrUserAlreadyExists
+	}
+	delete(r.byUsername, current.Username)
+	delete(r.byEmail, current.Email)
+	current.Name = strings.TrimSpace(user.Name)
+	current.Username = username
+	current.Email = email
+	current.UpdatedAt = user.UpdatedAt
+	r.users[userID] = current
+	r.byUsername[username] = userID
+	r.byEmail[email] = userID
+	return current, nil
+}
+
 func (r *UserRepository) UpdateCredentials(ctx context.Context, credentials domain.UserCredentials) error {
 	if err := ctx.Err(); err != nil {
 		return err

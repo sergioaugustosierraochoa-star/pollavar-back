@@ -19,6 +19,7 @@ type authUseCaseStub struct {
 	register       func(context.Context, ports.RegisterUserInput) (ports.AuthResult, error)
 	login          func(context.Context, ports.LoginInput) (ports.AuthResult, error)
 	profile        func(context.Context, string) (domain.User, error)
+	updateProfile  func(context.Context, ports.UpdateProfileInput) (domain.User, error)
 	changePassword func(context.Context, ports.ChangePasswordInput) error
 }
 
@@ -41,6 +42,13 @@ func (s authUseCaseStub) Profile(ctx context.Context, token string) (domain.User
 		return domain.User{}, errors.New("unexpected profile")
 	}
 	return s.profile(ctx, token)
+}
+
+func (s authUseCaseStub) UpdateProfile(ctx context.Context, input ports.UpdateProfileInput) (domain.User, error) {
+	if s.updateProfile == nil {
+		return domain.User{}, errors.New("unexpected update profile")
+	}
+	return s.updateProfile(ctx, input)
 }
 
 func (s authUseCaseStub) ChangePassword(ctx context.Context, input ports.ChangePasswordInput) error {
@@ -571,6 +579,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	var listPredictionsUserID string
 	var summaryPoolID string
 	var summaryUserID string
+	var updateProfileInput ports.UpdateProfileInput
 	var changePasswordInput ports.ChangePasswordInput
 	var statusesPoolID string
 	var statusesUserID string
@@ -595,6 +604,10 @@ func TestAPISuccessRoutes(t *testing.T) {
 		},
 		profile: func(_ context.Context, token string) (domain.User, error) {
 			profileToken = token
+			return testAdminUser(now), nil
+		},
+		updateProfile: func(_ context.Context, input ports.UpdateProfileInput) (domain.User, error) {
+			updateProfileInput = input
 			return testAdminUser(now), nil
 		},
 		changePassword: func(_ context.Context, input ports.ChangePasswordInput) error {
@@ -863,6 +876,7 @@ func TestAPISuccessRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPost, "/api/v1/auth/register", `{"name":"Admin","username":"admin","email":"admin@example.com","password":"supersecret"}`, nil, http.StatusCreated)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/auth/login", `{"identifier":"admin@example.com","password":"supersecret"}`, nil, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/auth/me", "", map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/me", `{"name":"Admin PollaVAR","username":"admin_pollavar","email":"admin.pollavar@example.com"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusOK)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/password", `{"current_password":"supersecret","new_password":"newsecret"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusNoContent)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments", "", nil, http.StatusOK)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments/fifa-world-cup-2026", "", nil, http.StatusOK)
@@ -921,6 +935,9 @@ func TestAPISuccessRoutes(t *testing.T) {
 	}
 	if profileToken != "token" {
 		t.Fatalf("profile token = %q, want token", profileToken)
+	}
+	if updateProfileInput.Token != "token" || updateProfileInput.Name != "Admin PollaVAR" || updateProfileInput.Username != "admin_pollavar" || updateProfileInput.Email != "admin.pollavar@example.com" {
+		t.Fatalf("update profile input = %#v", updateProfileInput)
 	}
 	if changePasswordInput.Token != "token" || changePasswordInput.CurrentPassword != "supersecret" || changePasswordInput.NewPassword != "newsecret" {
 		t.Fatalf("change password input = %#v", changePasswordInput)
@@ -1646,6 +1663,9 @@ func TestAPIErrorRoutes(t *testing.T) {
 		profile: func(context.Context, string) (domain.User, error) {
 			return domain.User{}, domain.ErrUnauthorized
 		},
+		updateProfile: func(context.Context, ports.UpdateProfileInput) (domain.User, error) {
+			return domain.User{}, domain.ErrUnauthorized
+		},
 		changePassword: func(context.Context, ports.ChangePasswordInput) error {
 			return domain.ErrUnauthorized
 		},
@@ -1731,6 +1751,8 @@ func TestAPIErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodPost, "/api/v1/auth/login", "{", nil, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPost, "/api/v1/auth/login", `{"identifier":"admin"}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/auth/me", "", nil, http.StatusUnauthorized)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/me", "{", nil, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/me", `{"name":"Admin","username":"admin","email":"admin@example.com"}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/password", "{", nil, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/password", `{"current_password":"wrong","new_password":"newsecret"}`, nil, http.StatusUnauthorized)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/tournaments", "", nil, http.StatusInternalServerError)

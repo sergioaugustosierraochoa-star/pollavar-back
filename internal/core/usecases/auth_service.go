@@ -101,6 +101,33 @@ func (s AuthService) Profile(ctx context.Context, token string) (domain.User, er
 	return s.users.GetByID(ctx, session.UserID)
 }
 
+func (s AuthService) UpdateProfile(ctx context.Context, input ports.UpdateProfileInput) (domain.User, error) {
+	name := strings.TrimSpace(input.Name)
+	username := normalizeUsername(input.Username)
+	email, err := normalizeEmail(input.Email)
+	if err != nil {
+		return domain.User{}, domain.ErrInvalidInput
+	}
+	if name == "" || !usernamePattern.MatchString(username) {
+		return domain.User{}, domain.ErrInvalidInput
+	}
+
+	session, err := s.validSession(ctx, input.Token)
+	if err != nil {
+		return domain.User{}, err
+	}
+	user, err := s.users.GetByID(ctx, session.UserID)
+	if err != nil {
+		return domain.User{}, err
+	}
+	user.Name = name
+	user.Username = username
+	user.Email = email
+	user.UpdatedAt = s.now().UTC()
+
+	return s.users.UpdateProfile(ctx, user)
+}
+
 func (s AuthService) ChangePassword(ctx context.Context, input ports.ChangePasswordInput) error {
 	if input.CurrentPassword == "" || !isValidPassword(input.NewPassword) {
 		return domain.ErrInvalidInput
