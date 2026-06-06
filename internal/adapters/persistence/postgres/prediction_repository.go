@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"sort"
@@ -84,6 +85,158 @@ func (r PredictionRepository) ListAdvancementRules(ctx context.Context, tourname
 	}
 
 	return rules, nil
+}
+
+func (r PredictionRepository) ListOfficialStandings(ctx context.Context, poolID string, stageID string, groupID string) ([]domain.OfficialStanding, error) {
+	rows, err := r.db.Query(ctx, officialStandingsQuery, strings.TrimSpace(poolID), nullableString(strings.TrimSpace(stageID)), nullableString(strings.TrimSpace(groupID)))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	standings, err := scanOfficialStandings(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return standings, nil
+}
+
+func (r PredictionRepository) ReplaceOfficialStandings(ctx context.Context, poolID string, tournamentID string, stageID string, groupID string, standings []domain.OfficialStanding, actorUserID string, reason string) ([]domain.OfficialStanding, error) {
+	if strings.TrimSpace(poolID) == "" || strings.TrimSpace(tournamentID) == "" || strings.TrimSpace(stageID) == "" || len(standings) == 0 {
+		return nil, domain.ErrInvalidInput
+	}
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	previousRows, err := tx.Query(ctx, officialStandingsForUpdateQuery, poolID, stageID, nullableString(groupID))
+	if err != nil {
+		return nil, err
+	}
+	defer previousRows.Close()
+	previous, err := scanOfficialStandings(previousRows)
+	if err != nil {
+		return nil, err
+	}
+
+	if _, err := tx.Exec(ctx, deleteOfficialStandingsQuery, poolID, stageID, nullableString(groupID)); err != nil {
+		return nil, err
+	}
+	for _, standing := range standings {
+		if _, err := tx.Exec(ctx, insertOfficialStandingQuery,
+			poolID,
+			tournamentID,
+			stageID,
+			nullableString(groupID),
+			standing.Team.ID,
+			standing.Position,
+			reason,
+			nullableString(actorUserID),
+		); err != nil {
+			return nil, mapPredictionWriteError(err)
+		}
+	}
+	current, err := r.scanOfficialStandingsInTx(ctx, tx, poolID, stageID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	previousPayload, err := json.Marshal(previous)
+	if err != nil {
+		return nil, err
+	}
+	currentPayload, err := json.Marshal(current)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, insertOfficialStandingAuditQuery, nullableString(actorUserID), poolID, stageID, nullableString(groupID), tournamentID, reason, string(previousPayload), string(currentPayload)); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return current, nil
+}
+
+func (r PredictionRepository) scanOfficialStandingsInTx(ctx context.Context, tx PredictionTransaction, poolID string, stageID string, groupID string) ([]domain.OfficialStanding, error) {
+	rows, err := tx.Query(ctx, officialStandingsQuery, strings.TrimSpace(poolID), nullableString(strings.TrimSpace(stageID)), nullableString(strings.TrimSpace(groupID)))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanOfficialStandings(rows)
+}
+
+func (r PredictionRepository) ListOfficialStandingAuditLogs(ctx context.Context, poolID string, stageID string, groupID string) ([]domain.OfficialStandingAuditLog, error) {
+	rows, err := r.db.Query(ctx, officialStandingAuditLogsQuery, strings.TrimSpace(poolID), strings.TrimSpace(stageID), strings.TrimSpace(groupID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	logs := make([]domain.OfficialStandingAuditLog, 0)
+	for rows.Next() {
+		var log domain.OfficialStandingAuditLog
+		var previousPayload []byte
+		var currentPayload []byte
+		if err := rows.Scan(&log.ID, &log.ActorUserID, &log.Action, &log.PoolID, &log.TournamentID, &log.StageID, &log.GroupID, &log.Reason, &previousPayload, &currentPayload, &log.CreatedAt); err != nil {
+			return nil, err
+		}
+		if len(previousPayload) > 0 {
+			if err := json.Unmarshal(previousPayload, &log.Previous); err != nil {
+				return nil, err
+			}
+		}
+		if len(currentPayload) > 0 {
+			if err := json.Unmarshal(currentPayload, &log.Current); err != nil {
+				return nil, err
+			}
+		}
+		logs = append(logs, log)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return logs, nil
+}
+
+func scanOfficialStandings(rows Rows) ([]domain.OfficialStanding, error) {
+	standings := make([]domain.OfficialStanding, 0)
+	for rows.Next() {
+		var standing domain.OfficialStanding
+		var groupID sql.NullString
+		var teamName sql.NullString
+		var teamShortName sql.NullString
+		var teamCountryCode sql.NullString
+		var updatedBy sql.NullString
+		if err := rows.Scan(
+			&standing.PoolID,
+			&standing.TournamentID,
+			&standing.StageID,
+			&groupID,
+			&standing.Team.ID,
+			&teamName,
+			&teamShortName,
+			&teamCountryCode,
+			&standing.Position,
+			&standing.Reason,
+			&updatedBy,
+			&standing.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		standing.GroupID = stringValue(groupID)
+		standing.Team.Name = stringValue(teamName)
+		standing.Team.ShortName = stringValue(teamShortName)
+		standing.Team.CountryCode = stringValue(teamCountryCode)
+		standing.UpdatedBy = stringValue(updatedBy)
+		standings = append(standings, standing)
+	}
+	return standings, nil
 }
 
 func (r PredictionRepository) ListMatchResults(ctx context.Context, poolID string) ([]domain.MatchResult, error) {
@@ -2094,6 +2247,99 @@ FROM audit_logs
 WHERE entity_type = 'match_result'
     AND metadata->>'pool_id' = $1
     AND entity_id = $2::uuid
+ORDER BY created_at ASC, id ASC
+`
+
+const officialStandingsQuery = `
+SELECT
+    os.pool_id::text,
+    os.tournament_id::text,
+    os.stage_id::text,
+    os.group_id::text,
+    os.team_id::text,
+    tm.name,
+    tm.short_name,
+    tm.country_code,
+    os.position,
+    os.reason,
+    os.updated_by::text,
+    os.updated_at
+FROM official_standings os
+JOIN teams tm ON tm.id = os.team_id
+WHERE os.pool_id = $1
+  AND ($2::uuid IS NULL OR os.stage_id = $2::uuid)
+  AND ($3::uuid IS NULL OR os.group_id IS NOT DISTINCT FROM $3::uuid)
+ORDER BY os.stage_id, os.group_id NULLS FIRST, os.position
+`
+
+const officialStandingsForUpdateQuery = officialStandingsQuery + `
+FOR UPDATE
+`
+
+const deleteOfficialStandingsQuery = `
+DELETE FROM official_standings
+WHERE pool_id = $1
+  AND stage_id = $2
+  AND group_id IS NOT DISTINCT FROM $3::uuid
+`
+
+const insertOfficialStandingQuery = `
+INSERT INTO official_standings (
+    pool_id,
+    tournament_id,
+    stage_id,
+    group_id,
+    team_id,
+    position,
+    reason,
+    updated_by
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8
+)
+`
+
+const insertOfficialStandingAuditQuery = `
+INSERT INTO audit_logs (
+    actor_user_id,
+    entity_type,
+    entity_id,
+    action,
+    metadata
+) VALUES (
+    $1,
+    'official_standing',
+    $2,
+    'official_standing_replaced',
+    jsonb_build_object(
+        'pool_id', $2,
+        'stage_id', $3,
+        'group_id', COALESCE($4::text, ''),
+        'tournament_id', $5,
+        'reason', $6,
+        'previous', $7::jsonb,
+        'current', $8::jsonb
+    )
+)
+`
+
+const officialStandingAuditLogsQuery = `
+SELECT
+    id::text,
+    COALESCE(actor_user_id::text, ''),
+    action,
+    metadata->>'pool_id',
+    metadata->>'tournament_id',
+    metadata->>'stage_id',
+    metadata->>'group_id',
+    metadata->>'reason',
+    metadata->'previous',
+    metadata->'current',
+    created_at
+FROM audit_logs
+WHERE entity_type = 'official_standing'
+  AND metadata->>'pool_id' = $1
+  AND metadata->>'stage_id' = $2
+  AND metadata->>'group_id' = $3
 ORDER BY created_at ASC, id ASC
 `
 

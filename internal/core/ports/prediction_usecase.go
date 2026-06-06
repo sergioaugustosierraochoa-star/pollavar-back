@@ -33,6 +33,20 @@ type SaveStandingPredictionInput struct {
 	TeamIDs []string
 }
 
+type OfficialStandingInput struct {
+	TeamID   string
+	Position int
+}
+
+type ReplaceOfficialStandingsInput struct {
+	PoolID    string
+	UserID    string
+	StageID   string
+	GroupID   string
+	Reason    string
+	Standings []OfficialStandingInput
+}
+
 type SaveMatchUnderdogBonusInput struct {
 	PoolID          string
 	UserID          string
@@ -148,6 +162,9 @@ type PredictionUseCase interface {
 	GeneratePredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error)
 	GetPredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error)
 	ListMatchResultAuditLogs(ctx context.Context, poolID string, userID string, matchID string) ([]domain.MatchResultAuditLog, error)
+	ListOfficialStandings(ctx context.Context, poolID string, userID string, stageID string, groupID string) ([]domain.OfficialStanding, error)
+	ReplaceOfficialStandings(ctx context.Context, input ReplaceOfficialStandingsInput) ([]domain.OfficialStanding, error)
+	ListOfficialStandingAuditLogs(ctx context.Context, poolID string, userID string, stageID string, groupID string) ([]domain.OfficialStandingAuditLog, error)
 	ListUserPredictions(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error)
 	GetPredictionSummary(ctx context.Context, poolID string, userID string) (domain.PredictionSummary, error)
 	ListUserPredictionStatuses(ctx context.Context, poolID string, userID string) ([]domain.PredictionMatchStatus, error)

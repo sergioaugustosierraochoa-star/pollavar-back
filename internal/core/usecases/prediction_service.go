@@ -962,6 +962,10 @@ func (s PredictionService) ListUserPredictionStatuses(ctx context.Context, poolI
 	if err != nil {
 		return nil, err
 	}
+	officialStandings, err := s.predictions.ListOfficialStandings(ctx, pool.ID, "", "")
+	if err != nil {
+		return nil, err
+	}
 	predictions, err := s.predictions.ListByPoolUser(ctx, pool.ID, normalizedUserID)
 	if err != nil {
 		return nil, err
@@ -978,6 +982,7 @@ func (s PredictionService) ListUserPredictionStatuses(ctx context.Context, poolI
 	if err != nil {
 		return nil, err
 	}
+	advancementOptions.OfficialStandings = officialStandings
 	resolvedMatches := domain.ResolveMatchAdvancementSlotsWithOptions(matches, advancementRules, results, advancementOptions)
 
 	predictionsByMatch := indexPredictionsByMatch(predictions)
@@ -1029,6 +1034,109 @@ func (s PredictionService) advancementResolutionOptions(ctx context.Context, tou
 	}
 
 	return domain.AdvancementResolutionOptions{Tiebreakers: tournament.Tiebreakers}, nil
+}
+
+func (s PredictionService) ListOfficialStandings(ctx context.Context, poolID string, userID string, stageID string, groupID string) ([]domain.OfficialStanding, error) {
+	pool, err := s.manageableResultsPool(ctx, poolID, userID)
+	if err != nil {
+		return nil, err
+	}
+	return s.predictions.ListOfficialStandings(ctx, pool.ID, strings.TrimSpace(stageID), strings.TrimSpace(groupID))
+}
+
+func (s PredictionService) ReplaceOfficialStandings(ctx context.Context, input ports.ReplaceOfficialStandingsInput) ([]domain.OfficialStanding, error) {
+	pool, err := s.manageableResultsPool(ctx, input.PoolID, input.UserID)
+	if err != nil {
+		return nil, err
+	}
+	stageID := strings.TrimSpace(input.StageID)
+	groupID := strings.TrimSpace(input.GroupID)
+	reason := strings.TrimSpace(input.Reason)
+	if stageID == "" || reason == "" || len(input.Standings) == 0 {
+		return nil, domain.ErrInvalidInput
+	}
+	teams, err := s.teamsByID(ctx, pool.TournamentID)
+	if err != nil {
+		return nil, err
+	}
+	seenPositions := make(map[int]struct{}, len(input.Standings))
+	seenTeams := make(map[string]struct{}, len(input.Standings))
+	standings := make([]domain.OfficialStanding, 0, len(input.Standings))
+	for _, item := range input.Standings {
+		teamID := strings.TrimSpace(item.TeamID)
+		team, exists := teams[teamID]
+		if !exists || item.Position <= 0 {
+			return nil, domain.ErrInvalidInput
+		}
+		if _, exists := seenPositions[item.Position]; exists {
+			return nil, domain.ErrInvalidInput
+		}
+		if _, exists := seenTeams[teamID]; exists {
+			return nil, domain.ErrInvalidInput
+		}
+		seenPositions[item.Position] = struct{}{}
+		seenTeams[teamID] = struct{}{}
+		standings = append(standings, domain.OfficialStanding{
+			PoolID:       pool.ID,
+			TournamentID: pool.TournamentID,
+			StageID:      stageID,
+			GroupID:      groupID,
+			Team:         team,
+			Position:     item.Position,
+			Reason:       reason,
+			UpdatedBy:    strings.TrimSpace(input.UserID),
+		})
+	}
+	sort.SliceStable(standings, func(i int, j int) bool {
+		return standings[i].Position < standings[j].Position
+	})
+	for index, standing := range standings {
+		if standing.Position != index+1 {
+			return nil, domain.ErrInvalidInput
+		}
+	}
+	return s.predictions.ReplaceOfficialStandings(ctx, pool.ID, pool.TournamentID, stageID, groupID, standings, strings.TrimSpace(input.UserID), reason)
+}
+
+func (s PredictionService) ListOfficialStandingAuditLogs(ctx context.Context, poolID string, userID string, stageID string, groupID string) ([]domain.OfficialStandingAuditLog, error) {
+	pool, err := s.manageableResultsPool(ctx, poolID, userID)
+	if err != nil {
+		return nil, err
+	}
+	return s.predictions.ListOfficialStandingAuditLogs(ctx, pool.ID, strings.TrimSpace(stageID), strings.TrimSpace(groupID))
+}
+
+func (s PredictionService) manageableResultsPool(ctx context.Context, poolID string, userID string) (domain.Pool, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedUserID := strings.TrimSpace(userID)
+	if normalizedPoolID == "" || normalizedUserID == "" {
+		return domain.Pool{}, domain.ErrUnauthorized
+	}
+	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	if err != nil {
+		return domain.Pool{}, err
+	}
+	if !pool.CanManageResults() {
+		return domain.Pool{}, domain.ErrForbidden
+	}
+	return pool, nil
+}
+
+func (s PredictionService) teamsByID(ctx context.Context, tournamentID string) (map[string]domain.Team, error) {
+	if s.tournaments == nil {
+		return nil, domain.ErrInvalidInput
+	}
+	tournament, err := s.tournaments.GetByID(ctx, tournamentID)
+	if err != nil {
+		return nil, err
+	}
+	teams := make(map[string]domain.Team)
+	for _, group := range tournament.Groups {
+		for _, team := range group.Teams {
+			teams[team.ID] = team
+		}
+	}
+	return teams, nil
 }
 
 func (s PredictionService) ListPoolRanking(ctx context.Context, poolID string, userID string) ([]domain.RankingEntry, error) {

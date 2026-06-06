@@ -26,6 +26,18 @@ type saveStandingPredictionRequest struct {
 	TeamIDs []string `json:"team_ids"`
 }
 
+type officialStandingRequest struct {
+	TeamID   string `json:"team_id"`
+	Position int    `json:"position"`
+}
+
+type replaceOfficialStandingsRequest struct {
+	StageID   string                    `json:"stage_id"`
+	GroupID   string                    `json:"group_id"`
+	Reason    string                    `json:"reason"`
+	Standings []officialStandingRequest `json:"standings"`
+}
+
 type saveMatchUnderdogBonusRequest struct {
 	Enabled         bool     `json:"enabled"`
 	Outcome         string   `json:"outcome"`
@@ -244,6 +256,76 @@ func (a *API) listMatchResultAuditLogs(w http.ResponseWriter, req *http.Request)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"data": mapMatchResultAuditLogs(logs),
+	})
+}
+
+func (a *API) listOfficialStandings(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	standings, err := a.predictions.ListOfficialStandings(req.Context(), req.PathValue("id"), user.ID, req.URL.Query().Get("stage_id"), req.URL.Query().Get("group_id"))
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapOfficialStandings(standings),
+	})
+}
+
+func (a *API) replaceOfficialStandings(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload replaceOfficialStandingsRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	standings := make([]ports.OfficialStandingInput, 0, len(payload.Standings))
+	for _, standing := range payload.Standings {
+		standings = append(standings, ports.OfficialStandingInput{
+			TeamID:   standing.TeamID,
+			Position: standing.Position,
+		})
+	}
+	saved, err := a.predictions.ReplaceOfficialStandings(req.Context(), ports.ReplaceOfficialStandingsInput{
+		PoolID:    req.PathValue("id"),
+		UserID:    user.ID,
+		StageID:   payload.StageID,
+		GroupID:   payload.GroupID,
+		Reason:    payload.Reason,
+		Standings: standings,
+	})
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapOfficialStandings(saved),
+	})
+}
+
+func (a *API) listOfficialStandingAuditLogs(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	logs, err := a.predictions.ListOfficialStandingAuditLogs(req.Context(), req.PathValue("id"), user.ID, req.URL.Query().Get("stage_id"), req.URL.Query().Get("group_id"))
+	if err != nil {
+		writePredictionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapOfficialStandingAuditLogs(logs),
 	})
 }
 

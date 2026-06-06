@@ -121,6 +121,9 @@ type predictionRepositoryStub struct {
 	getMatch                          func(context.Context, string, string) (domain.Match, error)
 	matches                           func(context.Context, string) ([]domain.Match, error)
 	advancementRules                  func(context.Context, string) ([]domain.AdvancementRule, error)
+	officialStandings                 func(context.Context, string, string, string) ([]domain.OfficialStanding, error)
+	replaceOfficialStandings          func(context.Context, string, string, string, string, []domain.OfficialStanding, string, string) ([]domain.OfficialStanding, error)
+	officialStandingAuditLogs         func(context.Context, string, string, string) ([]domain.OfficialStandingAuditLog, error)
 	matchResults                      func(context.Context, string) ([]domain.MatchResult, error)
 	auditLogs                         func(context.Context, string, string) ([]domain.MatchResultAuditLog, error)
 	listBonuses                       func(context.Context, string) ([]domain.MatchUnderdogBonus, error)
@@ -175,6 +178,27 @@ func (s predictionRepositoryStub) ListAdvancementRules(ctx context.Context, tour
 		return []domain.AdvancementRule{}, nil
 	}
 	return s.advancementRules(ctx, tournamentID)
+}
+
+func (s predictionRepositoryStub) ListOfficialStandings(ctx context.Context, poolID string, stageID string, groupID string) ([]domain.OfficialStanding, error) {
+	if s.officialStandings == nil {
+		return nil, nil
+	}
+	return s.officialStandings(ctx, poolID, stageID, groupID)
+}
+
+func (s predictionRepositoryStub) ReplaceOfficialStandings(ctx context.Context, poolID string, tournamentID string, stageID string, groupID string, standings []domain.OfficialStanding, actorUserID string, reason string) ([]domain.OfficialStanding, error) {
+	if s.replaceOfficialStandings == nil {
+		return nil, errors.New("unexpected replace official standings")
+	}
+	return s.replaceOfficialStandings(ctx, poolID, tournamentID, stageID, groupID, standings, actorUserID, reason)
+}
+
+func (s predictionRepositoryStub) ListOfficialStandingAuditLogs(ctx context.Context, poolID string, stageID string, groupID string) ([]domain.OfficialStandingAuditLog, error) {
+	if s.officialStandingAuditLogs == nil {
+		return nil, errors.New("unexpected official standing audit logs")
+	}
+	return s.officialStandingAuditLogs(ctx, poolID, stageID, groupID)
 }
 
 func (s predictionRepositoryStub) ListMatchResults(ctx context.Context, poolID string) ([]domain.MatchResult, error) {
@@ -3307,6 +3331,55 @@ func TestPredictionServiceListUserPredictionStatusesReturnsTournamentError(t *te
 	_, err := service.ListUserPredictionStatuses(context.Background(), "pool-id", "user-id")
 	if !errors.Is(err, repositoryErr) {
 		t.Fatalf("err = %v, want tournament repository error", err)
+	}
+}
+
+func TestPredictionServiceReplaceOfficialStandings(t *testing.T) {
+	service := NewPredictionServiceWithTournaments(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			return domain.Pool{ID: id, TournamentID: "tournament-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+		},
+	}, predictionRepositoryStub{
+		replaceOfficialStandings: func(_ context.Context, poolID string, tournamentID string, stageID string, groupID string, standings []domain.OfficialStanding, actorUserID string, reason string) ([]domain.OfficialStanding, error) {
+			if poolID != "pool-id" || tournamentID != "tournament-id" || stageID != "group-stage" || groupID != "group-a" || actorUserID != "admin-id" || reason != "FIFA tiebreaker official decision" {
+				t.Fatalf("replace official args = %q/%q/%q/%q/%q/%q", poolID, tournamentID, stageID, groupID, actorUserID, reason)
+			}
+			if len(standings) != 2 || standings[0].Team.ID != "team-b" || standings[0].Position != 1 || standings[1].Team.ID != "team-a" || standings[1].Position != 2 {
+				t.Fatalf("unexpected standings: %#v", standings)
+			}
+			return standings, nil
+		},
+	}, predictionTournamentRepositoryStub{
+		getID: func(context.Context, string) (domain.Tournament, error) {
+			return domain.Tournament{
+				ID: "tournament-id",
+				Groups: []domain.Group{{
+					ID: "group-a",
+					Teams: []domain.Team{
+						{ID: "team-a", Name: "Alpha"},
+						{ID: "team-b", Name: "Beta"},
+					},
+				}},
+			}, nil
+		},
+	})
+
+	standings, err := service.ReplaceOfficialStandings(context.Background(), ports.ReplaceOfficialStandingsInput{
+		PoolID:  " pool-id ",
+		UserID:  " admin-id ",
+		StageID: " group-stage ",
+		GroupID: " group-a ",
+		Reason:  " FIFA tiebreaker official decision ",
+		Standings: []ports.OfficialStandingInput{
+			{TeamID: "team-b", Position: 1},
+			{TeamID: "team-a", Position: 2},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ReplaceOfficialStandings returned error: %v", err)
+	}
+	if len(standings) != 2 {
+		t.Fatalf("len(standings) = %d, want 2", len(standings))
 	}
 }
 

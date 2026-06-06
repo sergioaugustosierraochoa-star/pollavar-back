@@ -88,3 +88,35 @@ type AdvancementRule struct {
 	Priority          int
 	Label             string
 }
+
+type OfficialStanding struct {
+	PoolID       string
+	TournamentID string
+	StageID      string
+	GroupID      string
+	Team         Team
+	Position     int
+	Reason       string
+	UpdatedBy    string
+	UpdatedAt    time.Time
+}
+
+type OfficialStandingAuditAction string
+
+const (
+	OfficialStandingAuditActionReplaced OfficialStandingAuditAction = "official_standing_replaced"
+)
+
+type OfficialStandingAuditLog struct {
+	ID           string
+	PoolID       string
+	TournamentID string
+	StageID      string
+	GroupID      string
+	ActorUserID  string
+	Action       OfficialStandingAuditAction
+	Previous     []OfficialStanding
+	Current      []OfficialStanding
+	Reason       string
+	CreatedAt    time.Time
+}

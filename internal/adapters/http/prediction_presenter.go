@@ -64,6 +64,32 @@ type matchResultAuditLogResponse struct {
 	CreatedAt   time.Time                    `json:"created_at"`
 }
 
+type officialStandingResponse struct {
+	PoolID       string       `json:"pool_id"`
+	TournamentID string       `json:"tournament_id"`
+	StageID      string       `json:"stage_id"`
+	GroupID      string       `json:"group_id"`
+	Team         teamResponse `json:"team"`
+	Position     int          `json:"position"`
+	Reason       string       `json:"reason"`
+	UpdatedBy    string       `json:"updated_by"`
+	UpdatedAt    time.Time    `json:"updated_at"`
+}
+
+type officialStandingAuditLogResponse struct {
+	ID           string                     `json:"id"`
+	PoolID       string                     `json:"pool_id"`
+	TournamentID string                     `json:"tournament_id"`
+	StageID      string                     `json:"stage_id"`
+	GroupID      string                     `json:"group_id"`
+	ActorUserID  string                     `json:"actor_user_id"`
+	Action       string                     `json:"action"`
+	Previous     []officialStandingResponse `json:"previous"`
+	Current      []officialStandingResponse `json:"current"`
+	Reason       string                     `json:"reason"`
+	CreatedAt    time.Time                  `json:"created_at"`
+}
+
 type predictionSnapshotResponse struct {
 	ID          string                            `json:"id"`
 	PoolID      string                            `json:"pool_id"`
@@ -767,6 +793,48 @@ func mapMatchResultSnapshot(snapshot domain.MatchResultSnapshot) matchResultSnap
 		AwayScore:    snapshot.AwayScore,
 		ResultStatus: snapshot.ResultStatus,
 	}
+}
+
+func mapOfficialStandings(standings []domain.OfficialStanding) []officialStandingResponse {
+	responses := make([]officialStandingResponse, 0, len(standings))
+	for _, standing := range standings {
+		responses = append(responses, mapOfficialStanding(standing))
+	}
+	return responses
+}
+
+func mapOfficialStanding(standing domain.OfficialStanding) officialStandingResponse {
+	return officialStandingResponse{
+		PoolID:       standing.PoolID,
+		TournamentID: standing.TournamentID,
+		StageID:      standing.StageID,
+		GroupID:      standing.GroupID,
+		Team:         mapTeam(standing.Team),
+		Position:     standing.Position,
+		Reason:       standing.Reason,
+		UpdatedBy:    standing.UpdatedBy,
+		UpdatedAt:    standing.UpdatedAt,
+	}
+}
+
+func mapOfficialStandingAuditLogs(logs []domain.OfficialStandingAuditLog) []officialStandingAuditLogResponse {
+	responses := make([]officialStandingAuditLogResponse, 0, len(logs))
+	for _, log := range logs {
+		responses = append(responses, officialStandingAuditLogResponse{
+			ID:           log.ID,
+			PoolID:       log.PoolID,
+			TournamentID: log.TournamentID,
+			StageID:      log.StageID,
+			GroupID:      log.GroupID,
+			ActorUserID:  log.ActorUserID,
+			Action:       string(log.Action),
+			Previous:     mapOfficialStandings(log.Previous),
+			Current:      mapOfficialStandings(log.Current),
+			Reason:       log.Reason,
+			CreatedAt:    log.CreatedAt,
+		})
+	}
+	return responses
 }
 
 func mapStandingPrediction(prediction domain.StandingPrediction) standingPredictionResponse {

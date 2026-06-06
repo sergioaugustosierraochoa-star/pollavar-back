@@ -1985,6 +1985,121 @@ paths:
                     code: match_not_found
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/official-standings:
+    get:
+      tags:
+        - Results
+      summary: Lista el orden oficial manual configurado para una fase o grupo.
+      operationId: listOfficialStandings
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: stage_id
+          in: query
+          schema:
+            type: string
+        - name: group_id
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Orden oficial manual.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OfficialStandingListEnvelope"
+        "401":
+          description: Usuario no autenticado o sin permisos de administracion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags:
+        - Results
+      summary: Reemplaza el orden oficial manual de una fase o grupo y audita el cambio.
+      operationId: replaceOfficialStandings
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReplaceOfficialStandingsRequest"
+      responses:
+        "200":
+          description: Orden oficial manual actualizado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OfficialStandingListEnvelope"
+        "400":
+          description: Solicitud invalida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Usuario no autenticado o sin permisos de administracion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/official-standings/audit-logs:
+    get:
+      tags:
+        - Results
+      summary: Lista auditoria del orden oficial manual de una fase o grupo.
+      operationId: listOfficialStandingAuditLogs
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: stage_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: group_id
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Auditoria del orden oficial manual.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OfficialStandingAuditLogListEnvelope"
+        "401":
+          description: Usuario no autenticado o sin permisos de administracion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/predictions:
     get:
       tags:
@@ -3815,6 +3930,26 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MatchResultAuditLog"
+    OfficialStandingListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/OfficialStanding"
+    OfficialStandingAuditLogListEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/OfficialStandingAuditLog"
     PaymentEnvelope:
       type: object
       additionalProperties: false
@@ -4143,6 +4278,121 @@ components:
           type: string
           format: date-time
           example: 2026-06-11T22:30:00Z
+    ReplaceOfficialStandingsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - stage_id
+        - reason
+        - standings
+      properties:
+        stage_id:
+          type: string
+          example: group-stage
+        group_id:
+          type: string
+          example: group-a
+        reason:
+          type: string
+          example: Decision oficial por fair play.
+        standings:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - team_id
+              - position
+            properties:
+              team_id:
+                type: string
+                example: team-mexico
+              position:
+                type: integer
+                format: int32
+                minimum: 1
+                example: 1
+    OfficialStanding:
+      type: object
+      additionalProperties: false
+      required:
+        - pool_id
+        - tournament_id
+        - stage_id
+        - group_id
+        - team
+        - position
+        - reason
+        - updated_by
+        - updated_at
+      properties:
+        pool_id:
+          type: string
+        tournament_id:
+          type: string
+        stage_id:
+          type: string
+        group_id:
+          type: string
+        team:
+          $ref: "#/components/schemas/Team"
+        position:
+          type: integer
+          format: int32
+          minimum: 1
+        reason:
+          type: string
+        updated_by:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
+    OfficialStandingAuditLog:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - pool_id
+        - tournament_id
+        - stage_id
+        - group_id
+        - actor_user_id
+        - action
+        - previous
+        - current
+        - reason
+        - created_at
+      properties:
+        id:
+          type: string
+        pool_id:
+          type: string
+        tournament_id:
+          type: string
+        stage_id:
+          type: string
+        group_id:
+          type: string
+        actor_user_id:
+          type: string
+        action:
+          type: string
+          enum:
+            - official_standing_replaced
+        previous:
+          type: array
+          items:
+            $ref: "#/components/schemas/OfficialStanding"
+        current:
+          type: array
+          items:
+            $ref: "#/components/schemas/OfficialStanding"
+        reason:
+          type: string
+        created_at:
+          type: string
+          format: date-time
     PaymentCollection:
       type: object
       additionalProperties: false

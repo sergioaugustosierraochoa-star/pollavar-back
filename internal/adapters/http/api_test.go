@@ -198,6 +198,9 @@ type predictionUseCaseStub struct {
 	snapshot              func(context.Context, string, string, string) (domain.PredictionSnapshot, error)
 	getSnapshot           func(context.Context, string, string, string) (domain.PredictionSnapshot, error)
 	auditLogs             func(context.Context, string, string, string) ([]domain.MatchResultAuditLog, error)
+	officialStandings     func(context.Context, string, string, string, string) ([]domain.OfficialStanding, error)
+	replaceOfficial       func(context.Context, ports.ReplaceOfficialStandingsInput) ([]domain.OfficialStanding, error)
+	officialAuditLogs     func(context.Context, string, string, string, string) ([]domain.OfficialStandingAuditLog, error)
 	list                  func(context.Context, string, string) ([]domain.Prediction, error)
 	summary               func(context.Context, string, string) (domain.PredictionSummary, error)
 	statuses              func(context.Context, string, string) ([]domain.PredictionMatchStatus, error)
@@ -352,6 +355,27 @@ func (s predictionUseCaseStub) ListMatchResultAuditLogs(ctx context.Context, poo
 		return nil, errors.New("unexpected match result audit logs")
 	}
 	return s.auditLogs(ctx, poolID, userID, matchID)
+}
+
+func (s predictionUseCaseStub) ListOfficialStandings(ctx context.Context, poolID string, userID string, stageID string, groupID string) ([]domain.OfficialStanding, error) {
+	if s.officialStandings == nil {
+		return nil, errors.New("unexpected official standings")
+	}
+	return s.officialStandings(ctx, poolID, userID, stageID, groupID)
+}
+
+func (s predictionUseCaseStub) ReplaceOfficialStandings(ctx context.Context, input ports.ReplaceOfficialStandingsInput) ([]domain.OfficialStanding, error) {
+	if s.replaceOfficial == nil {
+		return nil, errors.New("unexpected replace official standings")
+	}
+	return s.replaceOfficial(ctx, input)
+}
+
+func (s predictionUseCaseStub) ListOfficialStandingAuditLogs(ctx context.Context, poolID string, userID string, stageID string, groupID string) ([]domain.OfficialStandingAuditLog, error) {
+	if s.officialAuditLogs == nil {
+		return nil, errors.New("unexpected official standing audit logs")
+	}
+	return s.officialAuditLogs(ctx, poolID, userID, stageID, groupID)
 }
 
 func (s predictionUseCaseStub) ListUserPredictions(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error) {

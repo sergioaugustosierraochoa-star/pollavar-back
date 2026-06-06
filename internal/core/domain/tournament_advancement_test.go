@@ -382,6 +382,46 @@ func TestResolveMatchAdvancementSlotsKeepsUnresolvedWithInvalidTiebreakers(t *te
 	}
 }
 
+func TestResolveMatchAdvancementSlotsUsesOfficialStandingsBeforeAutomaticTiebreakers(t *testing.T) {
+	matches := []Match{
+		{ID: "m1", StageID: "group-stage", GroupID: "group-a", HomeTeam: Team{ID: "team-a"}, AwayTeam: Team{ID: "team-b"}},
+		{ID: "round", HomeSlotConfig: MatchSlot{Type: MatchSlotGroupPosition, SourceID: "group-a", Rank: 1}},
+	}
+	rules := []AdvancementRule{{RuleType: AdvancementRuleTopNPerGroup, FromStageID: "group-stage", Qualifiers: 1}}
+	results := []MatchResult{{MatchID: "m1", HomeScore: 3, AwayScore: 0, ResultStatus: MatchResultStatusFinal}}
+
+	resolved := ResolveMatchAdvancementSlotsWithOptions(matches, rules, results, AdvancementResolutionOptions{
+		OfficialStandings: []OfficialStanding{
+			{StageID: "group-stage", GroupID: "group-a", Team: Team{ID: "team-b"}, Position: 1},
+			{StageID: "group-stage", GroupID: "group-a", Team: Team{ID: "team-a"}, Position: 2},
+		},
+	})
+
+	if resolved[1].HomeTeam.ID != "team-b" {
+		t.Fatalf("manual official standing should win over automatic result: %#v", resolved[1].HomeTeam)
+	}
+}
+
+func TestResolveMatchAdvancementSlotsIgnoresNonConsecutiveOfficialStandings(t *testing.T) {
+	matches := []Match{
+		{ID: "m1", StageID: "group-stage", GroupID: "group-a", HomeTeam: Team{ID: "team-a"}, AwayTeam: Team{ID: "team-b"}},
+		{ID: "round", HomeSlotConfig: MatchSlot{Type: MatchSlotGroupPosition, SourceID: "group-a", Rank: 1}},
+	}
+	rules := []AdvancementRule{{RuleType: AdvancementRuleTopNPerGroup, FromStageID: "group-stage", Qualifiers: 1}}
+	results := []MatchResult{{MatchID: "m1", HomeScore: 1, AwayScore: 1, ResultStatus: MatchResultStatusFinal}}
+
+	resolved := ResolveMatchAdvancementSlotsWithOptions(matches, rules, results, AdvancementResolutionOptions{
+		OfficialStandings: []OfficialStanding{
+			{StageID: "group-stage", GroupID: "group-a", Team: Team{ID: "team-a"}, Position: 2},
+			{StageID: "group-stage", GroupID: "group-a", Team: Team{ID: "team-b"}, Position: 3},
+		},
+	})
+
+	if resolved[1].HomeTeam.ID != "" {
+		t.Fatalf("non-consecutive official standings should not resolve slot: %#v", resolved[1].HomeTeam)
+	}
+}
+
 func TestResolveMatchAdvancementSlotsResolvesBestGroupRank(t *testing.T) {
 	matches := make([]Match, 0)
 	results := make([]MatchResult, 0)

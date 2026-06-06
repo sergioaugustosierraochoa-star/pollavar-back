@@ -25,6 +25,8 @@ type PredictionRepository struct {
 	snapshots         map[string]domain.PredictionSnapshot
 	bonuses           map[string]domain.MatchUnderdogBonus
 	advancementRules  map[string][]domain.AdvancementRule
+	officialStandings map[string][]domain.OfficialStanding
+	standingAuditLogs []domain.OfficialStandingAuditLog
 	auditLogs         []domain.MatchResultAuditLog
 	pointEvents       []domain.PointEvent
 }
@@ -43,6 +45,7 @@ func NewPredictionRepository() *PredictionRepository {
 		snapshots:         make(map[string]domain.PredictionSnapshot),
 		bonuses:           make(map[string]domain.MatchUnderdogBonus),
 		advancementRules:  make(map[string][]domain.AdvancementRule),
+		officialStandings: make(map[string][]domain.OfficialStanding),
 	}
 	for _, match := range worldCup2026Matches() {
 		repository.matches[matchKey(match.TournamentID, match.ID)] = match
@@ -105,6 +108,110 @@ func (r *PredictionRepository) ListAdvancementRules(ctx context.Context, tournam
 	defer r.mu.RUnlock()
 
 	return slices.Clone(r.advancementRules[strings.TrimSpace(tournamentID)]), nil
+}
+
+func (r *PredictionRepository) ListOfficialStandings(ctx context.Context, poolID string, stageID string, groupID string) ([]domain.OfficialStanding, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedStageID := strings.TrimSpace(stageID)
+	normalizedGroupID := strings.TrimSpace(groupID)
+	standings := make([]domain.OfficialStanding, 0)
+	for key, rows := range r.officialStandings {
+		keyPoolID, keyStageID, keyGroupID := officialStandingKeyParts(key)
+		if keyPoolID != normalizedPoolID {
+			continue
+		}
+		if normalizedStageID != "" && keyStageID != normalizedStageID {
+			continue
+		}
+		if normalizedGroupID != "" && keyGroupID != normalizedGroupID {
+			continue
+		}
+		standings = append(standings, rows...)
+	}
+	sortOfficialStandings(standings)
+	return slices.Clone(standings), nil
+}
+
+func (r *PredictionRepository) ReplaceOfficialStandings(ctx context.Context, poolID string, tournamentID string, stageID string, groupID string, standings []domain.OfficialStanding, actorUserID string, reason string) ([]domain.OfficialStanding, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedTournamentID := strings.TrimSpace(tournamentID)
+	normalizedStageID := strings.TrimSpace(stageID)
+	normalizedGroupID := strings.TrimSpace(groupID)
+	if normalizedPoolID == "" || normalizedTournamentID == "" || normalizedStageID == "" || len(standings) == 0 {
+		return nil, domain.ErrInvalidInput
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	key := officialStandingKey(normalizedPoolID, normalizedStageID, normalizedGroupID)
+	previous := slices.Clone(r.officialStandings[key])
+	now := time.Now().UTC()
+	saved := make([]domain.OfficialStanding, 0, len(standings))
+	for _, standing := range standings {
+		standing.PoolID = normalizedPoolID
+		standing.TournamentID = normalizedTournamentID
+		standing.StageID = normalizedStageID
+		standing.GroupID = normalizedGroupID
+		standing.Reason = strings.TrimSpace(reason)
+		standing.UpdatedBy = strings.TrimSpace(actorUserID)
+		standing.UpdatedAt = now
+		saved = append(saved, standing)
+	}
+	sortOfficialStandings(saved)
+	r.officialStandings[key] = saved
+
+	auditID, err := newID()
+	if err != nil {
+		return nil, err
+	}
+	r.standingAuditLogs = append(r.standingAuditLogs, domain.OfficialStandingAuditLog{
+		ID:           auditID,
+		PoolID:       normalizedPoolID,
+		TournamentID: normalizedTournamentID,
+		StageID:      normalizedStageID,
+		GroupID:      normalizedGroupID,
+		ActorUserID:  strings.TrimSpace(actorUserID),
+		Action:       domain.OfficialStandingAuditActionReplaced,
+		Previous:     previous,
+		Current:      slices.Clone(saved),
+		Reason:       strings.TrimSpace(reason),
+		CreatedAt:    now,
+	})
+
+	return slices.Clone(saved), nil
+}
+
+func (r *PredictionRepository) ListOfficialStandingAuditLogs(ctx context.Context, poolID string, stageID string, groupID string) ([]domain.OfficialStandingAuditLog, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	normalizedStageID := strings.TrimSpace(stageID)
+	normalizedGroupID := strings.TrimSpace(groupID)
+	logs := make([]domain.OfficialStandingAuditLog, 0)
+	for _, log := range r.standingAuditLogs {
+		if log.PoolID != normalizedPoolID || log.StageID != normalizedStageID || log.GroupID != normalizedGroupID {
+			continue
+		}
+		logs = append(logs, log)
+	}
+	sort.SliceStable(logs, func(i int, j int) bool {
+		return logs[i].CreatedAt.Before(logs[j].CreatedAt)
+	})
+	return logs, nil
 }
 
 func (r *PredictionRepository) ListMatchResults(ctx context.Context, poolID string) ([]domain.MatchResult, error) {
@@ -1047,6 +1154,30 @@ func predictionKey(poolID string, userID string, matchID string) string {
 
 func matchResultKey(poolID string, matchID string) string {
 	return matchResultKeyPrefix(poolID) + strings.TrimSpace(matchID)
+}
+
+func officialStandingKey(poolID string, stageID string, groupID string) string {
+	return strings.TrimSpace(poolID) + ":" + strings.TrimSpace(stageID) + ":" + strings.TrimSpace(groupID)
+}
+
+func officialStandingKeyParts(key string) (string, string, string) {
+	parts := strings.SplitN(key, ":", 3)
+	if len(parts) != 3 {
+		return "", "", ""
+	}
+	return parts[0], parts[1], parts[2]
+}
+
+func sortOfficialStandings(standings []domain.OfficialStanding) {
+	sort.SliceStable(standings, func(i int, j int) bool {
+		if standings[i].StageID != standings[j].StageID {
+			return standings[i].StageID < standings[j].StageID
+		}
+		if standings[i].GroupID != standings[j].GroupID {
+			return standings[i].GroupID < standings[j].GroupID
+		}
+		return standings[i].Position < standings[j].Position
+	})
 }
 
 func matchResultKeyPrefix(poolID string) string {
