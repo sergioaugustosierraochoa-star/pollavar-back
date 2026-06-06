@@ -90,6 +90,7 @@ type Pool struct {
 	CreatedBy                   string
 	CreatedAt                   time.Time
 	UpdatedAt                   time.Time
+	CurrentUserID               string
 	CurrentUserRole             PoolParticipantRole
 	Theme                       PoolTheme
 	Participants                []PoolParticipant

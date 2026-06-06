@@ -1093,14 +1093,16 @@ func (f fakePoolRow) Scan(dest ...any) error {
 
 func poolValues(values ...any) []any {
 	if len(values) == 33 {
-		expanded := make([]any, 0, 36)
+		expanded := make([]any, 0, 37)
 		expanded = append(expanded, values[:9]...)
 		expanded = append(expanded,
 			string(domain.DefaultPredictionMode()),
 			string(domain.DefaultMatchResultScoringMode()),
 			domain.RankingTiePolicySplitEqual,
 		)
-		expanded = append(expanded, values[9:]...)
+		expanded = append(expanded, values[9:21]...)
+		expanded = append(expanded, values[9])
+		expanded = append(expanded, values[21:]...)
 		return expanded
 	}
 	if len(values) != 19 {
@@ -1108,7 +1110,7 @@ func poolValues(values ...any) []any {
 	}
 
 	now := values[10].(time.Time)
-	expanded := make([]any, 0, 36)
+	expanded := make([]any, 0, 37)
 	expanded = append(expanded, values[:9]...)
 	expanded = append(expanded,
 		string(domain.DefaultPredictionMode()),
@@ -1123,6 +1125,7 @@ func poolValues(values ...any) []any {
 		values[16],
 		values[17],
 		values[18],
+		values[14],
 		values[15],
 		"theme-id",
 		values[0],

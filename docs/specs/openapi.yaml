@@ -6572,6 +6572,7 @@ components:
         - created_at
         - updated_at
         - current_user_role
+        - permissions
         - theme
         - participants
       properties:
@@ -6641,12 +6642,55 @@ components:
             - participant
             - pool_admin
           example: pool_admin
+        permissions:
+          $ref: "#/components/schemas/PoolPermissions"
         theme:
           $ref: "#/components/schemas/PoolTheme"
         participants:
           type: array
           items:
             $ref: "#/components/schemas/PoolParticipant"
+    PoolPermissions:
+      type: object
+      additionalProperties: false
+      required:
+        - can_manage_pool
+        - can_manage_payments
+        - can_manage_prize_rules
+        - can_manage_scoring_rules
+        - can_manage_prediction_settings
+        - can_manage_theme
+        - can_manage_results
+        - can_manage_underdog_bonuses
+        - can_manage_global_predictions
+      properties:
+        can_manage_pool:
+          type: boolean
+          example: true
+        can_manage_payments:
+          type: boolean
+          example: true
+        can_manage_prize_rules:
+          type: boolean
+          example: true
+        can_manage_scoring_rules:
+          type: boolean
+          example: true
+        can_manage_prediction_settings:
+          type: boolean
+          example: true
+        can_manage_theme:
+          type: boolean
+          example: true
+        can_manage_results:
+          type: boolean
+          example: true
+        can_manage_underdog_bonuses:
+          type: boolean
+          example: true
+        can_manage_global_predictions:
+          type: boolean
+          example: true
     PoolTheme:
       type: object
       additionalProperties: false

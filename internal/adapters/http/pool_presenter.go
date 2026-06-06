@@ -23,8 +23,21 @@ type poolResponse struct {
 	CreatedAt                   time.Time                 `json:"created_at"`
 	UpdatedAt                   time.Time                 `json:"updated_at"`
 	CurrentUserRole             string                    `json:"current_user_role"`
+	Permissions                 poolPermissionsResponse   `json:"permissions"`
 	Theme                       poolThemeResponse         `json:"theme"`
 	Participants                []poolParticipantResponse `json:"participants"`
+}
+
+type poolPermissionsResponse struct {
+	CanManagePool               bool `json:"can_manage_pool"`
+	CanManagePayments           bool `json:"can_manage_payments"`
+	CanManagePrizeRules         bool `json:"can_manage_prize_rules"`
+	CanManageScoringRules       bool `json:"can_manage_scoring_rules"`
+	CanManagePredictionSettings bool `json:"can_manage_prediction_settings"`
+	CanManageTheme              bool `json:"can_manage_theme"`
+	CanManageResults            bool `json:"can_manage_results"`
+	CanManageUnderdogBonuses    bool `json:"can_manage_underdog_bonuses"`
+	CanManageGlobalPredictions  bool `json:"can_manage_global_predictions"`
 }
 
 type poolThemeResponse struct {
@@ -172,8 +185,23 @@ func mapPool(pool domain.Pool) poolResponse {
 		CreatedAt:                   pool.CreatedAt,
 		UpdatedAt:                   pool.UpdatedAt,
 		CurrentUserRole:             string(pool.CurrentUserRole),
+		Permissions:                 mapPoolPermissions(pool),
 		Theme:                       mapPoolTheme(pool.Theme),
 		Participants:                participants,
+	}
+}
+
+func mapPoolPermissions(pool domain.Pool) poolPermissionsResponse {
+	return poolPermissionsResponse{
+		CanManagePool:               pool.CanManagePool(),
+		CanManagePayments:           pool.CanManagePayments(pool.CurrentUserID),
+		CanManagePrizeRules:         pool.CanManagePrizeRules(),
+		CanManageScoringRules:       pool.CanManageScoringRules(),
+		CanManagePredictionSettings: pool.CanManagePredictionSettings(),
+		CanManageTheme:              pool.CanManageTheme(),
+		CanManageResults:            pool.CanManageResults(),
+		CanManageUnderdogBonuses:    pool.CanManageUnderdogBonuses(),
+		CanManageGlobalPredictions:  pool.CanManagePredictionSettings(),
 	}
 }
 

@@ -69,6 +69,7 @@ func (r *PoolRepository) Create(ctx context.Context, pool domain.Pool, owner dom
 		pool.MatchResultScoringMode = domain.DefaultMatchResultScoringMode()
 	}
 	pool.CurrentUserRole = owner.Role
+	pool.CurrentUserID = owner.UserID
 	pool.Theme.ID = themeID
 	pool.Theme.PoolID = pool.ID
 	owner.ID = participantID
@@ -94,6 +95,7 @@ func (r *PoolRepository) ListByUser(ctx context.Context, userID string) ([]domai
 		if participant, ok := findPoolParticipant(pool, userID); ok {
 			clonedPool := clonePool(pool)
 			clonedPool.CurrentUserRole = participant.Role
+			clonedPool.CurrentUserID = userID
 			clonedPool.Participants = []domain.PoolParticipant{participant}
 			pools = append(pools, clonedPool)
 		}
@@ -121,6 +123,7 @@ func (r *PoolRepository) GetByIDForUser(ctx context.Context, id string, userID s
 
 	clonedPool := clonePool(pool)
 	clonedPool.CurrentUserRole = participant.Role
+	clonedPool.CurrentUserID = userID
 	return clonedPool, nil
 }
 
@@ -158,6 +161,7 @@ func (r *PoolRepository) JoinByInviteCode(ctx context.Context, inviteCode string
 	participant, _ := findPoolParticipant(pool, userID)
 	clonedPool := clonePool(pool)
 	clonedPool.CurrentUserRole = participant.Role
+	clonedPool.CurrentUserID = userID
 	return clonedPool, nil
 }
 

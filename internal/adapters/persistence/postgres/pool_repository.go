@@ -67,6 +67,7 @@ func (r PoolRepository) Create(ctx context.Context, pool domain.Pool, owner doma
 	}
 
 	createdPool.CurrentUserRole = owner.Role
+	createdPool.CurrentUserID = owner.UserID
 	return createdPool, nil
 }
 
@@ -537,6 +538,7 @@ func scanPool(row Row) (domain.Pool, error) {
 	var participantRole string
 	var paymentStatus string
 	var currentUserRole string
+	var currentUserID string
 	var predictionMode string
 	var matchResultScoringMode string
 	var rankingTiePolicy string
@@ -566,6 +568,7 @@ func scanPool(row Row) (domain.Pool, error) {
 		&paymentStatus,
 		&participant.PrizeEligible,
 		&participant.JoinedAt,
+		&currentUserID,
 		&currentUserRole,
 		&pool.Theme.ID,
 		&pool.Theme.PoolID,
@@ -585,6 +588,7 @@ func scanPool(row Row) (domain.Pool, error) {
 
 	participant.Role = domain.PoolParticipantRole(participantRole)
 	participant.PaymentStatus = domain.PaymentStatus(paymentStatus)
+	pool.CurrentUserID = currentUserID
 	pool.CurrentUserRole = domain.PoolParticipantRole(currentUserRole)
 	pool.PredictionMode = domain.PredictionMode(predictionMode)
 	pool.MatchResultScoringMode = domain.MatchResultScoringMode(matchResultScoringMode)
@@ -940,6 +944,7 @@ const poolRowFields = `
     pp.payment_status,
     pp.prize_eligible,
     pp.joined_at,
+    viewer.user_id::text,
     viewer.role,
     COALESCE(pt.id::text, ''),
     COALESCE(pt.pool_id::text, p.id::text),
