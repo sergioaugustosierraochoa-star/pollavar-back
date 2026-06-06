@@ -135,12 +135,9 @@ func (s PredictionService) SaveMatchResult(ctx context.Context, input ports.Save
 		return domain.MatchResult{}, domain.ErrInvalidInput
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	pool, normalizedUserID, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
 	if err != nil {
 		return domain.MatchResult{}, err
-	}
-	if !pool.CanManageResults() {
-		return domain.MatchResult{}, domain.ErrForbidden
 	}
 	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
 		return domain.MatchResult{}, domain.ErrInvalidInput
@@ -196,7 +193,7 @@ func (s PredictionService) SaveMatchResult(ctx context.Context, input ports.Save
 	}
 	events = append(events, standingEvents...)
 
-	return s.predictions.SaveMatchResultWithPointEvents(ctx, pool.ID, result, userID, events, standingGroupID, underdogBonusForLock(underdogBonus, recordedAt))
+	return s.predictions.SaveMatchResultWithPointEvents(ctx, pool.ID, result, normalizedUserID, events, standingGroupID, underdogBonusForLock(underdogBonus, recordedAt))
 }
 
 func (s PredictionService) ListMatchUnderdogBonuses(ctx context.Context, poolID string, userID string) ([]domain.MatchUnderdogBonus, error) {
@@ -225,12 +222,9 @@ func (s PredictionService) SaveMatchUnderdogBonus(ctx context.Context, input por
 		return domain.MatchUnderdogBonus{}, domain.ErrInvalidInput
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	pool, _, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
 	if err != nil {
 		return domain.MatchUnderdogBonus{}, err
-	}
-	if !pool.CanManageUnderdogBonuses() {
-		return domain.MatchUnderdogBonus{}, domain.ErrForbidden
 	}
 	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
 		return domain.MatchUnderdogBonus{}, domain.ErrInvalidInput
@@ -263,12 +257,9 @@ func (s PredictionService) ListPredictionSettingsOverrides(ctx context.Context, 
 		return nil, domain.ErrUnauthorized
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	pool, _, err := requirePoolAdmin(ctx, s.pools, normalizedPoolID, normalizedUserID)
 	if err != nil {
 		return nil, err
-	}
-	if !pool.CanManagePredictionSettings() {
-		return nil, domain.ErrForbidden
 	}
 
 	return s.pools.ListPredictionSettingsOverrides(ctx, pool.ID)
@@ -281,12 +272,9 @@ func (s PredictionService) UpdatePredictionSettingsOverrides(ctx context.Context
 		return nil, domain.ErrUnauthorized
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	pool, _, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
 	if err != nil {
 		return nil, err
-	}
-	if !pool.CanManagePredictionSettings() {
-		return nil, domain.ErrForbidden
 	}
 	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
 		return nil, domain.ErrInvalidInput
@@ -368,12 +356,9 @@ func (s PredictionService) ListGlobalPredictionTemplates(ctx context.Context, po
 		return nil, domain.ErrUnauthorized
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	pool, _, err := requirePoolAdmin(ctx, s.pools, normalizedPoolID, normalizedUserID)
 	if err != nil {
 		return nil, err
-	}
-	if !pool.IsPoolAdmin() {
-		return nil, domain.ErrForbidden
 	}
 
 	sport, err := s.globalPredictionSport(ctx, pool)
@@ -391,12 +376,9 @@ func (s PredictionService) SaveGlobalPredictionTemplate(ctx context.Context, inp
 		return domain.GlobalPredictionTemplate{}, domain.ErrUnauthorized
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	pool, _, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
 	if err != nil {
 		return domain.GlobalPredictionTemplate{}, err
-	}
-	if !pool.IsPoolAdmin() {
-		return domain.GlobalPredictionTemplate{}, domain.ErrForbidden
 	}
 
 	now := s.now().UTC()
@@ -430,12 +412,9 @@ func (s PredictionService) UpdateGlobalPredictionDefinitions(ctx context.Context
 		return nil, domain.ErrUnauthorized
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	pool, _, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
 	if err != nil {
 		return nil, err
-	}
-	if !pool.IsPoolAdmin() {
-		return nil, domain.ErrForbidden
 	}
 
 	currentDefinitions, err := s.globalPredictionDefinitions(ctx, pool, false)
@@ -531,12 +510,9 @@ func (s PredictionService) SaveGlobalPredictionResult(ctx context.Context, input
 		return domain.GlobalPredictionResult{}, domain.ErrInvalidInput
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	pool, normalizedUserID, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
 	if err != nil {
 		return domain.GlobalPredictionResult{}, err
-	}
-	if !pool.CanManageResults() {
-		return domain.GlobalPredictionResult{}, domain.ErrForbidden
 	}
 	definition, err := s.globalPredictionDefinitionByCode(ctx, pool, definitionCode, true)
 	if err != nil {
@@ -551,7 +527,7 @@ func (s PredictionService) SaveGlobalPredictionResult(ctx context.Context, input
 		return domain.GlobalPredictionResult{}, domain.ErrPredictionStillOpen
 	}
 
-	result, err := s.buildGlobalPredictionResult(ctx, pool, userID, definition, input, recordedAt)
+	result, err := s.buildGlobalPredictionResult(ctx, pool, normalizedUserID, definition, input, recordedAt)
 	if err != nil {
 		return domain.GlobalPredictionResult{}, err
 	}
@@ -565,7 +541,7 @@ func (s PredictionService) SaveGlobalPredictionResult(ctx context.Context, input
 	}
 	events := scoreGlobalPredictions(definition, predictions, result, aliases, recordedAt)
 
-	return s.predictions.SaveGlobalPredictionResultWithPointEvents(ctx, pool.ID, result, userID, events)
+	return s.predictions.SaveGlobalPredictionResultWithPointEvents(ctx, pool.ID, result, normalizedUserID, events)
 }
 
 func (s PredictionService) buildGlobalPredictionResult(ctx context.Context, pool domain.Pool, userID string, definition domain.GlobalPredictionDefinition, input ports.SaveGlobalPredictionResultInput, recordedAt time.Time) (domain.GlobalPredictionResult, error) {
@@ -609,12 +585,9 @@ func (s PredictionService) GetGlobalPredictionAnswerSummary(ctx context.Context,
 		return domain.GlobalPredictionAnswerSummary{}, domain.ErrInvalidInput
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	pool, _, err := requirePoolAdmin(ctx, s.pools, normalizedPoolID, normalizedUserID)
 	if err != nil {
 		return domain.GlobalPredictionAnswerSummary{}, err
-	}
-	if !pool.CanManageResults() {
-		return domain.GlobalPredictionAnswerSummary{}, domain.ErrForbidden
 	}
 	definition, err := s.globalPredictionDefinitionByCode(ctx, pool, normalizedDefinitionCode, true)
 	if err != nil {
@@ -652,12 +625,9 @@ func (s PredictionService) UpdateGlobalPredictionAliases(ctx context.Context, in
 		return domain.GlobalPredictionAnswerSummary{}, domain.ErrInvalidInput
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	pool, normalizedUserID, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
 	if err != nil {
 		return domain.GlobalPredictionAnswerSummary{}, err
-	}
-	if !pool.CanManageResults() {
-		return domain.GlobalPredictionAnswerSummary{}, domain.ErrForbidden
 	}
 	definition, err := s.globalPredictionDefinitionByCode(ctx, pool, definitionCode, true)
 	if err != nil {
@@ -675,7 +645,7 @@ func (s PredictionService) UpdateGlobalPredictionAliases(ctx context.Context, in
 		return domain.GlobalPredictionAnswerSummary{}, domain.ErrInvalidInput
 	}
 	now := s.now().UTC()
-	aliases, err := normalizeGlobalPredictionAliases(input.AliasValues, pool.ID, userID, definition, *result, now)
+	aliases, err := normalizeGlobalPredictionAliases(input.AliasValues, pool.ID, normalizedUserID, definition, *result, now)
 	if err != nil {
 		return domain.GlobalPredictionAnswerSummary{}, err
 	}
@@ -684,7 +654,7 @@ func (s PredictionService) UpdateGlobalPredictionAliases(ctx context.Context, in
 		return domain.GlobalPredictionAnswerSummary{}, err
 	}
 	events := scoreGlobalPredictions(definition, predictions, *result, aliases, now)
-	savedAliases, err := s.predictions.ReplaceGlobalPredictionAliasesWithPointEvents(ctx, pool.ID, definition.ID, comparableGlobalText(result.ValueText), aliases, userID, events)
+	savedAliases, err := s.predictions.ReplaceGlobalPredictionAliasesWithPointEvents(ctx, pool.ID, definition.ID, comparableGlobalText(result.ValueText), aliases, normalizedUserID, events)
 	if err != nil {
 		return domain.GlobalPredictionAnswerSummary{}, err
 	}
@@ -767,12 +737,9 @@ func (s PredictionService) GeneratePredictionSnapshot(ctx context.Context, poolI
 		return domain.PredictionSnapshot{}, domain.ErrUnauthorized
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	pool, _, err := requirePoolAdmin(ctx, s.pools, normalizedPoolID, normalizedUserID)
 	if err != nil {
 		return domain.PredictionSnapshot{}, err
-	}
-	if !pool.CanManageResults() {
-		return domain.PredictionSnapshot{}, domain.ErrForbidden
 	}
 	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
 		return domain.PredictionSnapshot{}, domain.ErrInvalidInput
@@ -844,12 +811,9 @@ func (s PredictionService) ListMatchResultAuditLogs(ctx context.Context, poolID 
 		return nil, domain.ErrUnauthorized
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
+	pool, _, err := requirePoolAdmin(ctx, s.pools, normalizedPoolID, normalizedUserID)
 	if err != nil {
 		return nil, err
-	}
-	if !pool.CanManageResults() {
-		return nil, domain.ErrForbidden
 	}
 
 	match, err := s.predictions.GetMatch(ctx, pool.TournamentID, normalizedMatchID)
@@ -1107,19 +1071,8 @@ func (s PredictionService) ListOfficialStandingAuditLogs(ctx context.Context, po
 }
 
 func (s PredictionService) manageableResultsPool(ctx context.Context, poolID string, userID string) (domain.Pool, error) {
-	normalizedPoolID := strings.TrimSpace(poolID)
-	normalizedUserID := strings.TrimSpace(userID)
-	if normalizedPoolID == "" || normalizedUserID == "" {
-		return domain.Pool{}, domain.ErrUnauthorized
-	}
-	pool, err := s.pools.GetByIDForUser(ctx, normalizedPoolID, normalizedUserID)
-	if err != nil {
-		return domain.Pool{}, err
-	}
-	if !pool.CanManageResults() {
-		return domain.Pool{}, domain.ErrForbidden
-	}
-	return pool, nil
+	pool, _, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
+	return pool, err
 }
 
 func (s PredictionService) teamsByID(ctx context.Context, tournamentID string) (map[string]domain.Team, error) {

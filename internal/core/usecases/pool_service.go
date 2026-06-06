@@ -362,12 +362,9 @@ func (s PoolService) UpdatePoolPredictionSettings(ctx context.Context, input por
 		return domain.Pool{}, domain.ErrUnauthorized
 	}
 
-	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	pool, _, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
 	if err != nil {
 		return domain.Pool{}, err
-	}
-	if !pool.CanManagePredictionSettings() {
-		return domain.Pool{}, domain.ErrForbidden
 	}
 
 	predictionMode, err := normalizePredictionModeInput(input.PredictionMode)
