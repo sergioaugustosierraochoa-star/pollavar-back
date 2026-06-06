@@ -12,18 +12,19 @@ import (
 )
 
 type poolRepositoryStub struct {
-	create         func(context.Context, domain.Pool, domain.PoolParticipant) (domain.Pool, error)
-	list           func(context.Context, string) ([]domain.Pool, error)
-	get            func(context.Context, string, string) (domain.Pool, error)
-	join           func(context.Context, string, string, time.Time) (domain.Pool, error)
-	listScoring    func(context.Context, string) ([]domain.ScoringRule, error)
-	replaceScoring func(context.Context, string, []domain.ScoringRule) ([]domain.ScoringRule, error)
-	updateSettings func(context.Context, string, domain.PredictionMode, domain.MatchResultScoringMode, time.Time) error
-	updateTheme    func(context.Context, string, domain.PoolTheme) error
-	listPrizes     func(context.Context, string) ([]domain.PrizeRule, error)
-	replacePrizes  func(context.Context, string, []domain.PrizeRule) ([]domain.PrizeRule, error)
-	listPayments   func(context.Context, string) ([]domain.Payment, error)
-	upsertPayment  func(context.Context, domain.Payment) (domain.Payment, error)
+	create          func(context.Context, domain.Pool, domain.PoolParticipant) (domain.Pool, error)
+	list            func(context.Context, string) ([]domain.Pool, error)
+	get             func(context.Context, string, string) (domain.Pool, error)
+	join            func(context.Context, string, string, time.Time) (domain.Pool, error)
+	listScoring     func(context.Context, string) ([]domain.ScoringRule, error)
+	replaceScoring  func(context.Context, string, []domain.ScoringRule) ([]domain.ScoringRule, error)
+	updateSettings  func(context.Context, string, domain.PredictionMode, domain.MatchResultScoringMode, time.Time) error
+	updateTiePolicy func(context.Context, string, string, time.Time) error
+	updateTheme     func(context.Context, string, domain.PoolTheme) error
+	listPrizes      func(context.Context, string) ([]domain.PrizeRule, error)
+	replacePrizes   func(context.Context, string, []domain.PrizeRule) ([]domain.PrizeRule, error)
+	listPayments    func(context.Context, string) ([]domain.Payment, error)
+	upsertPayment   func(context.Context, domain.Payment) (domain.Payment, error)
 }
 
 type failingInviteReader struct{}
@@ -66,6 +67,13 @@ func (s poolRepositoryStub) ReplaceScoringRules(ctx context.Context, poolID stri
 
 func (s poolRepositoryStub) UpdatePredictionSettings(ctx context.Context, poolID string, predictionMode domain.PredictionMode, matchResultScoringMode domain.MatchResultScoringMode, updatedAt time.Time) error {
 	return s.updateSettings(ctx, poolID, predictionMode, matchResultScoringMode, updatedAt)
+}
+
+func (s poolRepositoryStub) UpdateRankingTiePolicy(ctx context.Context, poolID string, policy string, updatedAt time.Time) error {
+	if s.updateTiePolicy == nil {
+		return errors.New("unexpected update ranking tie policy")
+	}
+	return s.updateTiePolicy(ctx, poolID, policy, updatedAt)
 }
 
 func (s poolRepositoryStub) ListPredictionSettingsOverrides(context.Context, string) ([]domain.PredictionSettingsOverride, error) {
@@ -1426,6 +1434,66 @@ func TestPoolServiceGetPoolPrizePreviewErrors(t *testing.T) {
 	}, tournamentRepositoryStub{})
 	if _, err := service.GetPoolPrizePreview(context.Background(), "pool-id", "user-id"); !errors.Is(err, paymentErr) {
 		t.Fatalf("payments error = %v, want %v", err, paymentErr)
+	}
+}
+
+func TestPoolServiceUpdatePoolRankingTiePolicy(t *testing.T) {
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	var updatedPoolID string
+	var updatedPolicy string
+	service := NewPoolService(poolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "admin-id" {
+				t.Fatalf("UpdatePoolRankingTiePolicy did not trim inputs: %q %q", id, userID)
+			}
+			return domain.Pool{
+				ID:              id,
+				CurrentUserRole: domain.PoolParticipantRoleAdmin,
+			}, nil
+		},
+		updateTiePolicy: func(_ context.Context, poolID string, policy string, updatedAt time.Time) error {
+			updatedPoolID = poolID
+			updatedPolicy = policy
+			if !updatedAt.Equal(now) {
+				t.Fatalf("updated at = %v, want %v", updatedAt, now)
+			}
+			return nil
+		},
+	}, tournamentRepositoryStub{})
+	service.now = func() time.Time { return now }
+
+	pool, err := service.UpdatePoolRankingTiePolicy(context.Background(), ports.UpdateRankingTiePolicyInput{
+		PoolID: " pool-id ",
+		UserID: " admin-id ",
+		Policy: " MANUAL ",
+	})
+	if err != nil {
+		t.Fatalf("UpdatePoolRankingTiePolicy returned error: %v", err)
+	}
+	if updatedPoolID != "pool-id" || updatedPolicy != domain.RankingTiePolicyManual || pool.RankingTiePolicy != domain.RankingTiePolicyManual {
+		t.Fatalf("unexpected ranking tie policy update: poolID=%q policy=%q pool=%#v", updatedPoolID, updatedPolicy, pool)
+	}
+}
+
+func TestPoolServiceUpdatePoolRankingTiePolicyRejectsBlankPolicy(t *testing.T) {
+	service := NewPoolService(poolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			t.Fatal("GetByIDForUser should not be called for blank policy")
+			return domain.Pool{}, nil
+		},
+		updateTiePolicy: func(context.Context, string, string, time.Time) error {
+			t.Fatal("UpdateRankingTiePolicy should not be called for blank policy")
+			return nil
+		},
+	}, tournamentRepositoryStub{})
+
+	_, err := service.UpdatePoolRankingTiePolicy(context.Background(), ports.UpdateRankingTiePolicyInput{
+		PoolID: "pool-id",
+		UserID: "admin-id",
+		Policy: " ",
+	})
+	if !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("blank policy error = %v, want %v", err, domain.ErrInvalidInput)
 	}
 }
 

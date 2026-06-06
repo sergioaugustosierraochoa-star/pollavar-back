@@ -52,6 +52,12 @@ type UpdatePredictionSettingsInput struct {
 	MatchResultScoringMode string
 }
 
+type UpdateRankingTiePolicyInput struct {
+	PoolID string
+	UserID string
+	Policy string
+}
+
 type UpdatePoolThemeInput struct {
 	PoolID string
 	UserID string
@@ -89,6 +95,7 @@ type PoolUseCase interface {
 	ListPoolScoringRules(ctx context.Context, poolID string, userID string) ([]domain.ScoringRule, error)
 	UpdatePoolScoringRules(ctx context.Context, input UpdateScoringRulesInput) ([]domain.ScoringRule, error)
 	UpdatePoolPredictionSettings(ctx context.Context, input UpdatePredictionSettingsInput) (domain.Pool, error)
+	UpdatePoolRankingTiePolicy(ctx context.Context, input UpdateRankingTiePolicyInput) (domain.Pool, error)
 	UpdatePoolTheme(ctx context.Context, input UpdatePoolThemeInput) (domain.Pool, error)
 	ListPoolPrizeRules(ctx context.Context, poolID string, userID string) ([]domain.PrizeRule, error)
 	UpdatePoolPrizeRules(ctx context.Context, input UpdatePrizeRulesInput) ([]domain.PrizeRule, error)

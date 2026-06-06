@@ -87,6 +87,10 @@ func (s predictionPoolRepositoryStub) UpdatePredictionSettings(context.Context, 
 	return errors.New("unexpected update prediction settings")
 }
 
+func (s predictionPoolRepositoryStub) UpdateRankingTiePolicy(context.Context, string, string, time.Time) error {
+	return errors.New("unexpected update ranking tie policy")
+}
+
 func (s predictionPoolRepositoryStub) ListPredictionSettingsOverrides(ctx context.Context, poolID string) ([]domain.PredictionSettingsOverride, error) {
 	if s.listOverrides == nil {
 		return nil, nil

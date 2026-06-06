@@ -38,6 +38,10 @@ type updatePredictionSettingsRequest struct {
 	MatchResultScoringMode string `json:"match_result_scoring_mode"`
 }
 
+type updateRankingTiePolicyRequest struct {
+	Policy string `json:"policy"`
+}
+
 type prizeRuleRequest struct {
 	Position    *int     `json:"position"`
 	Percentage  *float64 `json:"percentage"`
@@ -422,6 +426,33 @@ func (a *API) getPrizePreview(w http.ResponseWriter, req *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"data": mapPrizePreview(preview),
+	})
+}
+
+func (a *API) updateRankingTiePolicy(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	var payload updateRankingTiePolicyRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	pool, err := a.pools.UpdatePoolRankingTiePolicy(req.Context(), ports.UpdateRankingTiePolicyInput{
+		PoolID: req.PathValue("id"),
+		UserID: user.ID,
+		Policy: payload.Policy,
+	})
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapPool(pool),
 	})
 }
 

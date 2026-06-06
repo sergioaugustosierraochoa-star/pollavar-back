@@ -712,6 +712,71 @@ paths:
                 code: pool_not_found
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/pools/{id}/ranking-tie-policy:
+    put:
+      tags:
+        - Pools
+      summary: Actualiza la politica de empate del ranking de la polla.
+      operationId: updatePoolRankingTiePolicy
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID de la polla.
+          schema:
+            type: string
+          example: pool-id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRankingTiePolicyRequest"
+            example:
+              policy: split_equal
+      responses:
+        "200":
+          description: Polla actualizada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PoolEnvelope"
+        "400":
+          description: Payload invalido o politica no soportada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: invalid_input
+        "401":
+          description: Usuario no autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: unauthorized
+        "403":
+          description: Usuario sin permisos para administrar premios de la polla.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: forbidden
+        "404":
+          description: Polla no encontrada para el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: pool_not_found
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/pools/{id}/global-prizes/preview:
     get:
       tags:
@@ -3384,6 +3449,19 @@ components:
             - exclusive
             - cumulative
           example: cumulative
+    UpdateRankingTiePolicyRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - policy
+      properties:
+        policy:
+          type: string
+          enum:
+            - split_equal
+            - automatic
+            - manual
+          example: split_equal
     UpdatePredictionSettingsOverridesRequest:
       type: object
       additionalProperties: false
@@ -4593,6 +4671,7 @@ components:
         - pool_id
         - currency
         - confirmed_total_cents
+        - ranking_tie_policy
         - rules
         - payouts
       properties:
@@ -4607,6 +4686,13 @@ components:
           format: int64
           minimum: 0
           example: 10000000
+        ranking_tie_policy:
+          type: string
+          enum:
+            - split_equal
+            - automatic
+            - manual
+          example: split_equal
         rules:
           type: array
           items:
@@ -5620,6 +5706,7 @@ components:
         - prediction_close_hours_before
         - prediction_mode
         - match_result_scoring_mode
+        - ranking_tie_policy
         - created_by
         - created_at
         - updated_at
@@ -5671,6 +5758,13 @@ components:
             - exclusive
             - cumulative
           example: exclusive
+        ranking_tie_policy:
+          type: string
+          enum:
+            - split_equal
+            - automatic
+            - manual
+          example: split_equal
         created_by:
           type: string
           example: user-id

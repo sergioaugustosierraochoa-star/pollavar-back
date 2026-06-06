@@ -18,6 +18,7 @@ type poolResponse struct {
 	PredictionCloseHoursBefore  int                       `json:"prediction_close_hours_before"`
 	PredictionMode              string                    `json:"prediction_mode"`
 	MatchResultScoringMode      string                    `json:"match_result_scoring_mode"`
+	RankingTiePolicy            string                    `json:"ranking_tie_policy"`
 	CreatedBy                   string                    `json:"created_by"`
 	CreatedAt                   time.Time                 `json:"created_at"`
 	UpdatedAt                   time.Time                 `json:"updated_at"`
@@ -96,6 +97,7 @@ type prizePreviewResponse struct {
 	PoolID              string                `json:"pool_id"`
 	Currency            string                `json:"currency"`
 	ConfirmedTotalCents int64                 `json:"confirmed_total_cents"`
+	RankingTiePolicy    string                `json:"ranking_tie_policy"`
 	Rules               []prizeRuleResponse   `json:"rules"`
 	Payouts             []prizePayoutResponse `json:"payouts"`
 }
@@ -134,6 +136,7 @@ func mapPool(pool domain.Pool) poolResponse {
 		PredictionCloseHoursBefore:  pool.PredictionCloseHoursBefore,
 		PredictionMode:              string(pool.PredictionMode),
 		MatchResultScoringMode:      string(pool.MatchResultScoringMode),
+		RankingTiePolicy:            pool.RankingTiePolicy,
 		CreatedBy:                   pool.CreatedBy,
 		CreatedAt:                   pool.CreatedAt,
 		UpdatedAt:                   pool.UpdatedAt,
@@ -268,6 +271,7 @@ func mapPrizePreview(preview domain.PrizePreview) prizePreviewResponse {
 		PoolID:              preview.PoolID,
 		Currency:            preview.Currency,
 		ConfirmedTotalCents: preview.ConfirmedTotalCents,
+		RankingTiePolicy:    preview.RankingTiePolicy,
 		Rules:               mapPrizeRules(preview.Rules),
 		Payouts:             payouts,
 	}

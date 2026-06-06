@@ -86,19 +86,20 @@ func (s tournamentUseCaseStub) UpdateMatchSlotOverride(ctx context.Context, inpu
 }
 
 type poolUseCaseStub struct {
-	create         func(context.Context, ports.CreatePoolInput) (domain.Pool, error)
-	list           func(context.Context, string) ([]domain.Pool, error)
-	get            func(context.Context, string, string) (domain.Pool, error)
-	join           func(context.Context, ports.JoinPoolInput) (domain.Pool, error)
-	listScoring    func(context.Context, string, string) ([]domain.ScoringRule, error)
-	updateScoring  func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error)
-	updateSettings func(context.Context, ports.UpdatePredictionSettingsInput) (domain.Pool, error)
-	updateTheme    func(context.Context, ports.UpdatePoolThemeInput) (domain.Pool, error)
-	listPrizes     func(context.Context, string, string) ([]domain.PrizeRule, error)
-	updatePrizes   func(context.Context, ports.UpdatePrizeRulesInput) ([]domain.PrizeRule, error)
-	prizePreview   func(context.Context, string, string) (domain.PrizePreview, error)
-	listPayments   func(context.Context, string, string) (domain.PaymentCollection, error)
-	upsertPayment  func(context.Context, ports.UpsertPoolPaymentInput) (domain.Payment, error)
+	create          func(context.Context, ports.CreatePoolInput) (domain.Pool, error)
+	list            func(context.Context, string) ([]domain.Pool, error)
+	get             func(context.Context, string, string) (domain.Pool, error)
+	join            func(context.Context, ports.JoinPoolInput) (domain.Pool, error)
+	listScoring     func(context.Context, string, string) ([]domain.ScoringRule, error)
+	updateScoring   func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error)
+	updateSettings  func(context.Context, ports.UpdatePredictionSettingsInput) (domain.Pool, error)
+	updateTiePolicy func(context.Context, ports.UpdateRankingTiePolicyInput) (domain.Pool, error)
+	updateTheme     func(context.Context, ports.UpdatePoolThemeInput) (domain.Pool, error)
+	listPrizes      func(context.Context, string, string) ([]domain.PrizeRule, error)
+	updatePrizes    func(context.Context, ports.UpdatePrizeRulesInput) ([]domain.PrizeRule, error)
+	prizePreview    func(context.Context, string, string) (domain.PrizePreview, error)
+	listPayments    func(context.Context, string, string) (domain.PaymentCollection, error)
+	upsertPayment   func(context.Context, ports.UpsertPoolPaymentInput) (domain.Payment, error)
 }
 
 func (s poolUseCaseStub) CreatePool(ctx context.Context, input ports.CreatePoolInput) (domain.Pool, error) {
@@ -148,6 +149,13 @@ func (s poolUseCaseStub) UpdatePoolPredictionSettings(ctx context.Context, input
 		return domain.Pool{}, errors.New("unexpected update prediction settings")
 	}
 	return s.updateSettings(ctx, input)
+}
+
+func (s poolUseCaseStub) UpdatePoolRankingTiePolicy(ctx context.Context, input ports.UpdateRankingTiePolicyInput) (domain.Pool, error) {
+	if s.updateTiePolicy == nil {
+		return domain.Pool{}, errors.New("unexpected update ranking tie policy")
+	}
+	return s.updateTiePolicy(ctx, input)
 }
 
 func (s poolUseCaseStub) UpdatePoolTheme(ctx context.Context, input ports.UpdatePoolThemeInput) (domain.Pool, error) {
@@ -1258,11 +1266,61 @@ func TestAPIPrizePreviewMapsResponse(t *testing.T) {
 	if payload.Data.PoolID != "pool-id" || payload.Data.Currency != "COP" || payload.Data.ConfirmedTotalCents != 10000000 {
 		t.Fatalf("unexpected prize preview payload: %#v", payload.Data)
 	}
+	if payload.Data.RankingTiePolicy != domain.RankingTiePolicySplitEqual {
+		t.Fatalf("ranking tie policy = %q, want %q", payload.Data.RankingTiePolicy, domain.RankingTiePolicySplitEqual)
+	}
 	if len(payload.Data.Rules) != 2 || payload.Data.Rules[0].Position != 1 || payload.Data.Rules[0].Percentage != 70 || !payload.Data.Rules[0].CreatedAt.Equal(now) {
 		t.Fatalf("unexpected prize rules payload: %#v", payload.Data.Rules)
 	}
 	if len(payload.Data.Payouts) != 2 || payload.Data.Payouts[0].EstimatedAmountCents != 7000000 || payload.Data.Payouts[1].EstimatedAmountCents != 3000000 {
 		t.Fatalf("unexpected prize payouts payload: %#v", payload.Data.Payouts)
+	}
+}
+
+func TestAPIUpdateRankingTiePolicy(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	var received ports.UpdateRankingTiePolicyInput
+	handler := NewAPI(config.Config{AppEnv: "test"}, authUseCaseStub{
+		profile: func(_ context.Context, token string) (domain.User, error) {
+			if token != "token" {
+				t.Fatalf("profile token = %q, want token", token)
+			}
+			return testUser(now), nil
+		},
+	}, tournamentUseCaseStub{}, poolUseCaseStub{
+		updateTiePolicy: func(_ context.Context, input ports.UpdateRankingTiePolicyInput) (domain.Pool, error) {
+			received = input
+			return domain.Pool{
+				ID:                     input.PoolID,
+				RankingTiePolicy:       input.Policy,
+				CurrentUserRole:        domain.PoolParticipantRoleAdmin,
+				MatchResultScoringMode: domain.DefaultMatchResultScoringMode(),
+				PredictionMode:         domain.DefaultPredictionMode(),
+				CreatedAt:              now,
+				UpdatedAt:              now,
+			}, nil
+		},
+	}, predictionUseCaseStub{})
+
+	request := httptest.NewRequest(http.MethodPut, "/api/v1/pools/pool-id/ranking-tie-policy", strings.NewReader(`{"policy":"manual"}`))
+	request.Header.Set("Authorization", "Bearer token")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d, body=%s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	if received.PoolID != "pool-id" || received.UserID != "user-id" || received.Policy != domain.RankingTiePolicyManual {
+		t.Fatalf("unexpected update ranking tie policy input: %#v", received)
+	}
+	var payload struct {
+		Data poolResponse `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("invalid pool response json: %v", err)
+	}
+	if payload.Data.RankingTiePolicy != domain.RankingTiePolicyManual {
+		t.Fatalf("ranking tie policy = %q, want %q", payload.Data.RankingTiePolicy, domain.RankingTiePolicyManual)
 	}
 }
 
@@ -2226,6 +2284,7 @@ func testPrizePreview(now time.Time) domain.PrizePreview {
 		PoolID:              "pool-id",
 		Currency:            "COP",
 		ConfirmedTotalCents: 10000000,
+		RankingTiePolicy:    domain.RankingTiePolicySplitEqual,
 		Rules:               testPrizeRules(now),
 		Payouts: []domain.PrizePayout{
 			{Position: 1, Percentage: 70, EstimatedAmountCents: 7000000, Description: "Primero"},

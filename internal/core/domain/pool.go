@@ -9,6 +9,12 @@ const (
 )
 
 const (
+	RankingTiePolicySplitEqual = "split_equal"
+	RankingTiePolicyAutomatic  = "automatic"
+	RankingTiePolicyManual     = "manual"
+)
+
+const (
 	ScoringRuleExactScore         = "exact_score"
 	ScoringRuleScoreDifference    = "score_difference"
 	ScoringRuleMatchResult        = "match_result"
@@ -71,6 +77,7 @@ type Pool struct {
 	PredictionCloseHoursBefore  int
 	PredictionMode              PredictionMode
 	MatchResultScoringMode      MatchResultScoringMode
+	RankingTiePolicy            string
 	CreatedBy                   string
 	CreatedAt                   time.Time
 	UpdatedAt                   time.Time
@@ -234,6 +241,7 @@ type PrizePreview struct {
 	PoolID              string
 	Currency            string
 	ConfirmedTotalCents int64
+	RankingTiePolicy    string
 	Rules               []PrizeRule
 	Payouts             []PrizePayout
 }

@@ -86,6 +86,7 @@ func (s PoolService) CreatePool(ctx context.Context, input ports.CreatePoolInput
 			PredictionCloseHoursBefore:  input.PredictionCloseHoursBefore,
 			PredictionMode:              domain.DefaultPredictionMode(),
 			MatchResultScoringMode:      domain.DefaultMatchResultScoringMode(),
+			RankingTiePolicy:            domain.RankingTiePolicySplitEqual,
 			CreatedBy:                   createdBy,
 			CreatedAt:                   now,
 			UpdatedAt:                   now,
@@ -150,6 +151,36 @@ func (s PoolService) UpdatePoolTheme(ctx context.Context, input ports.UpdatePool
 	}
 
 	return s.pools.GetByIDForUser(ctx, pool.ID, userID)
+}
+
+func (s PoolService) UpdatePoolRankingTiePolicy(ctx context.Context, input ports.UpdateRankingTiePolicyInput) (domain.Pool, error) {
+	poolID := strings.TrimSpace(input.PoolID)
+	userID := strings.TrimSpace(input.UserID)
+	rawPolicy := strings.TrimSpace(input.Policy)
+	if poolID == "" || userID == "" {
+		return domain.Pool{}, domain.ErrUnauthorized
+	}
+	if rawPolicy == "" {
+		return domain.Pool{}, domain.ErrInvalidInput
+	}
+	policy := normalizeRankingTiePolicy(rawPolicy)
+	if policy == "" {
+		return domain.Pool{}, domain.ErrInvalidInput
+	}
+
+	pool, err := s.pools.GetByIDForUser(ctx, poolID, userID)
+	if err != nil {
+		return domain.Pool{}, err
+	}
+	if !pool.CanManagePrizeRules() {
+		return domain.Pool{}, domain.ErrForbidden
+	}
+
+	if err := s.pools.UpdateRankingTiePolicy(ctx, pool.ID, policy, s.now().UTC()); err != nil {
+		return domain.Pool{}, err
+	}
+	pool.RankingTiePolicy = policy
+	return pool, nil
 }
 
 func (s PoolService) ListUserPools(ctx context.Context, userID string) ([]domain.Pool, error) {
@@ -526,15 +557,29 @@ func normalizePrizePercentage(percentage float64) (float64, int, bool) {
 	return float64(percentageUnits) / prizePercentageScale, percentageUnits, true
 }
 
+func normalizeRankingTiePolicy(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", domain.RankingTiePolicySplitEqual:
+		return domain.RankingTiePolicySplitEqual
+	case domain.RankingTiePolicyAutomatic:
+		return domain.RankingTiePolicyAutomatic
+	case domain.RankingTiePolicyManual:
+		return domain.RankingTiePolicyManual
+	default:
+		return ""
+	}
+}
+
 func defaultPrizeDescription(position int) string {
 	return "Posicion " + strconv.Itoa(position)
 }
 
 func buildPrizePreview(pool domain.Pool, rules []domain.PrizeRule, payments []domain.Payment) domain.PrizePreview {
 	preview := domain.PrizePreview{
-		PoolID:   pool.ID,
-		Currency: normalizePoolCurrency(pool.Currency),
-		Rules:    sortedPrizeRules(rules),
+		PoolID:           pool.ID,
+		Currency:         normalizePoolCurrency(pool.Currency),
+		RankingTiePolicy: normalizeRankingTiePolicy(pool.RankingTiePolicy),
+		Rules:            sortedPrizeRules(rules),
 	}
 	for _, payment := range payments {
 		if payment.Status == domain.PaymentStatusConfirmed {

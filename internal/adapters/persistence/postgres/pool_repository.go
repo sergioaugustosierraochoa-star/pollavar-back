@@ -182,6 +182,18 @@ func (r PoolRepository) UpdatePredictionSettings(ctx context.Context, poolID str
 	return nil
 }
 
+func (r PoolRepository) UpdateRankingTiePolicy(ctx context.Context, poolID string, policy string, updatedAt time.Time) error {
+	var updatedID string
+	err := r.db.QueryRow(ctx, updateRankingTiePolicyQuery, strings.TrimSpace(poolID), policy, updatedAt).Scan(&updatedID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrPoolNotFound
+		}
+		return err
+	}
+	return nil
+}
+
 func (r PoolRepository) ListPredictionSettingsOverrides(ctx context.Context, poolID string) ([]domain.PredictionSettingsOverride, error) {
 	rows, err := r.db.Query(ctx, listPredictionSettingsOverridesQuery, strings.TrimSpace(poolID))
 	if err != nil {
@@ -367,6 +379,7 @@ func scanPool(row Row) (domain.Pool, error) {
 	var currentUserRole string
 	var predictionMode string
 	var matchResultScoringMode string
+	var rankingTiePolicy string
 
 	err := row.Scan(
 		&pool.ID,
@@ -380,6 +393,7 @@ func scanPool(row Row) (domain.Pool, error) {
 		&pool.PredictionCloseHoursBefore,
 		&predictionMode,
 		&matchResultScoringMode,
+		&rankingTiePolicy,
 		&pool.CreatedBy,
 		&pool.CreatedAt,
 		&pool.UpdatedAt,
@@ -414,6 +428,7 @@ func scanPool(row Row) (domain.Pool, error) {
 	pool.CurrentUserRole = domain.PoolParticipantRole(currentUserRole)
 	pool.PredictionMode = domain.PredictionMode(predictionMode)
 	pool.MatchResultScoringMode = domain.MatchResultScoringMode(matchResultScoringMode)
+	pool.RankingTiePolicy = rankingTiePolicy
 	pool.Participants = []domain.PoolParticipant{participant}
 
 	return pool, nil
@@ -710,6 +725,7 @@ const poolRowFields = `
     p.prediction_close_hours_before,
     COALESCE(p.prediction_mode, 'score_with_outcome'),
     COALESCE(p.match_result_scoring_mode, 'exclusive'),
+    COALESCE(p.ranking_tie_policy, 'split_equal'),
     COALESCE(p.created_by::text, ''),
     p.created_at,
     p.updated_at,
@@ -899,6 +915,15 @@ SET
     match_result_scoring_mode = $3,
     updated_at = $4
 WHERE id = $1
+RETURNING id::text
+`
+
+const updateRankingTiePolicyQuery = `
+UPDATE pools
+SET
+    ranking_tie_policy = $2,
+    updated_at = $3
+WHERE id = $1::uuid
 RETURNING id::text
 `
 

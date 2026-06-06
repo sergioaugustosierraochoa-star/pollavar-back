@@ -211,6 +211,26 @@ func (r *PoolRepository) UpdatePredictionSettings(ctx context.Context, poolID st
 	return nil
 }
 
+func (r *PoolRepository) UpdateRankingTiePolicy(ctx context.Context, poolID string, policy string, updatedAt time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	pool, exists := r.pools[strings.TrimSpace(poolID)]
+	if !exists {
+		return domain.ErrPoolNotFound
+	}
+
+	pool.RankingTiePolicy = policy
+	pool.UpdatedAt = updatedAt
+	r.pools[pool.ID] = clonePool(pool)
+
+	return nil
+}
+
 func (r *PoolRepository) ListPredictionSettingsOverrides(ctx context.Context, poolID string) ([]domain.PredictionSettingsOverride, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
