@@ -423,3 +423,119 @@ WHERE NOT EXISTS (
       AND ar.rule_type = rules.rule_type
       AND COALESCE(ar.source_rank, 0) = COALESCE(rules.source_rank, 0)
 );
+
+WITH tournament AS (
+    SELECT id FROM tournaments WHERE slug = 'fifa-world-cup-2026'
+)
+INSERT INTO stages (tournament_id, name, stage_type, round_size, sort_order, starts_at, ends_at)
+SELECT id, 'Round of 32', 'knockout', 32, 2, '2026-06-28 00:00:00+00', '2026-07-03 23:59:59+00'
+FROM tournament
+WHERE NOT EXISTS (
+    SELECT 1 FROM stages s WHERE s.tournament_id = tournament.id AND s.name = 'Round of 32'
+);
+
+WITH tournament AS (
+    SELECT id FROM tournaments WHERE slug = 'fifa-world-cup-2026'
+),
+round_of_32 AS (
+    SELECT s.id, s.tournament_id
+    FROM stages s
+    JOIN tournament t ON t.id = s.tournament_id
+    WHERE s.name = 'Round of 32'
+),
+groups AS (
+    SELECT g.id, g.name
+    FROM tournament_groups g
+    JOIN tournament t ON t.id = g.tournament_id
+),
+best_thirds_rule AS (
+    SELECT ar.id::text AS id
+    FROM advancement_rules ar
+    JOIN tournament t ON t.id = ar.tournament_id
+    WHERE ar.rule_type = 'best_group_rank'
+      AND ar.source_rank = 3
+      AND ar.qualifiers = 8
+    ORDER BY ar.priority, ar.created_at
+    LIMIT 1
+),
+fixtures(match_number, home_slot, home_slot_type, home_group_name, home_rank, home_best_rank, away_slot, away_slot_type, away_group_name, away_rank, away_best_rank, starts_at, venue) AS (
+    VALUES
+        (73, '1A', 'group_position', 'A', 1, NULL::int, 'Best 3rd #1', 'best_group_rank', NULL, NULL::int, 1, '2026-06-28 12:00:00-04'::timestamptz, 'Los Angeles Stadium'),
+        (74, '1B', 'group_position', 'B', 1, NULL::int, '2A', 'group_position', 'A', 2, NULL::int, '2026-06-28 15:00:00-04'::timestamptz, 'Boston Stadium'),
+        (75, '1C', 'group_position', 'C', 1, NULL::int, 'Best 3rd #2', 'best_group_rank', NULL, NULL::int, 2, '2026-06-28 18:00:00-04'::timestamptz, 'Mexico City Stadium'),
+        (76, '1D', 'group_position', 'D', 1, NULL::int, '2B', 'group_position', 'B', 2, NULL::int, '2026-06-28 21:00:00-04'::timestamptz, 'Dallas Stadium'),
+        (77, '1E', 'group_position', 'E', 1, NULL::int, 'Best 3rd #3', 'best_group_rank', NULL, NULL::int, 3, '2026-06-29 12:00:00-04'::timestamptz, 'Atlanta Stadium'),
+        (78, '1F', 'group_position', 'F', 1, NULL::int, '2C', 'group_position', 'C', 2, NULL::int, '2026-06-29 15:00:00-04'::timestamptz, 'Houston Stadium'),
+        (79, '1G', 'group_position', 'G', 1, NULL::int, 'Best 3rd #4', 'best_group_rank', NULL, NULL::int, 4, '2026-06-29 18:00:00-04'::timestamptz, 'New York New Jersey Stadium'),
+        (80, '1H', 'group_position', 'H', 1, NULL::int, '2D', 'group_position', 'D', 2, NULL::int, '2026-06-29 21:00:00-04'::timestamptz, 'Miami Stadium'),
+        (81, '1I', 'group_position', 'I', 1, NULL::int, 'Best 3rd #5', 'best_group_rank', NULL, NULL::int, 5, '2026-06-30 12:00:00-04'::timestamptz, 'Philadelphia Stadium'),
+        (82, '1J', 'group_position', 'J', 1, NULL::int, '2E', 'group_position', 'E', 2, NULL::int, '2026-06-30 15:00:00-04'::timestamptz, 'Toronto Stadium'),
+        (83, '1K', 'group_position', 'K', 1, NULL::int, 'Best 3rd #6', 'best_group_rank', NULL, NULL::int, 6, '2026-06-30 18:00:00-04'::timestamptz, 'Seattle Stadium'),
+        (84, '1L', 'group_position', 'L', 1, NULL::int, '2F', 'group_position', 'F', 2, NULL::int, '2026-06-30 21:00:00-04'::timestamptz, 'San Francisco Bay Area Stadium'),
+        (85, '2G', 'group_position', 'G', 2, NULL::int, 'Best 3rd #7', 'best_group_rank', NULL, NULL::int, 7, '2026-07-01 12:00:00-04'::timestamptz, 'Kansas City Stadium'),
+        (86, '2H', 'group_position', 'H', 2, NULL::int, '2I', 'group_position', 'I', 2, NULL::int, '2026-07-01 15:00:00-04'::timestamptz, 'BC Place Vancouver'),
+        (87, '2J', 'group_position', 'J', 2, NULL::int, 'Best 3rd #8', 'best_group_rank', NULL, NULL::int, 8, '2026-07-01 18:00:00-04'::timestamptz, 'Estadio Guadalajara'),
+        (88, '2K', 'group_position', 'K', 2, NULL::int, '2L', 'group_position', 'L', 2, NULL::int, '2026-07-01 21:00:00-04'::timestamptz, 'Estadio Monterrey')
+)
+INSERT INTO matches (
+    tournament_id,
+    stage_id,
+    match_number,
+    home_slot,
+    away_slot,
+    home_slot_type,
+    home_slot_source_id,
+    home_slot_rank,
+    away_slot_type,
+    away_slot_source_id,
+    away_slot_rank,
+    starts_at,
+    venue,
+    status
+)
+SELECT
+    tournament.id,
+    round_of_32.id,
+    f.match_number,
+    f.home_slot,
+    f.away_slot,
+    f.home_slot_type,
+    CASE
+        WHEN f.home_slot_type = 'group_position' THEN home_group.id::text
+        WHEN f.home_slot_type = 'best_group_rank' THEN best_thirds_rule.id
+        ELSE NULL
+    END,
+    COALESCE(f.home_rank, f.home_best_rank),
+    f.away_slot_type,
+    CASE
+        WHEN f.away_slot_type = 'group_position' THEN away_group.id::text
+        WHEN f.away_slot_type = 'best_group_rank' THEN best_thirds_rule.id
+        ELSE NULL
+    END,
+    COALESCE(f.away_rank, f.away_best_rank),
+    f.starts_at,
+    f.venue,
+    'scheduled'
+FROM fixtures f
+JOIN tournament ON true
+JOIN round_of_32 ON round_of_32.tournament_id = tournament.id
+CROSS JOIN best_thirds_rule
+LEFT JOIN groups home_group ON home_group.name = f.home_group_name
+LEFT JOIN groups away_group ON away_group.name = f.away_group_name
+ON CONFLICT (tournament_id, match_number) DO UPDATE
+SET
+    stage_id = EXCLUDED.stage_id,
+    group_id = NULL,
+    home_team_id = NULL,
+    away_team_id = NULL,
+    home_slot = EXCLUDED.home_slot,
+    away_slot = EXCLUDED.away_slot,
+    home_slot_type = EXCLUDED.home_slot_type,
+    home_slot_source_id = EXCLUDED.home_slot_source_id,
+    home_slot_rank = EXCLUDED.home_slot_rank,
+    away_slot_type = EXCLUDED.away_slot_type,
+    away_slot_source_id = EXCLUDED.away_slot_source_id,
+    away_slot_rank = EXCLUDED.away_slot_rank,
+    starts_at = EXCLUDED.starts_at,
+    venue = EXCLUDED.venue,
+    status = EXCLUDED.status;
