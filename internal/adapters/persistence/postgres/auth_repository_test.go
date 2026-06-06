@@ -21,7 +21,7 @@ func (failingAuthRandomReader) Read(_ []byte) (int, error) {
 
 func TestUserRepositoryCreateMapsUser(t *testing.T) {
 	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
-	db := &fakeAuthQueryer{row: authRow("user-id", "Admin", "admin", "admin@example.com", domain.UserRoleParticipant, now, now)}
+	db := &fakeAuthQueryer{row: authRow("user-id", "Admin", "admin", "admin@example.com", domain.UserRoleParticipant, false, now, now)}
 
 	user, err := NewUserRepository(db).Create(context.Background(), domain.User{
 		Name:      "Admin",
@@ -41,7 +41,7 @@ func TestUserRepositoryCreateMapsUser(t *testing.T) {
 	if !strings.Contains(db.query, "INSERT INTO users") {
 		t.Fatalf("Create query = %q, want insert users", db.query)
 	}
-	if len(db.args) != 7 || db.args[1] != "admin" || db.args[2] != "admin@example.com" || db.args[3] != "hash" {
+	if len(db.args) != 8 || db.args[1] != "admin" || db.args[2] != "admin@example.com" || db.args[3] != "hash" || db.args[5] != false {
 		t.Fatalf("Create args = %#v", db.args)
 	}
 }
@@ -78,6 +78,7 @@ func TestUserRepositoryFindByIdentifierMapsUserAndCredentials(t *testing.T) {
 		"admin",
 		"admin@example.com",
 		domain.UserRoleParticipant,
+		true,
 		now,
 		now,
 		"hash",
@@ -89,7 +90,7 @@ func TestUserRepositoryFindByIdentifierMapsUserAndCredentials(t *testing.T) {
 		t.Fatalf("FindByIdentifier returned error: %v", err)
 	}
 
-	if user.ID != "user-id" || credentials.UserID != "user-id" || credentials.PasswordHash != "hash" {
+	if user.ID != "user-id" || !user.MustChangePassword || credentials.UserID != "user-id" || credentials.PasswordHash != "hash" {
 		t.Fatalf("FindByIdentifier returned unexpected data: %#v %#v", user, credentials)
 	}
 	if !strings.Contains(db.query, "WHERE username = $1 OR email = $1") {
@@ -125,7 +126,7 @@ func TestUserRepositoryFindByIdentifierErrors(t *testing.T) {
 
 func TestUserRepositoryGetByIDMapsUser(t *testing.T) {
 	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
-	db := &fakeAuthQueryer{row: authRow("user-id", "Admin", "admin", "admin@example.com", domain.UserRoleParticipant, now, now)}
+	db := &fakeAuthQueryer{row: authRow("user-id", "Admin", "admin", "admin@example.com", domain.UserRoleParticipant, false, now, now)}
 
 	user, err := NewUserRepository(db).GetByID(context.Background(), " user-id ")
 	if err != nil {
@@ -317,6 +318,8 @@ func assignAuthValue(dest any, value any) {
 		*target = value.(string)
 	case *domain.UserRole:
 		*target = value.(domain.UserRole)
+	case *bool:
+		*target = value.(bool)
 	case *time.Time:
 		*target = value.(time.Time)
 	default:

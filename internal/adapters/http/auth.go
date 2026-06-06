@@ -50,12 +50,13 @@ type authResponse struct {
 }
 
 type userResponse struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Username  string `json:"username"`
-	Email     string `json:"email"`
-	Role      string `json:"role"`
-	CreatedAt string `json:"created_at"`
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	Username           string `json:"username"`
+	Email              string `json:"email"`
+	Role               string `json:"role"`
+	MustChangePassword bool   `json:"must_change_password"`
+	CreatedAt          string `json:"created_at"`
 }
 
 func (a *API) register(w http.ResponseWriter, req *http.Request) {
@@ -234,11 +235,12 @@ func mapAuthResult(result ports.AuthResult) authResponse {
 
 func mapUser(user domain.User) userResponse {
 	return userResponse{
-		ID:        user.ID,
-		Name:      user.Name,
-		Username:  user.Username,
-		Email:     user.Email,
-		Role:      string(user.Role),
-		CreatedAt: user.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
+		ID:                 user.ID,
+		Name:               user.Name,
+		Username:           user.Username,
+		Email:              user.Email,
+		Role:               string(user.Role),
+		MustChangePassword: user.MustChangePassword,
+		CreatedAt:          user.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
 	}
 }

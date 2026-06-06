@@ -9,10 +9,10 @@ import (
 
 func TestGlobalPredictionMigrationsAllowBooleanValueType(t *testing.T) {
 	migrations := []string{
-		"018_create_global_prediction_definitions.up.sql",
-		"019_create_global_predictions.up.sql",
-		"027_create_global_prediction_results.up.sql",
-		"028_create_global_prediction_templates.up.sql",
+		"028_create_global_prediction_definitions.up.sql",
+		"029_create_global_predictions.up.sql",
+		"030_create_global_prediction_results.up.sql",
+		"031_create_global_prediction_templates.up.sql",
 	}
 
 	for _, migration := range migrations {
@@ -27,8 +27,8 @@ func TestGlobalPredictionMigrationsAllowBooleanValueType(t *testing.T) {
 
 func TestGlobalPredictionValueMigrationsConstrainBooleanShape(t *testing.T) {
 	migrations := []string{
-		"019_create_global_predictions.up.sql",
-		"027_create_global_prediction_results.up.sql",
+		"029_create_global_predictions.up.sql",
+		"030_create_global_prediction_results.up.sql",
 	}
 
 	for _, migration := range migrations {

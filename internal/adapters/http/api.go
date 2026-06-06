@@ -3,6 +3,7 @@ package httpadapter
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"pollavar-back/internal/core/domain"
 	"pollavar-back/internal/core/ports"
@@ -33,7 +34,55 @@ func NewAPI(cfg config.Config, auth ports.AuthUseCase, tournaments ports.Tournam
 }
 
 func (a *API) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if a.blockPendingPasswordChange(w, req) {
+		return
+	}
+
 	a.mux.ServeHTTP(w, req)
+}
+
+func (a *API) blockPendingPasswordChange(w http.ResponseWriter, req *http.Request) bool {
+	if allowsPendingPasswordChange(req) {
+		return false
+	}
+
+	token := bearerToken(req.Header.Get("Authorization"))
+	if token == "" {
+		return false
+	}
+
+	user, err := a.auth.Profile(req.Context(), token)
+	if err != nil {
+		return false
+	}
+	if !user.MustChangePassword {
+		return false
+	}
+
+	writeError(w, http.StatusForbidden, "password_change_required")
+	return true
+}
+
+func allowsPendingPasswordChange(req *http.Request) bool {
+	path := req.URL.Path
+	method := req.Method
+
+	switch {
+	case method == http.MethodOptions:
+		return true
+	case method == http.MethodGet && (path == "/ping" || path == "/api/v1/status"):
+		return true
+	case method == http.MethodPost && (path == "/api/v1/auth/register" || path == "/api/v1/auth/login" || path == "/api/v1/auth/password-reset"):
+		return true
+	case method == http.MethodPut && (path == "/api/v1/auth/password" || path == "/api/v1/auth/password-reset"):
+		return true
+	case method == http.MethodGet && path == "/api/v1/auth/me":
+		return true
+	case method == http.MethodGet && (path == "/api/v1/tournaments" || strings.HasPrefix(path, "/api/v1/tournaments/")):
+		return true
+	default:
+		return false
+	}
 }
 
 func (a *API) routes() {

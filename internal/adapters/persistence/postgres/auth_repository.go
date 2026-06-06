@@ -45,6 +45,7 @@ func (r UserRepository) Create(ctx context.Context, user domain.User, credential
 		strings.ToLower(user.Email),
 		credentials.PasswordHash,
 		string(user.Role),
+		user.MustChangePassword,
 		user.CreatedAt,
 		user.UpdatedAt,
 	))
@@ -65,6 +66,7 @@ func (r UserRepository) FindByIdentifier(ctx context.Context, identifier string)
 		&user.Username,
 		&user.Email,
 		&user.Role,
+		&user.MustChangePassword,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 		&credentials.PasswordHash,
@@ -257,6 +259,7 @@ func scanUser(row Row) (domain.User, error) {
 		&user.Username,
 		&user.Email,
 		&user.Role,
+		&user.MustChangePassword,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 	)
@@ -312,9 +315,9 @@ func newAuthToken() (string, error) {
 }
 
 const createUserQuery = `
-INSERT INTO users (name, username, email, password_hash, role, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id::text, name, username, email, role, created_at, updated_at
+INSERT INTO users (name, username, email, password_hash, role, must_change_password, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING id::text, name, username, email, role, must_change_password, created_at, updated_at
 `
 
 const userByIdentifierQuery = `
@@ -324,6 +327,7 @@ SELECT
     username,
     email,
     role,
+    must_change_password,
     created_at,
     updated_at,
     password_hash,
@@ -334,7 +338,7 @@ LIMIT 1
 `
 
 const userByIDQuery = `
-SELECT id::text, name, username, email, role, created_at, updated_at
+SELECT id::text, name, username, email, role, must_change_password, created_at, updated_at
 FROM users
 WHERE id = $1
 `
@@ -343,12 +347,12 @@ const updateProfileQuery = `
 UPDATE users
 SET name = $2, username = $3, email = $4, updated_at = $5
 WHERE id = $1
-RETURNING id::text, name, username, email, role, created_at, updated_at
+RETURNING id::text, name, username, email, role, must_change_password, created_at, updated_at
 `
 
 const updateCredentialsQuery = `
 UPDATE users
-SET password_hash = $2, updated_at = $3
+SET password_hash = $2, must_change_password = false, updated_at = $3
 WHERE id = $1
 RETURNING id::text
 `

@@ -1686,6 +1686,45 @@ func TestAPIUpdateMatchSlotOverrideErrors(t *testing.T) {
 	assertStatus(t, forbiddenHandler, http.MethodPut, "/api/v1/tournaments/tournament-id/matches/semi-2/slots", `{"reason":"manual"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusForbidden)
 }
 
+func TestAPIPendingPasswordChangeBlocksProtectedRoutes(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	changePasswordCalled := false
+	user := testAdminUser(now)
+	user.MustChangePassword = true
+
+	handler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(_ context.Context, token string) (domain.User, error) {
+			if token != "token" {
+				t.Fatalf("profile token = %q, want token", token)
+			}
+			return user, nil
+		},
+		changePassword: func(context.Context, ports.ChangePasswordInput) error {
+			changePasswordCalled = true
+			return nil
+		},
+	}, tournamentUseCaseStub{}, poolUseCaseStub{
+		list: func(context.Context, string) ([]domain.Pool, error) {
+			t.Fatal("ListPools should not be called while password change is pending")
+			return nil, nil
+		},
+	}, predictionUseCaseStub{})
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/pools", nil)
+	request.Header.Set("Authorization", "Bearer token")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("GET /api/v1/pools status = %d, want %d", recorder.Code, http.StatusForbidden)
+	}
+	assertErrorCode(t, recorder.Body.String(), "password_change_required")
+
+	assertStatus(t, handler, http.MethodPut, "/api/v1/auth/password", `{"current_password":"Superadmin123!","new_password":"Another123!"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusNoContent)
+	if !changePasswordCalled {
+		t.Fatal("ChangePassword should be allowed while password change is pending")
+	}
+}
+
 func TestAPIErrorRoutes(t *testing.T) {
 	handler := NewAPI(config.Config{}, authUseCaseStub{
 		register: func(context.Context, ports.RegisterUserInput) (ports.AuthResult, error) {

@@ -11,13 +11,14 @@ const (
 )
 
 type User struct {
-	ID        string
-	Name      string
-	Username  string
-	Email     string
-	Role      UserRole
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID                 string
+	Name               string
+	Username           string
+	Email              string
+	Role               UserRole
+	MustChangePassword bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 type UserCredentials struct {
