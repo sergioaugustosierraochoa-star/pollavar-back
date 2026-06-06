@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -13,6 +14,7 @@ type Config struct {
 	EmailProvider                string
 	AppPublicURL                 string
 	PasswordResetTokenTTLMinutes int
+	CORSAllowedOrigins           []string
 	ReadHeaderTimeout            time.Duration
 }
 
@@ -24,6 +26,7 @@ func Load() Config {
 		EmailProvider:                env("EMAIL_PROVIDER", "log"),
 		AppPublicURL:                 env("APP_PUBLIC_URL", "http://localhost:3001"),
 		PasswordResetTokenTTLMinutes: envInt("PASSWORD_RESET_TOKEN_TTL_MINUTES", 30),
+		CORSAllowedOrigins:           envCSV("CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001"),
 		ReadHeaderTimeout:            5 * time.Second,
 	}
 }
@@ -46,4 +49,17 @@ func envInt(key string, fallback int) int {
 		return fallback
 	}
 	return parsed
+}
+
+func envCSV(key string, fallback string) []string {
+	value := env(key, fallback)
+	parts := strings.Split(value, ",")
+	values := make([]string, 0, len(parts))
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed != "" {
+			values = append(values, trimmed)
+		}
+	}
+	return values
 }

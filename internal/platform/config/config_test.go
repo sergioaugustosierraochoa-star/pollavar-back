@@ -20,6 +20,9 @@ func TestLoadUsesDefaults(t *testing.T) {
 	if cfg.DatabaseURL != "" {
 		t.Fatalf("DatabaseURL = %q, want empty", cfg.DatabaseURL)
 	}
+	if len(cfg.CORSAllowedOrigins) != 4 {
+		t.Fatalf("CORSAllowedOrigins length = %d, want 4", len(cfg.CORSAllowedOrigins))
+	}
 	if cfg.ReadHeaderTimeout != 5*time.Second {
 		t.Fatalf("ReadHeaderTimeout = %s, want 5s", cfg.ReadHeaderTimeout)
 	}
@@ -29,6 +32,7 @@ func TestLoadUsesEnvironment(t *testing.T) {
 	t.Setenv("APP_ENV", "test")
 	t.Setenv("API_ADDR", ":18080")
 	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("CORS_ALLOWED_ORIGINS", "https://admin.example, https://participants.example")
 
 	cfg := Load()
 	if cfg.AppEnv != "test" {
@@ -39,5 +43,8 @@ func TestLoadUsesEnvironment(t *testing.T) {
 	}
 	if cfg.DatabaseURL != "postgres://example" {
 		t.Fatalf("DatabaseURL = %q, want postgres://example", cfg.DatabaseURL)
+	}
+	if len(cfg.CORSAllowedOrigins) != 2 || cfg.CORSAllowedOrigins[0] != "https://admin.example" || cfg.CORSAllowedOrigins[1] != "https://participants.example" {
+		t.Fatalf("CORSAllowedOrigins = %#v", cfg.CORSAllowedOrigins)
 	}
 }

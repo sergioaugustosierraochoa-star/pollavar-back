@@ -30,7 +30,7 @@ func NewAPI(cfg config.Config, auth ports.AuthUseCase, tournaments ports.Tournam
 	}
 
 	api.routes()
-	return recoverer(cors(api))
+	return recoverer(cors(api, cfg.CORSAllowedOrigins))
 }
 
 func (a *API) ServeHTTP(w http.ResponseWriter, req *http.Request) {

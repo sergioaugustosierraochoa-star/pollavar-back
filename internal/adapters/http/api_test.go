@@ -2383,7 +2383,7 @@ func TestCORSHandlesPreflightAndOriginHeaders(t *testing.T) {
 	handler := cors(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		called = true
 		w.WriteHeader(http.StatusOK)
-	}))
+	}), []string{"http://127.0.0.1:3000", "http://127.0.0.1:3001"})
 
 	preflight := httptest.NewRequest(http.MethodOptions, "/api/v1/auth/login", nil)
 	preflight.Header.Set("Origin", "http://127.0.0.1:3000")
@@ -2408,6 +2408,32 @@ func TestCORSHandlesPreflightAndOriginHeaders(t *testing.T) {
 		t.Fatal("non-preflight request should call next handler")
 	}
 	assertCORSHeaders(t, recorder, "http://127.0.0.1:3001")
+}
+
+func TestCORSRejectsUnknownOrigins(t *testing.T) {
+	called := false
+	handler := cors(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}), []string{"http://127.0.0.1:3000"})
+
+	request := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	request.Header.Set("Origin", "https://evil.example")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("request status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	if !called {
+		t.Fatal("request should still call next handler")
+	}
+	if recorder.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("allow-origin = %q, want empty", recorder.Header().Get("Access-Control-Allow-Origin"))
+	}
+	if recorder.Header().Get("Vary") != "Origin" {
+		t.Fatalf("vary = %q, want Origin", recorder.Header().Get("Vary"))
+	}
 }
 
 func assertPing(t *testing.T, handler http.Handler) {

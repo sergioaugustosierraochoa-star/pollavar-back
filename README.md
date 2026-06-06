@@ -51,6 +51,7 @@ API_ADDR=:8080
 DATABASE_URL=postgres://pollavar:pollavar@localhost:5432/pollavar?sslmode=disable
 EMAIL_PROVIDER=log
 APP_PUBLIC_URL=http://localhost:3001
+CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001
 PASSWORD_RESET_TOKEN_TTL_MINUTES=30
 ```
 
@@ -60,6 +61,7 @@ Notas:
 - Si `DATABASE_URL` esta vacio, se usan repositorios en memoria para desarrollo sin infraestructura.
 - `EMAIL_PROVIDER=log` imprime correos en logs. Es util para desarrollo local.
 - `APP_PUBLIC_URL` se usa para construir enlaces publicos, por ejemplo recuperacion de contrasena.
+- `CORS_ALLOWED_ORIGINS` define los origenes web permitidos para llamar la API desde navegador.
 
 ## Ejecutar Localmente
 
