@@ -26,6 +26,23 @@ type SaveMatchResultInput struct {
 	ResultStatus string
 }
 
+type ListAuditLogsInput struct {
+	PoolID     string
+	UserID     string
+	EntityType string
+	Action     string
+	ActorID    string
+	From       *time.Time
+	To         *time.Time
+	Limit      int
+}
+
+type RecalculatePoolInput struct {
+	PoolID string
+	UserID string
+	Reason string
+}
+
 type SaveStandingPredictionInput struct {
 	PoolID  string
 	UserID  string
@@ -162,6 +179,9 @@ type PredictionUseCase interface {
 	GeneratePredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error)
 	GetPredictionSnapshot(ctx context.Context, poolID string, userID string, matchID string) (domain.PredictionSnapshot, error)
 	ListMatchResultAuditLogs(ctx context.Context, poolID string, userID string, matchID string) ([]domain.MatchResultAuditLog, error)
+	ListAuditLogs(ctx context.Context, input ListAuditLogsInput) ([]domain.AuditLog, error)
+	RecalculatePool(ctx context.Context, input RecalculatePoolInput) (domain.AuditLog, error)
+	ListPredictionReportRows(ctx context.Context, poolID string, userID string) ([]domain.PredictionReportRow, error)
 	ListOfficialStandings(ctx context.Context, poolID string, userID string, stageID string, groupID string) ([]domain.OfficialStanding, error)
 	ReplaceOfficialStandings(ctx context.Context, input ReplaceOfficialStandingsInput) ([]domain.OfficialStanding, error)
 	ListOfficialStandingAuditLogs(ctx context.Context, poolID string, userID string, stageID string, groupID string) ([]domain.OfficialStandingAuditLog, error)

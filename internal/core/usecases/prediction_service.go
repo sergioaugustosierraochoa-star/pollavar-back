@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"math"
 	"sort"
 	"strconv"
@@ -822,6 +823,164 @@ func (s PredictionService) ListMatchResultAuditLogs(ctx context.Context, poolID 
 	}
 
 	return s.predictions.ListMatchResultAuditLogs(ctx, pool.ID, match.ID)
+}
+
+func (s PredictionService) ListAuditLogs(ctx context.Context, input ports.ListAuditLogsInput) ([]domain.AuditLog, error) {
+	pool, _, err := requirePoolAdmin(ctx, s.pools, input.PoolID, input.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if input.From != nil && input.To != nil && input.From.After(*input.To) {
+		return nil, domain.ErrInvalidInput
+	}
+
+	filter := domain.AuditLogFilter{
+		EntityType: strings.TrimSpace(input.EntityType),
+		Action:     strings.TrimSpace(input.Action),
+		ActorID:    strings.TrimSpace(input.ActorID),
+		From:       input.From,
+		To:         input.To,
+		Limit:      input.Limit,
+	}
+	if filter.Limit <= 0 || filter.Limit > 500 {
+		filter.Limit = 100
+	}
+
+	return s.predictions.ListAuditLogs(ctx, pool.ID, filter)
+}
+
+func (s PredictionService) RecalculatePool(ctx context.Context, input ports.RecalculatePoolInput) (domain.AuditLog, error) {
+	pool, normalizedUserID, err := requirePoolAdmin(ctx, s.pools, input.PoolID, input.UserID)
+	if err != nil {
+		return domain.AuditLog{}, err
+	}
+	reason := strings.TrimSpace(input.Reason)
+	if reason == "" {
+		return domain.AuditLog{}, domain.ErrInvalidInput
+	}
+
+	summary, err := s.recalculatePoolPointEvents(ctx, pool, normalizedUserID)
+	if err != nil {
+		return domain.AuditLog{}, err
+	}
+	metadata, err := json.Marshal(map[string]string{
+		"pool_id":                  pool.ID,
+		"reason":                   reason,
+		"match_results_processed":  strconv.Itoa(summary.matchResultsProcessed),
+		"global_results_processed": strconv.Itoa(summary.globalResultsProcessed),
+		"point_events_generated":   strconv.Itoa(summary.pointEventsGenerated),
+	})
+	if err != nil {
+		return domain.AuditLog{}, err
+	}
+	return s.predictions.InsertPoolAuditLog(ctx, pool.ID, normalizedUserID, "pool_recalculation_requested", string(metadata))
+}
+
+type recalculationSummary struct {
+	matchResultsProcessed  int
+	globalResultsProcessed int
+	pointEventsGenerated   int
+}
+
+func (s PredictionService) recalculatePoolPointEvents(ctx context.Context, pool domain.Pool, userID string) (recalculationSummary, error) {
+	if !isValidPredictionCloseHours(pool.PredictionCloseHoursBefore) {
+		return recalculationSummary{}, domain.ErrInvalidInput
+	}
+
+	rules, err := s.pools.ListScoringRules(ctx, pool.ID)
+	if err != nil {
+		return recalculationSummary{}, err
+	}
+	scoringRules := scoringRulesWithDefaults(rules)
+	matches, err := s.predictions.ListMatches(ctx, pool.TournamentID)
+	if err != nil {
+		return recalculationSummary{}, err
+	}
+	matchesByID := make(map[string]domain.Match, len(matches))
+	for _, match := range matches {
+		matchesByID[match.ID] = match
+	}
+	underdogBonuses, err := s.predictions.ListMatchUnderdogBonuses(ctx, pool.ID)
+	if err != nil {
+		return recalculationSummary{}, err
+	}
+	matchResults, err := s.predictions.ListMatchResults(ctx, pool.ID)
+	if err != nil {
+		return recalculationSummary{}, err
+	}
+
+	summary := recalculationSummary{}
+	recalculatedAt := s.now().UTC()
+	for _, result := range matchResults {
+		match, exists := matchesByID[result.MatchID]
+		if !exists {
+			return recalculationSummary{}, domain.ErrMatchNotFound
+		}
+		predictions, err := s.predictions.ListByPoolMatch(ctx, pool.ID, match.ID)
+		if err != nil {
+			return recalculationSummary{}, err
+		}
+		settings, err := s.effectiveSettingsForMatch(ctx, pool, match, scoringRules)
+		if err != nil {
+			return recalculationSummary{}, err
+		}
+		underdogBonus := matchUnderdogBonusByMatch(underdogBonuses, match.ID)
+		events := scoreMatchPredictions(pool, predictions, result, scoringRules, underdogBonus, settings, recalculatedAt)
+		standingGroupID, standingEvents, err := s.scoreStandingPredictionEvents(ctx, pool, match, result, scoringRules, recalculatedAt)
+		if err != nil {
+			return recalculationSummary{}, err
+		}
+		events = append(events, standingEvents...)
+		if _, err := s.predictions.SaveMatchResultWithPointEvents(ctx, pool.ID, result, userID, events, standingGroupID, underdogBonusForLock(underdogBonus, recalculatedAt)); err != nil {
+			return recalculationSummary{}, err
+		}
+		summary.matchResultsProcessed++
+		summary.pointEventsGenerated += len(events)
+	}
+
+	definitions, err := s.predictions.ListGlobalPredictionDefinitions(ctx, pool.ID)
+	if err != nil {
+		return recalculationSummary{}, err
+	}
+	definitionsByID := make(map[string]domain.GlobalPredictionDefinition, len(definitions))
+	for _, definition := range definitions {
+		definitionsByID[definition.ID] = definition
+	}
+	globalResults, err := s.predictions.ListGlobalPredictionResults(ctx, pool.ID)
+	if err != nil {
+		return recalculationSummary{}, err
+	}
+	for _, result := range globalResults {
+		definition, exists := definitionsByID[result.DefinitionID]
+		if !exists {
+			return recalculationSummary{}, domain.ErrInvalidInput
+		}
+		predictions, err := s.predictions.ListGlobalPredictionsByPoolDefinition(ctx, pool.ID, definition.ID)
+		if err != nil {
+			return recalculationSummary{}, err
+		}
+		aliases, err := s.predictions.ListGlobalPredictionAliases(ctx, pool.ID, definition.ID)
+		if err != nil {
+			return recalculationSummary{}, err
+		}
+		events := scoreGlobalPredictions(definition, predictions, result, aliases, recalculatedAt)
+		if _, err := s.predictions.SaveGlobalPredictionResultWithPointEvents(ctx, pool.ID, result, userID, events); err != nil {
+			return recalculationSummary{}, err
+		}
+		summary.globalResultsProcessed++
+		summary.pointEventsGenerated += len(events)
+	}
+
+	return summary, nil
+}
+
+func (s PredictionService) ListPredictionReportRows(ctx context.Context, poolID string, userID string) ([]domain.PredictionReportRow, error) {
+	pool, _, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.predictions.ListPredictionReportRows(ctx, pool.ID)
 }
 
 func (s PredictionService) ListUserPredictions(ctx context.Context, poolID string, userID string) ([]domain.Prediction, error) {

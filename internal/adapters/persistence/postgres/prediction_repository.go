@@ -285,6 +285,75 @@ func (r PredictionRepository) ListMatchResultAuditLogs(ctx context.Context, pool
 	return logs, nil
 }
 
+func (r PredictionRepository) ListAuditLogs(ctx context.Context, poolID string, filter domain.AuditLogFilter) ([]domain.AuditLog, error) {
+	limit := filter.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+
+	rows, err := r.db.Query(ctx, poolAuditLogsQuery,
+		strings.TrimSpace(poolID),
+		nullableString(filter.EntityType),
+		nullableString(filter.Action),
+		nullableString(filter.ActorID),
+		filter.From,
+		filter.To,
+		limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	logs := make([]domain.AuditLog, 0)
+	for rows.Next() {
+		var log domain.AuditLog
+		var actorID sql.NullString
+		var actorName sql.NullString
+		var entityID sql.NullString
+		var metadata []byte
+		if err := rows.Scan(&log.ID, &actorID, &actorName, &log.EntityType, &entityID, &log.Action, &metadata, &log.CreatedAt); err != nil {
+			return nil, err
+		}
+		log.ActorUserID = actorID.String
+		log.ActorName = actorName.String
+		log.EntityID = entityID.String
+		log.Metadata = string(metadata)
+		logs = append(logs, log)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return logs, nil
+}
+
+func (r PredictionRepository) InsertPoolAuditLog(ctx context.Context, poolID string, actorUserID string, action string, metadata string) (domain.AuditLog, error) {
+	return scanPoolAuditLog(r.db.QueryRow(ctx, insertPoolAuditLogQuery, strings.TrimSpace(actorUserID), strings.TrimSpace(poolID), strings.TrimSpace(action), metadata))
+}
+
+func (r PredictionRepository) ListPredictionReportRows(ctx context.Context, poolID string) ([]domain.PredictionReportRow, error) {
+	rows, err := r.db.Query(ctx, predictionReportRowsQuery, strings.TrimSpace(poolID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	reports := make([]domain.PredictionReportRow, 0)
+	for rows.Next() {
+		report, err := scanPredictionReportRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		reports = append(reports, report)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return reports, nil
+}
+
 func (r PredictionRepository) ListMatchUnderdogBonuses(ctx context.Context, poolID string) ([]domain.MatchUnderdogBonus, error) {
 	rows, err := r.db.Query(ctx, matchUnderdogBonusesByPoolQuery, strings.TrimSpace(poolID))
 	if err != nil {
@@ -1293,6 +1362,90 @@ func scanMatchResultAuditLog(row Row) (domain.MatchResultAuditLog, error) {
 	return log, nil
 }
 
+func scanPoolAuditLog(row Row) (domain.AuditLog, error) {
+	var log domain.AuditLog
+	var actorID sql.NullString
+	var actorName sql.NullString
+	var entityID sql.NullString
+	var metadata []byte
+	if err := row.Scan(&log.ID, &actorID, &actorName, &log.EntityType, &entityID, &log.Action, &metadata, &log.CreatedAt); err != nil {
+		return domain.AuditLog{}, err
+	}
+	log.ActorUserID = actorID.String
+	log.ActorName = actorName.String
+	log.EntityID = entityID.String
+	log.Metadata = string(metadata)
+	return log, nil
+}
+
+func scanPredictionReportRow(row Row) (domain.PredictionReportRow, error) {
+	var report domain.PredictionReportRow
+	var matchID sql.NullString
+	var matchNumber sql.NullInt64
+	var definitionCode sql.NullString
+	var definitionLabel sql.NullString
+	var valueType sql.NullString
+	var homeScore sql.NullInt64
+	var awayScore sql.NullInt64
+	var outcome sql.NullString
+	var valueText sql.NullString
+	var valueNumber sql.NullInt64
+	var rangeMin sql.NullInt64
+	var rangeMax sql.NullInt64
+	if err := row.Scan(
+		&report.Type,
+		&report.PoolID,
+		&report.UserID,
+		&report.UserName,
+		&report.Username,
+		&report.PredictionID,
+		&matchID,
+		&matchNumber,
+		&definitionCode,
+		&definitionLabel,
+		&valueType,
+		&homeScore,
+		&awayScore,
+		&outcome,
+		&valueText,
+		&valueNumber,
+		&rangeMin,
+		&rangeMax,
+		&report.CreatedAt,
+		&report.UpdatedAt,
+	); err != nil {
+		return domain.PredictionReportRow{}, err
+	}
+	report.MatchID = matchID.String
+	report.MatchNumber = int(matchNumber.Int64)
+	report.DefinitionCode = definitionCode.String
+	report.DefinitionLabel = definitionLabel.String
+	report.ValueType = valueType.String
+	if homeScore.Valid {
+		value := int(homeScore.Int64)
+		report.HomeScore = &value
+	}
+	if awayScore.Valid {
+		value := int(awayScore.Int64)
+		report.AwayScore = &value
+	}
+	report.Outcome = domain.MatchOutcome(outcome.String)
+	report.ValueText = valueText.String
+	if valueNumber.Valid {
+		value := int(valueNumber.Int64)
+		report.ValueNumber = &value
+	}
+	if rangeMin.Valid {
+		value := int(rangeMin.Int64)
+		report.RangeMin = &value
+	}
+	if rangeMax.Valid {
+		value := int(rangeMax.Int64)
+		report.RangeMax = &value
+	}
+	return report, nil
+}
+
 func scanMatchUnderdogBonus(row Row) (domain.MatchUnderdogBonus, error) {
 	var bonus domain.MatchUnderdogBonus
 	var outcome string
@@ -2258,6 +2411,108 @@ WHERE entity_type = 'match_result'
     AND metadata->>'pool_id' = $1
     AND entity_id = $2::uuid
 ORDER BY created_at ASC, id ASC
+`
+
+const poolAuditLogsQuery = `
+SELECT
+    audit_logs.id::text,
+    audit_logs.actor_user_id::text,
+    COALESCE(users.name, ''),
+    audit_logs.entity_type,
+    audit_logs.entity_id::text,
+    audit_logs.action,
+    audit_logs.metadata,
+    audit_logs.created_at
+FROM audit_logs
+LEFT JOIN users ON users.id = audit_logs.actor_user_id
+WHERE audit_logs.metadata->>'pool_id' = $1
+  AND ($2::text IS NULL OR audit_logs.entity_type = $2)
+  AND ($3::text IS NULL OR audit_logs.action = $3)
+  AND ($4::uuid IS NULL OR audit_logs.actor_user_id = $4)
+  AND ($5::timestamptz IS NULL OR audit_logs.created_at >= $5)
+  AND ($6::timestamptz IS NULL OR audit_logs.created_at <= $6)
+ORDER BY audit_logs.created_at DESC
+LIMIT $7
+`
+
+const insertPoolAuditLogQuery = `
+INSERT INTO audit_logs (
+    actor_user_id,
+    entity_type,
+    entity_id,
+    action,
+    metadata
+) VALUES (
+    $1::uuid,
+    'pool',
+    $2::uuid,
+    $3,
+    $4::jsonb
+)
+RETURNING
+    id::text,
+    actor_user_id::text,
+    '',
+    entity_type,
+    entity_id::text,
+    action,
+    metadata,
+    created_at
+`
+
+const predictionReportRowsQuery = `
+SELECT
+    'match' AS type,
+    predictions.pool_id::text,
+    predictions.user_id::text,
+    users.name AS user_name,
+    users.username AS username,
+    predictions.id::text,
+    predictions.match_id::text,
+    matches.match_number,
+    NULL::text AS definition_code,
+    NULL::text AS definition_label,
+    NULL::text AS value_type,
+    predictions.home_score,
+    predictions.away_score,
+    predictions.outcome,
+    NULL::text AS value_text,
+    NULL::int AS value_number,
+    NULL::int AS range_min,
+    NULL::int AS range_max,
+    predictions.created_at,
+    predictions.updated_at
+FROM predictions
+JOIN users ON users.id = predictions.user_id
+JOIN matches ON matches.id = predictions.match_id
+WHERE predictions.pool_id = $1::uuid
+UNION ALL
+SELECT
+    'global' AS type,
+    global_predictions.pool_id::text,
+    global_predictions.user_id::text,
+    users.name AS user_name,
+    users.username AS username,
+    global_predictions.id::text,
+    NULL::text AS match_id,
+    NULL::int AS match_number,
+    global_predictions.code AS definition_code,
+    global_prediction_definitions.label AS definition_label,
+    global_predictions.value_type,
+    NULL::int AS home_score,
+    NULL::int AS away_score,
+    NULL::text AS outcome,
+    global_predictions.value_text,
+    global_predictions.value_number,
+    global_predictions.range_min,
+    global_predictions.range_max,
+    global_predictions.created_at,
+    global_predictions.updated_at
+FROM global_predictions
+JOIN users ON users.id = global_predictions.user_id
+JOIN global_prediction_definitions ON global_prediction_definitions.id = global_predictions.definition_id
+WHERE global_predictions.pool_id = $1::uuid
+ORDER BY user_name, type, match_number NULLS LAST, definition_code NULLS LAST
 `
 
 const officialStandingsQuery = `

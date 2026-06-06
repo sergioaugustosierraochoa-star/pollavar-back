@@ -28,6 +28,7 @@ type PredictionRepository struct {
 	officialStandings map[string][]domain.OfficialStanding
 	standingAuditLogs []domain.OfficialStandingAuditLog
 	auditLogs         []domain.MatchResultAuditLog
+	poolAuditLogs     []domain.AuditLog
 	pointEvents       []domain.PointEvent
 }
 
@@ -308,6 +309,129 @@ func (r *PredictionRepository) ListMatchResultAuditLogs(ctx context.Context, poo
 	})
 
 	return logs, nil
+}
+
+func (r *PredictionRepository) ListAuditLogs(ctx context.Context, poolID string, filter domain.AuditLogFilter) ([]domain.AuditLog, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	limit := filter.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	logs := make([]domain.AuditLog, 0)
+	for i := len(r.poolAuditLogs) - 1; i >= 0; i-- {
+		log := r.poolAuditLogs[i]
+		if !strings.Contains(log.Metadata, strings.TrimSpace(poolID)) {
+			continue
+		}
+		if filter.EntityType != "" && log.EntityType != strings.TrimSpace(filter.EntityType) {
+			continue
+		}
+		if filter.Action != "" && log.Action != strings.TrimSpace(filter.Action) {
+			continue
+		}
+		if filter.ActorID != "" && log.ActorUserID != strings.TrimSpace(filter.ActorID) {
+			continue
+		}
+		if filter.From != nil && log.CreatedAt.Before(*filter.From) {
+			continue
+		}
+		if filter.To != nil && log.CreatedAt.After(*filter.To) {
+			continue
+		}
+		logs = append(logs, log)
+		if len(logs) >= limit {
+			break
+		}
+	}
+
+	return logs, nil
+}
+
+func (r *PredictionRepository) InsertPoolAuditLog(ctx context.Context, poolID string, actorUserID string, action string, metadata string) (domain.AuditLog, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.AuditLog{}, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	id, err := newID()
+	if err != nil {
+		return domain.AuditLog{}, err
+	}
+	log := domain.AuditLog{
+		ID:          id,
+		ActorUserID: strings.TrimSpace(actorUserID),
+		EntityType:  "pool",
+		EntityID:    strings.TrimSpace(poolID),
+		Action:      strings.TrimSpace(action),
+		Metadata:    metadata,
+		CreatedAt:   time.Now().UTC(),
+	}
+	r.poolAuditLogs = append(r.poolAuditLogs, log)
+	return log, nil
+}
+
+func (r *PredictionRepository) ListPredictionReportRows(ctx context.Context, poolID string) ([]domain.PredictionReportRow, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	rows := make([]domain.PredictionReportRow, 0)
+	for _, prediction := range r.predictions {
+		if prediction.PoolID != strings.TrimSpace(poolID) {
+			continue
+		}
+		var homeScore *int
+		var awayScore *int
+		if prediction.HasScore {
+			home := prediction.HomeScore
+			away := prediction.AwayScore
+			homeScore = &home
+			awayScore = &away
+		}
+		rows = append(rows, domain.PredictionReportRow{
+			Type:         "match",
+			PoolID:       prediction.PoolID,
+			UserID:       prediction.UserID,
+			PredictionID: prediction.ID,
+			MatchID:      prediction.MatchID,
+			HomeScore:    homeScore,
+			AwayScore:    awayScore,
+			Outcome:      prediction.Outcome,
+			CreatedAt:    prediction.CreatedAt,
+			UpdatedAt:    prediction.UpdatedAt,
+		})
+	}
+	for _, prediction := range r.globalPredictions {
+		if prediction.PoolID != strings.TrimSpace(poolID) {
+			continue
+		}
+		rows = append(rows, domain.PredictionReportRow{
+			Type:           "global",
+			PoolID:         prediction.PoolID,
+			UserID:         prediction.UserID,
+			PredictionID:   prediction.ID,
+			DefinitionCode: prediction.Code,
+			ValueType:      string(prediction.ValueType),
+			ValueText:      prediction.ValueText,
+			ValueNumber:    prediction.ValueNumber,
+			RangeMin:       prediction.RangeMin,
+			RangeMax:       prediction.RangeMax,
+			CreatedAt:      prediction.CreatedAt,
+			UpdatedAt:      prediction.UpdatedAt,
+		})
+	}
+	return rows, nil
 }
 
 func (r *PredictionRepository) ListMatchUnderdogBonuses(ctx context.Context, poolID string) ([]domain.MatchUnderdogBonus, error) {

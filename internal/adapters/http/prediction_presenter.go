@@ -64,6 +64,17 @@ type matchResultAuditLogResponse struct {
 	CreatedAt   time.Time                    `json:"created_at"`
 }
 
+type auditLogResponse struct {
+	ID          string    `json:"id"`
+	ActorUserID string    `json:"actor_user_id"`
+	ActorName   string    `json:"actor_name"`
+	EntityType  string    `json:"entity_type"`
+	EntityID    string    `json:"entity_id"`
+	Action      string    `json:"action"`
+	Metadata    string    `json:"metadata"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
 type officialStandingResponse struct {
 	PoolID       string       `json:"pool_id"`
 	TournamentID string       `json:"tournament_id"`
@@ -492,6 +503,27 @@ func mapMatchResultAuditLogs(logs []domain.MatchResultAuditLog) []matchResultAud
 	}
 
 	return responses
+}
+
+func mapAuditLogs(logs []domain.AuditLog) []auditLogResponse {
+	responses := make([]auditLogResponse, 0, len(logs))
+	for _, log := range logs {
+		responses = append(responses, mapAuditLog(log))
+	}
+	return responses
+}
+
+func mapAuditLog(log domain.AuditLog) auditLogResponse {
+	return auditLogResponse{
+		ID:          log.ID,
+		ActorUserID: log.ActorUserID,
+		ActorName:   log.ActorName,
+		EntityType:  log.EntityType,
+		EntityID:    log.EntityID,
+		Action:      log.Action,
+		Metadata:    log.Metadata,
+		CreatedAt:   log.CreatedAt,
+	}
 }
 
 func mapPredictionSnapshot(snapshot domain.PredictionSnapshot) predictionSnapshotResponse {

@@ -151,6 +151,63 @@ type PointEventDetail struct {
 	CreatedAt            time.Time
 }
 
+type PredictionReportRow struct {
+	Type            string
+	PoolID          string
+	UserID          string
+	UserName        string
+	Username        string
+	PredictionID    string
+	MatchID         string
+	MatchNumber     int
+	DefinitionCode  string
+	DefinitionLabel string
+	ValueType       string
+	HomeScore       *int
+	AwayScore       *int
+	Outcome         MatchOutcome
+	ValueText       string
+	ValueNumber     *int
+	RangeMin        *int
+	RangeMax        *int
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type RankingPaymentReportRow struct {
+	PoolID        string
+	UserID        string
+	UserName      string
+	Username      string
+	Position      int
+	Points        int
+	EventCount    int
+	PrizeCents    int64
+	PaymentCents  int64
+	Currency      string
+	PaymentStatus string
+}
+
+type AuditLogFilter struct {
+	EntityType string
+	Action     string
+	ActorID    string
+	From       *time.Time
+	To         *time.Time
+	Limit      int
+}
+
+type AuditLog struct {
+	ID          string
+	ActorUserID string
+	ActorName   string
+	EntityType  string
+	EntityID    string
+	Action      string
+	Metadata    string
+	CreatedAt   time.Time
+}
+
 type PredictionMatchStatus struct {
 	MatchID           string
 	PredictionID      string

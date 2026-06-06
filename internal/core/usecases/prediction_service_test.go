@@ -166,6 +166,9 @@ type predictionRepositoryStub struct {
 	officialStandingAuditLogs         func(context.Context, string, string, string) ([]domain.OfficialStandingAuditLog, error)
 	matchResults                      func(context.Context, string) ([]domain.MatchResult, error)
 	auditLogs                         func(context.Context, string, string) ([]domain.MatchResultAuditLog, error)
+	poolAuditLogs                     func(context.Context, string, domain.AuditLogFilter) ([]domain.AuditLog, error)
+	insertPoolAuditLog                func(context.Context, string, string, string, string) (domain.AuditLog, error)
+	predictionReportRows              func(context.Context, string) ([]domain.PredictionReportRow, error)
 	listBonuses                       func(context.Context, string) ([]domain.MatchUnderdogBonus, error)
 	upsertBonus                       func(context.Context, domain.MatchUnderdogBonus) (domain.MatchUnderdogBonus, error)
 	listGlobalTemplates               func(context.Context, string) ([]domain.GlobalPredictionTemplate, error)
@@ -253,6 +256,27 @@ func (s predictionRepositoryStub) ListMatchResultAuditLogs(ctx context.Context, 
 		return []domain.MatchResultAuditLog{}, nil
 	}
 	return s.auditLogs(ctx, poolID, matchID)
+}
+
+func (s predictionRepositoryStub) ListAuditLogs(ctx context.Context, poolID string, filter domain.AuditLogFilter) ([]domain.AuditLog, error) {
+	if s.poolAuditLogs == nil {
+		return []domain.AuditLog{}, nil
+	}
+	return s.poolAuditLogs(ctx, poolID, filter)
+}
+
+func (s predictionRepositoryStub) InsertPoolAuditLog(ctx context.Context, poolID string, actorUserID string, action string, metadata string) (domain.AuditLog, error) {
+	if s.insertPoolAuditLog == nil {
+		return domain.AuditLog{}, errors.New("unexpected insert pool audit log")
+	}
+	return s.insertPoolAuditLog(ctx, poolID, actorUserID, action, metadata)
+}
+
+func (s predictionRepositoryStub) ListPredictionReportRows(ctx context.Context, poolID string) ([]domain.PredictionReportRow, error) {
+	if s.predictionReportRows == nil {
+		return []domain.PredictionReportRow{}, nil
+	}
+	return s.predictionReportRows(ctx, poolID)
 }
 
 func (s predictionRepositoryStub) ListMatchUnderdogBonuses(ctx context.Context, poolID string) ([]domain.MatchUnderdogBonus, error) {

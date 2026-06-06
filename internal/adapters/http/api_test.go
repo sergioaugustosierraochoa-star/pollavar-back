@@ -294,6 +294,9 @@ type predictionUseCaseStub struct {
 	snapshot              func(context.Context, string, string, string) (domain.PredictionSnapshot, error)
 	getSnapshot           func(context.Context, string, string, string) (domain.PredictionSnapshot, error)
 	auditLogs             func(context.Context, string, string, string) ([]domain.MatchResultAuditLog, error)
+	poolAuditLogs         func(context.Context, ports.ListAuditLogsInput) ([]domain.AuditLog, error)
+	recalculate           func(context.Context, ports.RecalculatePoolInput) (domain.AuditLog, error)
+	predictionReportRows  func(context.Context, string, string) ([]domain.PredictionReportRow, error)
 	officialStandings     func(context.Context, string, string, string, string) ([]domain.OfficialStanding, error)
 	replaceOfficial       func(context.Context, ports.ReplaceOfficialStandingsInput) ([]domain.OfficialStanding, error)
 	officialAuditLogs     func(context.Context, string, string, string, string) ([]domain.OfficialStandingAuditLog, error)
@@ -452,6 +455,27 @@ func (s predictionUseCaseStub) ListMatchResultAuditLogs(ctx context.Context, poo
 		return nil, errors.New("unexpected match result audit logs")
 	}
 	return s.auditLogs(ctx, poolID, userID, matchID)
+}
+
+func (s predictionUseCaseStub) ListAuditLogs(ctx context.Context, input ports.ListAuditLogsInput) ([]domain.AuditLog, error) {
+	if s.poolAuditLogs == nil {
+		return []domain.AuditLog{}, nil
+	}
+	return s.poolAuditLogs(ctx, input)
+}
+
+func (s predictionUseCaseStub) RecalculatePool(ctx context.Context, input ports.RecalculatePoolInput) (domain.AuditLog, error) {
+	if s.recalculate == nil {
+		return domain.AuditLog{}, errors.New("unexpected recalculation")
+	}
+	return s.recalculate(ctx, input)
+}
+
+func (s predictionUseCaseStub) ListPredictionReportRows(ctx context.Context, poolID string, userID string) ([]domain.PredictionReportRow, error) {
+	if s.predictionReportRows == nil {
+		return []domain.PredictionReportRow{}, nil
+	}
+	return s.predictionReportRows(ctx, poolID, userID)
 }
 
 func (s predictionUseCaseStub) ListOfficialStandings(ctx context.Context, poolID string, userID string, stageID string, groupID string) ([]domain.OfficialStanding, error) {
