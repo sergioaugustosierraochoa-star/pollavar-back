@@ -112,6 +112,89 @@ func (r *TournamentRepository) UpdateTiebreakers(ctx context.Context, tournament
 	return domain.Tournament{}, domain.ErrTournamentNotFound
 }
 
+func (r *TournamentRepository) UpdateMatchSlotOverride(ctx context.Context, override domain.MatchSlotOverride) (domain.Tournament, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Tournament{}, err
+	}
+	if override.TournamentID == "" || override.MatchID == "" || override.ActorUserID == "" || override.Reason == "" || (override.HomeTeamID != "" && override.HomeTeamID == override.AwayTeamID) {
+		return domain.Tournament{}, domain.ErrInvalidInput
+	}
+
+	for tournamentIndex := range r.tournaments {
+		if r.tournaments[tournamentIndex].ID != override.TournamentID {
+			continue
+		}
+		matchIndex := -1
+		stageID := ""
+		for index, match := range r.tournaments[tournamentIndex].Matches {
+			if match.ID == override.MatchID {
+				matchIndex = index
+				stageID = match.StageID
+				break
+			}
+		}
+		if matchIndex < 0 {
+			return domain.Tournament{}, domain.ErrInvalidInput
+		}
+
+		homeTeam, found := teamByID(r.tournaments[tournamentIndex], override.HomeTeamID)
+		if !found {
+			return domain.Tournament{}, domain.ErrInvalidInput
+		}
+		awayTeam, found := teamByID(r.tournaments[tournamentIndex], override.AwayTeamID)
+		if !found {
+			return domain.Tournament{}, domain.ErrInvalidInput
+		}
+
+		selectedTeams := map[string]bool{}
+		if override.HomeTeamID != "" {
+			selectedTeams[override.HomeTeamID] = true
+		}
+		if override.AwayTeamID != "" {
+			selectedTeams[override.AwayTeamID] = true
+		}
+		for index := range r.tournaments[tournamentIndex].Matches {
+			if index == matchIndex || r.tournaments[tournamentIndex].Matches[index].StageID != stageID {
+				continue
+			}
+			if selectedTeams[r.tournaments[tournamentIndex].Matches[index].HomeTeam.ID] {
+				r.tournaments[tournamentIndex].Matches[index].HomeTeam = domain.Team{}
+			}
+			if selectedTeams[r.tournaments[tournamentIndex].Matches[index].AwayTeam.ID] {
+				r.tournaments[tournamentIndex].Matches[index].AwayTeam = domain.Team{}
+			}
+		}
+
+		r.tournaments[tournamentIndex].Matches[matchIndex].HomeTeam = homeTeam
+		r.tournaments[tournamentIndex].Matches[matchIndex].AwayTeam = awayTeam
+		return cloneTournament(r.tournaments[tournamentIndex]), nil
+	}
+
+	return domain.Tournament{}, domain.ErrTournamentNotFound
+}
+
+func teamByID(tournament domain.Tournament, teamID string) (domain.Team, bool) {
+	if teamID == "" {
+		return domain.Team{}, true
+	}
+	for _, group := range tournament.Groups {
+		for _, team := range group.Teams {
+			if team.ID == teamID {
+				return team, true
+			}
+		}
+	}
+	for _, match := range tournament.Matches {
+		if match.HomeTeam.ID == teamID {
+			return match.HomeTeam, true
+		}
+		if match.AwayTeam.ID == teamID {
+			return match.AwayTeam, true
+		}
+	}
+	return domain.Team{}, false
+}
+
 func cloneTournament(tournament domain.Tournament) domain.Tournament {
 	tournament.Tiebreakers = slices.Clone(tournament.Tiebreakers)
 	tournament.Groups = cloneGroups(tournament.Groups)

@@ -26,6 +26,12 @@ type updateTournamentTiebreakersRequest struct {
 	Tiebreakers []string `json:"tiebreakers"`
 }
 
+type updateMatchSlotOverrideRequest struct {
+	HomeTeamID string `json:"home_team_id"`
+	AwayTeamID string `json:"away_team_id"`
+	Reason     string `json:"reason"`
+}
+
 type matchSlotRequest struct {
 	Type     string `json:"type"`
 	SourceID string `json:"source_id"`
@@ -104,6 +110,40 @@ func (a *API) updateTournamentTiebreakers(w http.ResponseWriter, req *http.Reque
 	tournament, err := a.tournaments.UpdateTournamentTiebreakers(req.Context(), ports.UpdateTournamentTiebreakersInput{
 		TournamentID: req.PathValue("id"),
 		Tiebreakers:  mapTiebreakerRequests(payload.Tiebreakers),
+	})
+	if err != nil {
+		writeTournamentError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapTournament(tournament),
+	})
+}
+
+func (a *API) updateMatchSlotOverride(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+	if !canManageTournaments(user) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+
+	var payload updateMatchSlotOverrideRequest
+	if err := decodeJSON(req, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	tournament, err := a.tournaments.UpdateMatchSlotOverride(req.Context(), ports.UpdateMatchSlotOverrideInput{
+		TournamentID: req.PathValue("id"),
+		MatchID:      req.PathValue("match_id"),
+		HomeTeamID:   payload.HomeTeamID,
+		AwayTeamID:   payload.AwayTeamID,
+		ActorUserID:  user.ID,
+		Reason:       payload.Reason,
 	})
 	if err != nil {
 		writeTournamentError(w, err)

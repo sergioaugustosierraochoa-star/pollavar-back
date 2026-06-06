@@ -101,3 +101,27 @@ func (s TournamentService) UpdateTournamentTiebreakers(ctx context.Context, inpu
 
 	return s.repository.UpdateTiebreakers(ctx, tournamentID, tiebreakers)
 }
+
+func (s TournamentService) UpdateMatchSlotOverride(ctx context.Context, input ports.UpdateMatchSlotOverrideInput) (domain.Tournament, error) {
+	tournamentID := strings.TrimSpace(input.TournamentID)
+	matchID := strings.TrimSpace(input.MatchID)
+	actorUserID := strings.TrimSpace(input.ActorUserID)
+	reason := strings.TrimSpace(input.Reason)
+	homeTeamID := strings.TrimSpace(input.HomeTeamID)
+	awayTeamID := strings.TrimSpace(input.AwayTeamID)
+	if tournamentID == "" || matchID == "" || actorUserID == "" || reason == "" {
+		return domain.Tournament{}, domain.ErrInvalidInput
+	}
+	if homeTeamID != "" && homeTeamID == awayTeamID {
+		return domain.Tournament{}, domain.ErrInvalidInput
+	}
+
+	return s.repository.UpdateMatchSlotOverride(ctx, domain.MatchSlotOverride{
+		TournamentID: tournamentID,
+		MatchID:      matchID,
+		HomeTeamID:   homeTeamID,
+		AwayTeamID:   awayTeamID,
+		ActorUserID:  actorUserID,
+		Reason:       reason,
+	})
+}

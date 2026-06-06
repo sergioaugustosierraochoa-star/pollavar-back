@@ -153,6 +153,104 @@ func TestTournamentRepositorySaveGeneratedBracket(t *testing.T) {
 	}
 }
 
+func TestTournamentRepositoryUpdateMatchSlotOverrideMovesTeamAndLeavesHole(t *testing.T) {
+	repository := NewTournamentRepository()
+	_, _, err := repository.SaveGeneratedBracket(context.Background(), "fifa-world-cup-2026", []domain.Match{
+		{
+			ID:             "semi-1",
+			TournamentID:   "fifa-world-cup-2026",
+			StageID:        "semifinals",
+			StageName:      "Semifinals",
+			StageType:      domain.StageTypeKnockout,
+			StageRoundSize: 4,
+			MatchNumber:    101,
+			HomeTeam:       domain.Team{ID: "MEX", Name: "Mexico"},
+			AwayTeam:       domain.Team{ID: "CAN", Name: "Canada"},
+			Status:         "scheduled",
+		},
+		{
+			ID:             "semi-2",
+			TournamentID:   "fifa-world-cup-2026",
+			StageID:        "semifinals",
+			StageName:      "Semifinals",
+			StageType:      domain.StageTypeKnockout,
+			StageRoundSize: 4,
+			MatchNumber:    102,
+			HomeTeam:       domain.Team{ID: "USA", Name: "USA"},
+			AwayTeam:       domain.Team{ID: "JPN", Name: "Japan"},
+			Status:         "scheduled",
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("SaveGeneratedBracket returned error: %v", err)
+	}
+
+	tournament, err := repository.UpdateMatchSlotOverride(context.Background(), domain.MatchSlotOverride{
+		TournamentID: "fifa-world-cup-2026",
+		MatchID:      "semi-2",
+		HomeTeamID:   "MEX",
+		AwayTeamID:   "JPN",
+		ActorUserID:  "admin-id",
+		Reason:       "manual bracket correction",
+	})
+	if err != nil {
+		t.Fatalf("UpdateMatchSlotOverride returned error: %v", err)
+	}
+
+	matches := matchesByID(tournament.Matches)
+	if matches["semi-1"].HomeTeam.ID != "" {
+		t.Fatalf("semi-1 home team should be empty after move: %#v", matches["semi-1"].HomeTeam)
+	}
+	if matches["semi-2"].HomeTeam.ID != "MEX" || matches["semi-2"].AwayTeam.ID != "JPN" {
+		t.Fatalf("semi-2 teams were not updated: %#v", matches["semi-2"])
+	}
+}
+
+func TestTournamentRepositoryUpdateMatchSlotOverrideRejectsUnknownTeamWithoutMutation(t *testing.T) {
+	repository := NewTournamentRepository()
+	_, _, err := repository.SaveGeneratedBracket(context.Background(), "fifa-world-cup-2026", []domain.Match{{
+		ID:             "semi-1",
+		TournamentID:   "fifa-world-cup-2026",
+		StageID:        "semifinals",
+		StageName:      "Semifinals",
+		StageType:      domain.StageTypeKnockout,
+		StageRoundSize: 4,
+		MatchNumber:    101,
+		HomeTeam:       domain.Team{ID: "MEX", Name: "Mexico"},
+		AwayTeam:       domain.Team{ID: "CAN", Name: "Canada"},
+		Status:         "scheduled",
+	}}, nil)
+	if err != nil {
+		t.Fatalf("SaveGeneratedBracket returned error: %v", err)
+	}
+
+	if _, err := repository.UpdateMatchSlotOverride(context.Background(), domain.MatchSlotOverride{
+		TournamentID: "fifa-world-cup-2026",
+		MatchID:      "semi-1",
+		HomeTeamID:   "unknown-team",
+		ActorUserID:  "admin-id",
+		Reason:       "manual bracket correction",
+	}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("UpdateMatchSlotOverride error = %v, want ErrInvalidInput", err)
+	}
+
+	tournament, err := repository.GetByID(context.Background(), "fifa-world-cup-2026")
+	if err != nil {
+		t.Fatalf("GetByID returned error: %v", err)
+	}
+	if matchesByID(tournament.Matches)["semi-1"].HomeTeam.ID != "MEX" {
+		t.Fatalf("semi-1 should not mutate after invalid override: %#v", matchesByID(tournament.Matches)["semi-1"])
+	}
+}
+
+func matchesByID(matches []domain.Match) map[string]domain.Match {
+	indexed := make(map[string]domain.Match, len(matches))
+	for _, match := range matches {
+		indexed[match.ID] = match
+	}
+	return indexed
+}
+
 func TestTournamentRepositorySaveGeneratedBracketErrors(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

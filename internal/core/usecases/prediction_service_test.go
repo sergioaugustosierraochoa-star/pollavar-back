@@ -49,6 +49,10 @@ func (s predictionTournamentRepositoryStub) UpdateTiebreakers(context.Context, s
 	return domain.Tournament{}, errors.New("unexpected update tiebreakers")
 }
 
+func (s predictionTournamentRepositoryStub) UpdateMatchSlotOverride(context.Context, domain.MatchSlotOverride) (domain.Tournament, error) {
+	return domain.Tournament{}, errors.New("unexpected update match slot override")
+}
+
 func (s predictionPoolRepositoryStub) Create(context.Context, domain.Pool, domain.PoolParticipant) (domain.Pool, error) {
 	return domain.Pool{}, errors.New("unexpected create")
 }

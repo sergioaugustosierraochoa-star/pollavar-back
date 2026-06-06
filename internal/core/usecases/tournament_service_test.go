@@ -14,6 +14,7 @@ type tournamentRepositoryStub struct {
 	get                  func(context.Context, string) (domain.Tournament, error)
 	saveGeneratedBracket func(context.Context, string, []domain.Match, []domain.AdvancementRule) ([]domain.Match, []domain.AdvancementRule, error)
 	updateTiebreakers    func(context.Context, string, []domain.AdvancementTiebreaker) (domain.Tournament, error)
+	updateSlots          func(context.Context, domain.MatchSlotOverride) (domain.Tournament, error)
 }
 
 func (s tournamentRepositoryStub) List(ctx context.Context) ([]domain.Tournament, error) {
@@ -34,6 +35,10 @@ func (s tournamentRepositoryStub) SaveGeneratedBracket(ctx context.Context, tour
 
 func (s tournamentRepositoryStub) UpdateTiebreakers(ctx context.Context, tournamentID string, tiebreakers []domain.AdvancementTiebreaker) (domain.Tournament, error) {
 	return s.updateTiebreakers(ctx, tournamentID, tiebreakers)
+}
+
+func (s tournamentRepositoryStub) UpdateMatchSlotOverride(ctx context.Context, override domain.MatchSlotOverride) (domain.Tournament, error) {
+	return s.updateSlots(ctx, override)
 }
 
 func TestTournamentServiceListTournaments(t *testing.T) {
@@ -149,6 +154,57 @@ func TestTournamentServiceUpdateTournamentTiebreakersErrors(t *testing.T) {
 	for _, input := range cases {
 		if _, err := service.UpdateTournamentTiebreakers(context.Background(), input); !errors.Is(err, domain.ErrInvalidInput) {
 			t.Fatalf("UpdateTournamentTiebreakers(%#v) error = %v, want ErrInvalidInput", input, err)
+		}
+	}
+}
+
+func TestTournamentServiceUpdateMatchSlotOverride(t *testing.T) {
+	service := NewTournamentService(tournamentRepositoryStub{
+		updateSlots: func(_ context.Context, override domain.MatchSlotOverride) (domain.Tournament, error) {
+			if override.TournamentID != "tournament-1" || override.MatchID != "semi-2" {
+				t.Fatalf("unexpected override target: %#v", override)
+			}
+			if override.HomeTeamID != "team-a" || override.AwayTeamID != "team-z" || override.ActorUserID != "admin-1" || override.Reason != "manual bracket correction" {
+				t.Fatalf("unexpected override payload: %#v", override)
+			}
+			return domain.Tournament{ID: override.TournamentID}, nil
+		},
+	})
+
+	tournament, err := service.UpdateMatchSlotOverride(context.Background(), ports.UpdateMatchSlotOverrideInput{
+		TournamentID: " tournament-1 ",
+		MatchID:      " semi-2 ",
+		HomeTeamID:   " team-a ",
+		AwayTeamID:   " team-z ",
+		ActorUserID:  " admin-1 ",
+		Reason:       " manual bracket correction ",
+	})
+	if err != nil {
+		t.Fatalf("UpdateMatchSlotOverride returned error: %v", err)
+	}
+	if tournament.ID != "tournament-1" {
+		t.Fatalf("unexpected tournament: %#v", tournament)
+	}
+}
+
+func TestTournamentServiceUpdateMatchSlotOverrideErrors(t *testing.T) {
+	service := NewTournamentService(tournamentRepositoryStub{
+		updateSlots: func(context.Context, domain.MatchSlotOverride) (domain.Tournament, error) {
+			t.Fatal("repository should not be called for invalid input")
+			return domain.Tournament{}, nil
+		},
+	})
+
+	cases := []ports.UpdateMatchSlotOverrideInput{
+		{MatchID: "match-1", HomeTeamID: "team-a", ActorUserID: "admin-1", Reason: "manual"},
+		{TournamentID: "tournament-1", HomeTeamID: "team-a", ActorUserID: "admin-1", Reason: "manual"},
+		{TournamentID: "tournament-1", MatchID: "match-1", HomeTeamID: "team-a", Reason: "manual"},
+		{TournamentID: "tournament-1", MatchID: "match-1", HomeTeamID: "team-a", ActorUserID: "admin-1"},
+		{TournamentID: "tournament-1", MatchID: "match-1", HomeTeamID: "team-a", AwayTeamID: "team-a", ActorUserID: "admin-1", Reason: "manual"},
+	}
+	for _, input := range cases {
+		if _, err := service.UpdateMatchSlotOverride(context.Background(), input); !errors.Is(err, domain.ErrInvalidInput) {
+			t.Fatalf("UpdateMatchSlotOverride(%#v) error = %v, want ErrInvalidInput", input, err)
 		}
 	}
 }

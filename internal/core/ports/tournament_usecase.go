@@ -11,11 +11,21 @@ type TournamentUseCase interface {
 	GetTournament(ctx context.Context, slug string) (domain.Tournament, error)
 	GenerateKnockoutBracket(ctx context.Context, input GenerateKnockoutBracketInput) (GeneratedBracket, error)
 	UpdateTournamentTiebreakers(ctx context.Context, input UpdateTournamentTiebreakersInput) (domain.Tournament, error)
+	UpdateMatchSlotOverride(ctx context.Context, input UpdateMatchSlotOverrideInput) (domain.Tournament, error)
 }
 
 type UpdateTournamentTiebreakersInput struct {
 	TournamentID string
 	Tiebreakers  []domain.AdvancementTiebreaker
+}
+
+type UpdateMatchSlotOverrideInput struct {
+	TournamentID string
+	MatchID      string
+	HomeTeamID   string
+	AwayTeamID   string
+	ActorUserID  string
+	Reason       string
 }
 
 type GenerateKnockoutBracketInput struct {

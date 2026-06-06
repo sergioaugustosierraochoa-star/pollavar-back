@@ -378,11 +378,62 @@ func TestTournamentRepositorySaveGeneratedBracketRollsBackOnError(t *testing.T) 
 	}
 }
 
+func TestTournamentRepositoryUpdateMatchSlotOverrideLocksStageBeforeUpdating(t *testing.T) {
+	startsAt := time.Date(2026, time.June, 11, 0, 0, 0, 0, time.UTC)
+	endsAt := time.Date(2026, time.July, 19, 23, 59, 59, 0, time.UTC)
+	db := &fakeQueryer{
+		rowsQueue: []Rows{
+			&fakeRows{values: [][]any{{"semifinals", "team-x", "team-z"}}},
+			&fakeRows{values: [][]any{{"semi-1"}, {"semi-2"}}},
+			&fakeRows{values: [][]any{{int64(1)}}},
+			&fakeRows{values: [][]any{{int64(1)}}},
+			&fakeRows{values: [][]any{
+				row("tournament-1", "FIFA World Cup 2026", "fifa-world-cup-2026", "football", "groups", startsAt, endsAt, nil, nil, nil, nil, nil, nil, nil, nil),
+			}},
+			&fakeRows{},
+			&fakeRows{},
+		},
+	}
+
+	tournament, err := NewTournamentRepository(db).UpdateMatchSlotOverride(context.Background(), domain.MatchSlotOverride{
+		TournamentID: "tournament-1",
+		MatchID:      "semi-2",
+		HomeTeamID:   "team-a",
+		AwayTeamID:   "team-z",
+		ActorUserID:  "admin-id",
+		Reason:       "manual correction",
+	})
+	if err != nil {
+		t.Fatalf("UpdateMatchSlotOverride returned error: %v", err)
+	}
+
+	if !db.committed || db.rolledBack {
+		t.Fatalf("UpdateMatchSlotOverride should commit without rollback, committed=%v rolledBack=%v", db.committed, db.rolledBack)
+	}
+	if tournament.ID != "tournament-1" {
+		t.Fatalf("UpdateMatchSlotOverride returned unexpected tournament: %#v", tournament)
+	}
+	if len(db.queries) < 5 {
+		t.Fatalf("UpdateMatchSlotOverride executed too few queries: %#v", db.queries)
+	}
+	if !strings.Contains(db.queries[0], "FROM matches") || !strings.Contains(db.queries[0], "AND id = $2") {
+		t.Fatalf("first query should read target match: %s", db.queries[0])
+	}
+	if !strings.Contains(db.queries[1], "FOR UPDATE") || !strings.Contains(db.queries[1], "ORDER BY id") {
+		t.Fatalf("second query should lock stage matches before updates: %s", db.queries[1])
+	}
+	if len(db.execQueries) < 3 || !strings.Contains(db.execQueries[0], "UPDATE matches") || !strings.Contains(db.execQueries[1], "UPDATE matches") || !strings.Contains(db.execQueries[2], "INSERT INTO audit_logs") {
+		t.Fatalf("unexpected exec order: %#v", db.execQueries)
+	}
+}
+
 type fakeQueryer struct {
 	query       string
 	queries     []string
 	args        []any
 	argsHistory [][]any
+	execQueries []string
+	execArgs    [][]any
 	rows        Rows
 	rowsQueue   []Rows
 	err         error
@@ -424,7 +475,9 @@ func (f *fakeTournamentTx) QueryRow(context.Context, string, ...any) Row {
 	return &fakeRows{}
 }
 
-func (f *fakeTournamentTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+func (f *fakeTournamentTx) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	f.execQueries = append(f.execQueries, query)
+	f.execArgs = append(f.execArgs, args)
 	return pgconn.CommandTag{}, nil
 }
 

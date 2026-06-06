@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -163,6 +164,71 @@ func (r TournamentRepository) UpdateTiebreakers(ctx context.Context, tournamentI
 	return r.GetByID(ctx, updatedID)
 }
 
+func (r TournamentRepository) UpdateMatchSlotOverride(ctx context.Context, override domain.MatchSlotOverride) (domain.Tournament, error) {
+	if override.TournamentID == "" || override.MatchID == "" || override.ActorUserID == "" || override.Reason == "" || (override.HomeTeamID != "" && override.HomeTeamID == override.AwayTeamID) {
+		return domain.Tournament{}, domain.ErrInvalidInput
+	}
+
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return domain.Tournament{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	target, err := queryMatchSlotOverrideTarget(ctx, tx, override.TournamentID, override.MatchID)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return domain.Tournament{}, domain.ErrInvalidInput
+		}
+		return domain.Tournament{}, err
+	}
+
+	if err := lockMatchSlotsByStage(ctx, tx, override.TournamentID, target.StageID); err != nil {
+		return domain.Tournament{}, err
+	}
+
+	if err := ensureOverrideTeamExists(ctx, tx, override.TournamentID, override.HomeTeamID); err != nil {
+		return domain.Tournament{}, err
+	}
+	if err := ensureOverrideTeamExists(ctx, tx, override.TournamentID, override.AwayTeamID); err != nil {
+		return domain.Tournament{}, err
+	}
+
+	selectedTeamIDs := selectedOverrideTeamIDs(override)
+	if len(selectedTeamIDs) > 0 {
+		if _, err := tx.Exec(ctx, clearDuplicateMatchSlotsQuery, override.TournamentID, override.MatchID, target.StageID, selectedTeamIDs); err != nil {
+			return domain.Tournament{}, err
+		}
+	}
+
+	if _, err := tx.Exec(ctx, updateMatchSlotOverrideQuery, nullableString(override.HomeTeamID), nullableString(override.AwayTeamID), override.TournamentID, override.MatchID); err != nil {
+		return domain.Tournament{}, err
+	}
+
+	metadata, err := json.Marshal(map[string]any{
+		"tournament_id":         override.TournamentID,
+		"stage_id":              target.StageID,
+		"reason":                override.Reason,
+		"previous_home_team_id": target.HomeTeamID,
+		"previous_away_team_id": target.AwayTeamID,
+		"override_home_team_id": override.HomeTeamID,
+		"override_away_team_id": override.AwayTeamID,
+		"cleared_duplicate_ids": selectedTeamIDs,
+	})
+	if err != nil {
+		return domain.Tournament{}, err
+	}
+	if _, err := tx.Exec(ctx, insertMatchSlotOverrideAuditQuery, override.ActorUserID, override.MatchID, string(metadata)); err != nil {
+		return domain.Tournament{}, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Tournament{}, err
+	}
+
+	return r.GetByID(ctx, override.TournamentID)
+}
+
 func insertGeneratedMatch(ctx context.Context, tx PredictionTransaction, tournamentID string, match domain.Match) (domain.Match, error) {
 	match.Status = normalizedMatchStatus(match.Status)
 	rows, err := tx.Query(ctx, insertGeneratedMatchQuery,
@@ -247,6 +313,92 @@ func insertGeneratedAdvancementRule(ctx context.Context, tx PredictionTransactio
 	rule.ID = savedID
 	rule.TournamentID = tournamentID
 	return rule, nil
+}
+
+type matchSlotOverrideTarget struct {
+	StageID    string
+	HomeTeamID string
+	AwayTeamID string
+}
+
+func queryMatchSlotOverrideTarget(ctx context.Context, queryer Queryer, tournamentID string, matchID string) (matchSlotOverrideTarget, error) {
+	rows, err := queryer.Query(ctx, matchSlotOverrideTargetQuery, tournamentID, matchID)
+	if err != nil {
+		return matchSlotOverrideTarget{}, err
+	}
+	defer rows.Close()
+
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return matchSlotOverrideTarget{}, err
+		}
+		return matchSlotOverrideTarget{}, pgx.ErrNoRows
+	}
+
+	var target matchSlotOverrideTarget
+	var homeTeamID sql.NullString
+	var awayTeamID sql.NullString
+	if err := rows.Scan(&target.StageID, &homeTeamID, &awayTeamID); err != nil {
+		return matchSlotOverrideTarget{}, err
+	}
+	if err := rows.Err(); err != nil {
+		return matchSlotOverrideTarget{}, err
+	}
+
+	target.HomeTeamID = stringValue(homeTeamID)
+	target.AwayTeamID = stringValue(awayTeamID)
+	return target, nil
+}
+
+func ensureOverrideTeamExists(ctx context.Context, queryer Queryer, tournamentID string, teamID string) error {
+	if teamID == "" {
+		return nil
+	}
+
+	rows, err := queryer.Query(ctx, matchSlotOverrideTeamExistsQuery, tournamentID, teamID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		return domain.ErrInvalidInput
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func lockMatchSlotsByStage(ctx context.Context, queryer Queryer, tournamentID string, stageID string) error {
+	rows, err := queryer.Query(ctx, lockMatchSlotsByStageQuery, tournamentID, stageID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func selectedOverrideTeamIDs(override domain.MatchSlotOverride) []string {
+	teamIDs := make([]string, 0, 2)
+	if override.HomeTeamID != "" {
+		teamIDs = append(teamIDs, override.HomeTeamID)
+	}
+	if override.AwayTeamID != "" {
+		teamIDs = append(teamIDs, override.AwayTeamID)
+	}
+	return teamIDs
 }
 
 func remapGeneratedRuleMatchIDs(rule domain.AdvancementRule, matchIDs map[string]string) domain.AdvancementRule {
@@ -721,6 +873,68 @@ UPDATE tournaments
 SET advancement_tiebreakers = $2::TEXT[]
 WHERE id = $1
 RETURNING id::text
+`
+
+const matchSlotOverrideTargetQuery = `
+SELECT
+    stage_id::text,
+    home_team_id::text,
+    away_team_id::text
+FROM matches
+WHERE tournament_id = $1
+    AND id = $2
+`
+
+const matchSlotOverrideTeamExistsQuery = `
+SELECT 1
+FROM teams tm
+JOIN group_teams gt ON gt.team_id = tm.id
+JOIN tournament_groups g ON g.id = gt.group_id
+WHERE g.tournament_id = $1
+    AND tm.id = $2
+LIMIT 1
+`
+
+const lockMatchSlotsByStageQuery = `
+SELECT id
+FROM matches
+WHERE tournament_id = $1
+    AND stage_id = $2
+ORDER BY id
+FOR UPDATE
+`
+
+const clearDuplicateMatchSlotsQuery = `
+UPDATE matches
+SET
+    home_team_id = CASE WHEN home_team_id = ANY($4::uuid[]) THEN NULL ELSE home_team_id END,
+    away_team_id = CASE WHEN away_team_id = ANY($4::uuid[]) THEN NULL ELSE away_team_id END
+WHERE tournament_id = $1
+    AND id <> $2
+    AND stage_id = $3
+`
+
+const updateMatchSlotOverrideQuery = `
+UPDATE matches
+SET home_team_id = $1, away_team_id = $2
+WHERE tournament_id = $3
+    AND id = $4
+`
+
+const insertMatchSlotOverrideAuditQuery = `
+INSERT INTO audit_logs (
+    actor_user_id,
+    entity_type,
+    entity_id,
+    action,
+    metadata
+) VALUES (
+    $1,
+    'match_slot_override',
+    $2,
+    'updated',
+    $3::jsonb
+)
 `
 
 const insertGeneratedMatchQuery = `

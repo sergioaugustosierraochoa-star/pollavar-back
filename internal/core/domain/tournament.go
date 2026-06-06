@@ -120,3 +120,14 @@ type OfficialStandingAuditLog struct {
 	Reason       string
 	CreatedAt    time.Time
 }
+
+type MatchSlotOverride struct {
+	TournamentID string
+	MatchID      string
+	StageID      string
+	HomeTeamID   string
+	AwayTeamID   string
+	ActorUserID  string
+	Reason       string
+	UpdatedAt    time.Time
+}

@@ -47,6 +47,7 @@ type tournamentUseCaseStub struct {
 	get             func(context.Context, string) (domain.Tournament, error)
 	generateBracket func(context.Context, ports.GenerateKnockoutBracketInput) (ports.GeneratedBracket, error)
 	updateTie       func(context.Context, ports.UpdateTournamentTiebreakersInput) (domain.Tournament, error)
+	updateSlots     func(context.Context, ports.UpdateMatchSlotOverrideInput) (domain.Tournament, error)
 }
 
 func (s tournamentUseCaseStub) ListTournaments(ctx context.Context) ([]domain.Tournament, error) {
@@ -75,6 +76,13 @@ func (s tournamentUseCaseStub) UpdateTournamentTiebreakers(ctx context.Context, 
 		return domain.Tournament{}, errors.New("unexpected update tiebreakers")
 	}
 	return s.updateTie(ctx, input)
+}
+
+func (s tournamentUseCaseStub) UpdateMatchSlotOverride(ctx context.Context, input ports.UpdateMatchSlotOverrideInput) (domain.Tournament, error) {
+	if s.updateSlots == nil {
+		return domain.Tournament{}, errors.New("unexpected update match slot override")
+	}
+	return s.updateSlots(ctx, input)
 }
 
 type poolUseCaseStub struct {
@@ -1341,6 +1349,63 @@ func TestAPIUpdateTournamentTiebreakers(t *testing.T) {
 	}
 }
 
+func TestAPIUpdateMatchSlotOverride(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	handler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(context.Context, string) (domain.User, error) {
+			return testAdminUser(now), nil
+		},
+	}, tournamentUseCaseStub{
+		updateSlots: func(_ context.Context, input ports.UpdateMatchSlotOverrideInput) (domain.Tournament, error) {
+			if input.TournamentID != "tournament-id" || input.MatchID != "semi-2" {
+				t.Fatalf("unexpected slot override target: %#v", input)
+			}
+			if input.HomeTeamID != "team-a" || input.AwayTeamID != "team-z" || input.ActorUserID == "" || input.Reason != "manual bracket correction" {
+				t.Fatalf("unexpected slot override payload: %#v", input)
+			}
+			tournament := testTournament(now)
+			tournament.Matches = []domain.Match{
+				{
+					ID:        "semi-1",
+					StageID:   "semifinals",
+					StageName: "Semifinals",
+					StageType: domain.StageTypeKnockout,
+					HomeTeam:  domain.Team{},
+					AwayTeam:  domain.Team{ID: "team-y", Name: "Team Y"},
+				},
+				{
+					ID:        "semi-2",
+					StageID:   "semifinals",
+					StageName: "Semifinals",
+					StageType: domain.StageTypeKnockout,
+					HomeTeam:  domain.Team{ID: input.HomeTeamID, Name: "Team A"},
+					AwayTeam:  domain.Team{ID: input.AwayTeamID, Name: "Team Z"},
+				},
+			}
+			return tournament, nil
+		},
+	}, poolUseCaseStub{}, predictionUseCaseStub{})
+
+	request := httptest.NewRequest(http.MethodPut, "/api/v1/tournaments/tournament-id/matches/semi-2/slots", strings.NewReader(`{"home_team_id":"team-a","away_team_id":"team-z","reason":"manual bracket correction"}`))
+	request.Header.Set("Authorization", "Bearer token")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d, body=%s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	var payload struct {
+		Data tournamentResponse `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("invalid tournament response json: %v", err)
+	}
+	if len(payload.Data.Matches) != 2 || payload.Data.Matches[1].HomeTeam.ID != "team-a" || payload.Data.Matches[0].HomeTeam != nil {
+		t.Fatalf("unexpected slot override response: %#v", payload.Data.Matches)
+	}
+}
+
 func TestAPIGenerateKnockoutBracketErrors(t *testing.T) {
 	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
 	unauthorizedHandler := NewAPI(config.Config{}, authUseCaseStub{
@@ -1409,6 +1474,41 @@ func TestAPIUpdateTournamentTiebreakersErrors(t *testing.T) {
 		},
 	}, poolUseCaseStub{}, predictionUseCaseStub{})
 	assertStatus(t, forbiddenHandler, http.MethodPut, "/api/v1/tournaments/tournament-id/tiebreakers", `{"tiebreakers":["points"]}`, map[string]string{"Authorization": "Bearer token"}, http.StatusForbidden)
+}
+
+func TestAPIUpdateMatchSlotOverrideErrors(t *testing.T) {
+	now := time.Date(2026, time.May, 27, 1, 0, 0, 0, time.UTC)
+	unauthorizedHandler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(context.Context, string) (domain.User, error) {
+			return domain.User{}, domain.ErrUnauthorized
+		},
+	}, tournamentUseCaseStub{}, poolUseCaseStub{}, predictionUseCaseStub{})
+	assertStatus(t, unauthorizedHandler, http.MethodPut, "/api/v1/tournaments/tournament-id/matches/semi-2/slots", `{"reason":"manual"}`, nil, http.StatusUnauthorized)
+
+	handler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(context.Context, string) (domain.User, error) {
+			return testAdminUser(now), nil
+		},
+	}, tournamentUseCaseStub{
+		updateSlots: func(context.Context, ports.UpdateMatchSlotOverrideInput) (domain.Tournament, error) {
+			return domain.Tournament{}, domain.ErrInvalidInput
+		},
+	}, poolUseCaseStub{}, predictionUseCaseStub{})
+
+	assertStatus(t, handler, http.MethodPut, "/api/v1/tournaments/tournament-id/matches/semi-2/slots", `{`, map[string]string{"Authorization": "Bearer token"}, http.StatusBadRequest)
+	assertStatus(t, handler, http.MethodPut, "/api/v1/tournaments/tournament-id/matches/semi-2/slots", `{"reason":""}`, map[string]string{"Authorization": "Bearer token"}, http.StatusBadRequest)
+
+	forbiddenHandler := NewAPI(config.Config{}, authUseCaseStub{
+		profile: func(context.Context, string) (domain.User, error) {
+			return testUser(now), nil
+		},
+	}, tournamentUseCaseStub{
+		updateSlots: func(context.Context, ports.UpdateMatchSlotOverrideInput) (domain.Tournament, error) {
+			t.Fatal("UpdateMatchSlotOverride should not be called for non admin users")
+			return domain.Tournament{}, nil
+		},
+	}, poolUseCaseStub{}, predictionUseCaseStub{})
+	assertStatus(t, forbiddenHandler, http.MethodPut, "/api/v1/tournaments/tournament-id/matches/semi-2/slots", `{"reason":"manual"}`, map[string]string{"Authorization": "Bearer token"}, http.StatusForbidden)
 }
 
 func TestAPIErrorRoutes(t *testing.T) {
