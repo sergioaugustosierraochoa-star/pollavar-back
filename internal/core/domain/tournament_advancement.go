@@ -3,22 +3,37 @@ package domain
 import "sort"
 
 const (
-	AdvancementRuleMatchWinner   = "match_winner"
-	AdvancementRuleMatchLoser    = "match_loser"
-	AdvancementRuleTopNPerGroup  = "top_n_per_group"
-	AdvancementRuleBestGroupRank = "best_group_rank"
-	AdvancementRuleRankingTopN   = "ranking_top_n"
-	AdvancementRuleBye           = "bye"
-	MatchSlotGroupPosition       = "group_position"
-	MatchSlotBestGroupRank       = "best_group_rank"
-	MatchSlotRankingTopN         = "ranking_top_n"
-	MatchSlotBye                 = "bye"
-	MatchResultStatusFinal       = "final"
+	AdvancementRuleMatchWinner          = "match_winner"
+	AdvancementRuleMatchLoser           = "match_loser"
+	AdvancementRuleTopNPerGroup         = "top_n_per_group"
+	AdvancementRuleBestGroupRank        = "best_group_rank"
+	AdvancementRuleRankingTopN          = "ranking_top_n"
+	AdvancementRuleBye                  = "bye"
+	MatchSlotGroupPosition              = "group_position"
+	MatchSlotBestGroupRank              = "best_group_rank"
+	MatchSlotRankingTopN                = "ranking_top_n"
+	MatchSlotBye                        = "bye"
+	MatchResultStatusFinal              = "final"
+	AdvancementTiebreakerPoints         = "points"
+	AdvancementTiebreakerGoalDifference = "goal_difference"
+	AdvancementTiebreakerGoalsFor       = "goals_for"
+	AdvancementTiebreakerGoalsAgainst   = "goals_against"
 )
 
+type AdvancementTiebreaker string
+
+type AdvancementResolutionOptions struct {
+	Tiebreakers []AdvancementTiebreaker
+}
+
 func ResolveMatchAdvancementSlots(matches []Match, rules []AdvancementRule, results []MatchResult) []Match {
+	return ResolveMatchAdvancementSlotsWithOptions(matches, rules, results, AdvancementResolutionOptions{})
+}
+
+func ResolveMatchAdvancementSlotsWithOptions(matches []Match, rules []AdvancementRule, results []MatchResult, options AdvancementResolutionOptions) []Match {
 	resolved := make([]Match, len(matches))
 	copy(resolved, matches)
+	tiebreakers, validTiebreakers := normalizeAdvancementTiebreakers(options.Tiebreakers)
 
 	matchIndexes := make(map[string]int, len(resolved))
 	for index, match := range resolved {
@@ -30,9 +45,11 @@ func ResolveMatchAdvancementSlots(matches []Match, rules []AdvancementRule, resu
 			resultsByMatch[result.MatchID] = result
 		}
 	}
-	resolveGroupPositionSlots(resolved, rules, resultsByMatch)
-	resolveBestGroupRankSlots(resolved, rules, resultsByMatch)
-	resolveRankingTopNSlots(resolved, rules, resultsByMatch)
+	if validTiebreakers {
+		resolveGroupPositionSlots(resolved, rules, resultsByMatch, tiebreakers)
+		resolveBestGroupRankSlots(resolved, rules, resultsByMatch, tiebreakers)
+		resolveRankingTopNSlots(resolved, rules, resultsByMatch, tiebreakers)
+	}
 
 	for {
 		changed := false
@@ -80,7 +97,7 @@ type advancementStandingRow struct {
 	GoalDifference int
 }
 
-func resolveGroupPositionSlots(matches []Match, rules []AdvancementRule, resultsByMatch map[string]MatchResult) {
+func resolveGroupPositionSlots(matches []Match, rules []AdvancementRule, resultsByMatch map[string]MatchResult, tiebreakers []AdvancementTiebreaker) {
 	topNRules := make([]AdvancementRule, 0)
 	for _, rule := range rules {
 		if rule.RuleType == AdvancementRuleTopNPerGroup && rule.Qualifiers > 0 {
@@ -99,7 +116,7 @@ func resolveGroupPositionSlots(matches []Match, rules []AdvancementRule, results
 			if _, exists := standingsByKey[key]; exists {
 				continue
 			}
-			rows, complete := advancementStandingRows(rule.FromStageID, groupID, rule.Qualifiers, matches, resultsByMatch)
+			rows, complete := advancementStandingRows(rule.FromStageID, groupID, rule.Qualifiers, matches, resultsByMatch, tiebreakers)
 			if complete {
 				standingsByKey[key] = rows
 			}
@@ -129,7 +146,7 @@ func groupIDsForStage(matches []Match, stageID string) []string {
 	return groupIDs
 }
 
-func advancementStandingRows(stageID string, groupID string, neededRanks int, matches []Match, resultsByMatch map[string]MatchResult) ([]advancementStandingRow, bool) {
+func advancementStandingRows(stageID string, groupID string, neededRanks int, matches []Match, resultsByMatch map[string]MatchResult, tiebreakers []AdvancementTiebreaker) ([]advancementStandingRow, bool) {
 	rowsByTeam := make(map[string]*advancementStandingRow)
 	groupMatchCount := 0
 	for _, match := range matches {
@@ -155,15 +172,15 @@ func advancementStandingRows(stageID string, groupID string, neededRanks int, ma
 	for _, row := range rowsByTeam {
 		rows = append(rows, *row)
 	}
-	sortAdvancementStandingRows(rows)
-	if hasUnresolvedAdvancementStandingTie(rows, neededRanks) {
+	sortAdvancementStandingRows(rows, tiebreakers)
+	if hasUnresolvedAdvancementStandingTie(rows, neededRanks, tiebreakers) {
 		return nil, false
 	}
 
 	return rows, true
 }
 
-func advancementStageStandingRows(stageID string, neededRanks int, matches []Match, resultsByMatch map[string]MatchResult) ([]advancementStandingRow, bool) {
+func advancementStageStandingRows(stageID string, neededRanks int, matches []Match, resultsByMatch map[string]MatchResult, tiebreakers []AdvancementTiebreaker) ([]advancementStandingRow, bool) {
 	rowsByTeam := make(map[string]*advancementStandingRow)
 	stageMatchCount := 0
 	for _, match := range matches {
@@ -188,8 +205,8 @@ func advancementStageStandingRows(stageID string, neededRanks int, matches []Mat
 	for _, row := range rowsByTeam {
 		rows = append(rows, *row)
 	}
-	sortAdvancementStandingRows(rows)
-	if hasUnresolvedAdvancementStandingTie(rows, neededRanks) {
+	sortAdvancementStandingRows(rows, tiebreakers)
+	if hasUnresolvedAdvancementStandingTie(rows, neededRanks, tiebreakers) {
 		return nil, false
 	}
 
@@ -217,19 +234,76 @@ func applyAdvancementStandingResult(rowsByTeam map[string]*advancementStandingRo
 	}
 }
 
-func sortAdvancementStandingRows(rows []advancementStandingRow) {
+func sortAdvancementStandingRows(rows []advancementStandingRow, tiebreakers []AdvancementTiebreaker) {
 	sort.SliceStable(rows, func(i int, j int) bool {
-		if rows[i].Points != rows[j].Points {
-			return rows[i].Points > rows[j].Points
-		}
-		if rows[i].GoalDifference != rows[j].GoalDifference {
-			return rows[i].GoalDifference > rows[j].GoalDifference
-		}
-		if rows[i].GoalsFor != rows[j].GoalsFor {
-			return rows[i].GoalsFor > rows[j].GoalsFor
+		if comparison := compareAdvancementStandingRows(rows[i], rows[j], tiebreakers); comparison != 0 {
+			return comparison < 0
 		}
 		return rows[i].Team.ID < rows[j].Team.ID
 	})
+}
+
+func normalizeAdvancementTiebreakers(tiebreakers []AdvancementTiebreaker) ([]AdvancementTiebreaker, bool) {
+	if len(tiebreakers) == 0 {
+		return []AdvancementTiebreaker{
+			AdvancementTiebreakerPoints,
+			AdvancementTiebreakerGoalDifference,
+			AdvancementTiebreakerGoalsFor,
+		}, true
+	}
+
+	normalized := make([]AdvancementTiebreaker, 0, len(tiebreakers))
+	for _, tiebreaker := range tiebreakers {
+		switch tiebreaker {
+		case AdvancementTiebreakerPoints,
+			AdvancementTiebreakerGoalDifference,
+			AdvancementTiebreakerGoalsFor,
+			AdvancementTiebreakerGoalsAgainst:
+			normalized = append(normalized, tiebreaker)
+		}
+	}
+	if len(normalized) == 0 {
+		return nil, false
+	}
+	return normalized, true
+}
+
+func compareAdvancementStandingRows(left advancementStandingRow, right advancementStandingRow, tiebreakers []AdvancementTiebreaker) int {
+	for _, tiebreaker := range tiebreakers {
+		switch tiebreaker {
+		case AdvancementTiebreakerPoints:
+			if left.Points != right.Points {
+				return compareDescending(left.Points, right.Points)
+			}
+		case AdvancementTiebreakerGoalDifference:
+			if left.GoalDifference != right.GoalDifference {
+				return compareDescending(left.GoalDifference, right.GoalDifference)
+			}
+		case AdvancementTiebreakerGoalsFor:
+			if left.GoalsFor != right.GoalsFor {
+				return compareDescending(left.GoalsFor, right.GoalsFor)
+			}
+		case AdvancementTiebreakerGoalsAgainst:
+			if left.GoalsAgainst != right.GoalsAgainst {
+				return compareAscending(left.GoalsAgainst, right.GoalsAgainst)
+			}
+		}
+	}
+	return 0
+}
+
+func compareDescending(left int, right int) int {
+	if left > right {
+		return -1
+	}
+	return 1
+}
+
+func compareAscending(left int, right int) int {
+	if left < right {
+		return -1
+	}
+	return 1
 }
 
 func advancementStandingRowForTeam(rowsByTeam map[string]*advancementStandingRow, team Team) *advancementStandingRow {
@@ -243,15 +317,13 @@ func advancementStandingRowForTeam(rowsByTeam map[string]*advancementStandingRow
 	return row
 }
 
-func hasUnresolvedAdvancementStandingTie(rows []advancementStandingRow, neededRanks int) bool {
+func hasUnresolvedAdvancementStandingTie(rows []advancementStandingRow, neededRanks int, tiebreakers []AdvancementTiebreaker) bool {
 	lastTieIndex := neededRanks
 	if lastTieIndex >= len(rows) {
 		lastTieIndex = len(rows) - 1
 	}
 	for index := 1; index <= lastTieIndex; index++ {
-		if rows[index-1].Points == rows[index].Points &&
-			rows[index-1].GoalDifference == rows[index].GoalDifference &&
-			rows[index-1].GoalsFor == rows[index].GoalsFor {
+		if compareAdvancementStandingRows(rows[index-1], rows[index], tiebreakers) == 0 {
 			return true
 		}
 	}
@@ -280,7 +352,7 @@ func assignGroupPositionSlot(match *Match, targetSlot string, rules []Advancemen
 	return false
 }
 
-func resolveBestGroupRankSlots(matches []Match, rules []AdvancementRule, resultsByMatch map[string]MatchResult) {
+func resolveBestGroupRankSlots(matches []Match, rules []AdvancementRule, resultsByMatch map[string]MatchResult, tiebreakers []AdvancementTiebreaker) {
 	bestRankRules := make([]AdvancementRule, 0)
 	for _, rule := range rules {
 		if rule.RuleType == AdvancementRuleBestGroupRank && rule.SourceRank > 0 && rule.Qualifiers > 0 {
@@ -299,7 +371,7 @@ func resolveBestGroupRankSlots(matches []Match, rules []AdvancementRule, results
 			if _, exists := standingsByKey[key]; exists {
 				continue
 			}
-			rows, complete := advancementStandingRows(rule.FromStageID, groupID, rule.SourceRank, matches, resultsByMatch)
+			rows, complete := advancementStandingRows(rule.FromStageID, groupID, rule.SourceRank, matches, resultsByMatch, tiebreakers)
 			if complete {
 				standingsByKey[key] = rows
 			}
@@ -308,7 +380,7 @@ func resolveBestGroupRankSlots(matches []Match, rules []AdvancementRule, results
 
 	bestRankRowsByRule := make(map[int][]advancementStandingRow)
 	for ruleIndex, rule := range bestRankRules {
-		rows, complete := bestGroupRankRows(rule, matches, standingsByKey)
+		rows, complete := bestGroupRankRows(rule, matches, standingsByKey, tiebreakers)
 		if complete {
 			bestRankRowsByRule[ruleIndex] = rows
 		}
@@ -320,7 +392,7 @@ func resolveBestGroupRankSlots(matches []Match, rules []AdvancementRule, results
 	}
 }
 
-func bestGroupRankRows(rule AdvancementRule, matches []Match, standingsByKey map[string][]advancementStandingRow) ([]advancementStandingRow, bool) {
+func bestGroupRankRows(rule AdvancementRule, matches []Match, standingsByKey map[string][]advancementStandingRow, tiebreakers []AdvancementTiebreaker) ([]advancementStandingRow, bool) {
 	groupIDs := groupIDsForStage(matches, rule.FromStageID)
 	if len(groupIDs) == 0 {
 		return nil, false
@@ -334,8 +406,8 @@ func bestGroupRankRows(rule AdvancementRule, matches []Match, standingsByKey map
 		}
 		rows = append(rows, groupRows[rule.SourceRank-1])
 	}
-	sortAdvancementStandingRows(rows)
-	if hasUnresolvedAdvancementStandingTie(rows, rule.Qualifiers) {
+	sortAdvancementStandingRows(rows, tiebreakers)
+	if hasUnresolvedAdvancementStandingTie(rows, rule.Qualifiers, tiebreakers) {
 		return nil, false
 	}
 
@@ -373,7 +445,7 @@ func bestGroupRankRuleMatchesSlot(slot MatchSlot, rule AdvancementRule, ruleCoun
 	return ruleCount == 1
 }
 
-func resolveRankingTopNSlots(matches []Match, rules []AdvancementRule, resultsByMatch map[string]MatchResult) {
+func resolveRankingTopNSlots(matches []Match, rules []AdvancementRule, resultsByMatch map[string]MatchResult, tiebreakers []AdvancementTiebreaker) {
 	rankingRules := make([]AdvancementRule, 0)
 	for _, rule := range rules {
 		if rule.RuleType == AdvancementRuleRankingTopN && rule.Qualifiers > 0 {
@@ -386,7 +458,7 @@ func resolveRankingTopNSlots(matches []Match, rules []AdvancementRule, resultsBy
 
 	rowsByRule := make(map[int][]advancementStandingRow)
 	for ruleIndex, rule := range rankingRules {
-		rows, complete := advancementStageStandingRows(rule.FromStageID, rule.Qualifiers, matches, resultsByMatch)
+		rows, complete := advancementStageStandingRows(rule.FromStageID, rule.Qualifiers, matches, resultsByMatch, tiebreakers)
 		if complete {
 			rowsByRule[ruleIndex] = rows
 		}

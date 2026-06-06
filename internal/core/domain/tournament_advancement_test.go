@@ -306,6 +306,82 @@ func TestResolveMatchAdvancementSlotsIgnoresTieBelowNeededRanks(t *testing.T) {
 	}
 }
 
+func TestResolveMatchAdvancementSlotsUsesConfiguredTiebreakers(t *testing.T) {
+	matches := []Match{
+		{ID: "m1", StageID: "group-stage", GroupID: "group-a", HomeTeam: Team{ID: "team-a"}, AwayTeam: Team{ID: "team-c"}},
+		{ID: "m2", StageID: "group-stage", GroupID: "group-a", HomeTeam: Team{ID: "team-a"}, AwayTeam: Team{ID: "team-d"}},
+		{ID: "m3", StageID: "group-stage", GroupID: "group-a", HomeTeam: Team{ID: "team-b"}, AwayTeam: Team{ID: "team-c"}},
+		{ID: "m4", StageID: "group-stage", GroupID: "group-a", HomeTeam: Team{ID: "team-b"}, AwayTeam: Team{ID: "team-d"}},
+		{
+			ID:             "round",
+			HomeSlotConfig: MatchSlot{Type: MatchSlotGroupPosition, SourceID: "group-a", Rank: 2},
+		},
+	}
+	rules := []AdvancementRule{{RuleType: AdvancementRuleTopNPerGroup, FromStageID: "group-stage", Qualifiers: 2}}
+	results := []MatchResult{
+		{MatchID: "m1", HomeScore: 1, AwayScore: 0, ResultStatus: MatchResultStatusFinal},
+		{MatchID: "m2", HomeScore: 0, AwayScore: 2, ResultStatus: MatchResultStatusFinal},
+		{MatchID: "m3", HomeScore: 2, AwayScore: 0, ResultStatus: MatchResultStatusFinal},
+		{MatchID: "m4", HomeScore: 0, AwayScore: 3, ResultStatus: MatchResultStatusFinal},
+	}
+
+	resolved := ResolveMatchAdvancementSlotsWithOptions(matches, rules, results, AdvancementResolutionOptions{
+		Tiebreakers: []AdvancementTiebreaker{
+			AdvancementTiebreakerPoints,
+			AdvancementTiebreakerGoalDifference,
+			AdvancementTiebreakerGoalsAgainst,
+		},
+	})
+
+	if resolved[4].HomeTeam.ID != "team-a" {
+		t.Fatalf("configured goals-against tiebreaker should resolve team-a first: %#v", resolved[4].HomeTeam)
+	}
+}
+
+func TestResolveMatchAdvancementSlotsKeepsUnresolvedWhenConfiguredTiebreakersTie(t *testing.T) {
+	matches := []Match{
+		{ID: "m1", StageID: "group-stage", GroupID: "group-a", HomeTeam: Team{ID: "team-a"}, AwayTeam: Team{ID: "team-c"}},
+		{ID: "m2", StageID: "group-stage", GroupID: "group-a", HomeTeam: Team{ID: "team-b"}, AwayTeam: Team{ID: "team-d"}},
+		{
+			ID:             "round",
+			HomeSlotConfig: MatchSlot{Type: MatchSlotGroupPosition, SourceID: "group-a", Rank: 1},
+		},
+	}
+	rules := []AdvancementRule{{RuleType: AdvancementRuleTopNPerGroup, FromStageID: "group-stage", Qualifiers: 1}}
+	results := []MatchResult{
+		{MatchID: "m1", HomeScore: 2, AwayScore: 0, ResultStatus: MatchResultStatusFinal},
+		{MatchID: "m2", HomeScore: 1, AwayScore: 0, ResultStatus: MatchResultStatusFinal},
+	}
+
+	resolved := ResolveMatchAdvancementSlotsWithOptions(matches, rules, results, AdvancementResolutionOptions{
+		Tiebreakers: []AdvancementTiebreaker{AdvancementTiebreakerPoints},
+	})
+
+	if resolved[2].HomeTeam.ID != "" {
+		t.Fatalf("slot should stay unresolved when configured tiebreakers still tie: %#v", resolved[2].HomeTeam)
+	}
+}
+
+func TestResolveMatchAdvancementSlotsKeepsUnresolvedWithInvalidTiebreakers(t *testing.T) {
+	matches := []Match{
+		{ID: "m1", StageID: "group-stage", GroupID: "group-a", HomeTeam: Team{ID: "team-a"}, AwayTeam: Team{ID: "team-b"}},
+		{
+			ID:             "round",
+			HomeSlotConfig: MatchSlot{Type: MatchSlotGroupPosition, SourceID: "group-a", Rank: 1},
+		},
+	}
+	rules := []AdvancementRule{{RuleType: AdvancementRuleTopNPerGroup, FromStageID: "group-stage", Qualifiers: 1}}
+	results := []MatchResult{{MatchID: "m1", HomeScore: 2, AwayScore: 0, ResultStatus: MatchResultStatusFinal}}
+
+	resolved := ResolveMatchAdvancementSlotsWithOptions(matches, rules, results, AdvancementResolutionOptions{
+		Tiebreakers: []AdvancementTiebreaker{"goal_diference"},
+	})
+
+	if resolved[1].HomeTeam.ID != "" {
+		t.Fatalf("slot should stay unresolved when explicit tiebreakers are invalid: %#v", resolved[1].HomeTeam)
+	}
+}
+
 func TestResolveMatchAdvancementSlotsResolvesBestGroupRank(t *testing.T) {
 	matches := make([]Match, 0)
 	results := make([]MatchResult, 0)
