@@ -61,6 +61,10 @@ func (s tournamentUseCaseStub) GetTournament(ctx context.Context, slug string) (
 	return s.get(ctx, slug)
 }
 
+func (s tournamentUseCaseStub) GenerateKnockoutBracket(context.Context, ports.GenerateKnockoutBracketInput) (ports.GeneratedBracket, error) {
+	return ports.GeneratedBracket{}, errors.New("unexpected generate bracket")
+}
+
 type poolUseCaseStub struct {
 	create         func(context.Context, ports.CreatePoolInput) (domain.Pool, error)
 	list           func(context.Context, string) ([]domain.Pool, error)

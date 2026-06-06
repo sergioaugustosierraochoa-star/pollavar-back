@@ -3,13 +3,21 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"pollavar-back/internal/core/domain"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type Queryer interface {
 	Query(ctx context.Context, sql string, args ...any) (Rows, error)
+}
+
+type TournamentQueryer interface {
+	Queryer
+	Begin(ctx context.Context) (PredictionTransaction, error)
 }
 
 type Rows interface {
@@ -20,10 +28,10 @@ type Rows interface {
 }
 
 type TournamentRepository struct {
-	db Queryer
+	db TournamentQueryer
 }
 
-func NewTournamentRepository(db Queryer) TournamentRepository {
+func NewTournamentRepository(db TournamentQueryer) TournamentRepository {
 	return TournamentRepository{db: db}
 }
 
@@ -53,6 +61,150 @@ func (r TournamentRepository) GetBySlug(ctx context.Context, slug string) (domai
 	tournament.AdvancementRules = advancementRules
 
 	return tournament, nil
+}
+
+func (r TournamentRepository) SaveGeneratedBracket(ctx context.Context, tournamentID string, matches []domain.Match, rules []domain.AdvancementRule) ([]domain.Match, []domain.AdvancementRule, error) {
+	if tournamentID == "" || len(matches) == 0 {
+		return nil, nil, domain.ErrInvalidInput
+	}
+
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	savedMatches := make([]domain.Match, 0, len(matches))
+	matchIDs := make(map[string]string, len(matches))
+	for _, match := range matches {
+		savedMatch, err := insertGeneratedMatch(ctx, tx, tournamentID, match)
+		if err != nil {
+			return nil, nil, err
+		}
+		matchIDs[match.ID] = savedMatch.ID
+		savedMatches = append(savedMatches, savedMatch)
+	}
+
+	savedRules := make([]domain.AdvancementRule, 0, len(rules))
+	for _, rule := range rules {
+		remappedRule := remapGeneratedRuleMatchIDs(rule, matchIDs)
+		savedRule, err := insertGeneratedAdvancementRule(ctx, tx, tournamentID, remappedRule)
+		if err != nil {
+			return nil, nil, err
+		}
+		savedRules = append(savedRules, savedRule)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, nil, err
+	}
+
+	return savedMatches, savedRules, nil
+}
+
+func insertGeneratedMatch(ctx context.Context, tx PredictionTransaction, tournamentID string, match domain.Match) (domain.Match, error) {
+	match.Status = normalizedMatchStatus(match.Status)
+	rows, err := tx.Query(ctx, insertGeneratedMatchQuery,
+		tournamentID,
+		match.StageID,
+		nullableString(match.GroupID),
+		nullableInt(match.MatchNumber),
+		nullableString(match.HomeTeam.ID),
+		nullableString(match.AwayTeam.ID),
+		nullableString(match.HomeSlot),
+		nullableString(match.AwaySlot),
+		nullableString(match.HomeSlotConfig.Type),
+		nullableString(match.HomeSlotConfig.SourceID),
+		nullableInt(match.HomeSlotConfig.Rank),
+		nullableString(match.AwaySlotConfig.Type),
+		nullableString(match.AwaySlotConfig.SourceID),
+		nullableInt(match.AwaySlotConfig.Rank),
+		nullableTime(match.StartsAt),
+		nullableString(match.Venue),
+		match.Status,
+	)
+	if err != nil {
+		return domain.Match{}, err
+	}
+	defer rows.Close()
+
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return domain.Match{}, err
+		}
+		return domain.Match{}, pgx.ErrNoRows
+	}
+
+	var savedID string
+	if err := rows.Scan(&savedID); err != nil {
+		return domain.Match{}, err
+	}
+	if err := rows.Err(); err != nil {
+		return domain.Match{}, err
+	}
+
+	match.ID = savedID
+	match.TournamentID = tournamentID
+	return match, nil
+}
+
+func insertGeneratedAdvancementRule(ctx context.Context, tx PredictionTransaction, tournamentID string, rule domain.AdvancementRule) (domain.AdvancementRule, error) {
+	rows, err := tx.Query(ctx, insertGeneratedAdvancementRuleQuery,
+		tournamentID,
+		nullableString(rule.FromStageID),
+		nullableString(rule.ToStageID),
+		rule.RuleType,
+		nullableInt(rule.Rank),
+		nullableInt(rule.Qualifiers),
+		nullableInt(rule.SourceRank),
+		nullableString(rule.SourceMatchID),
+		nullableString(rule.TargetMatchID),
+		nullableString(rule.TargetSlot),
+		rule.Priority,
+		rule.Label,
+	)
+	if err != nil {
+		return domain.AdvancementRule{}, err
+	}
+	defer rows.Close()
+
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return domain.AdvancementRule{}, err
+		}
+		return domain.AdvancementRule{}, pgx.ErrNoRows
+	}
+
+	var savedID string
+	if err := rows.Scan(&savedID); err != nil {
+		return domain.AdvancementRule{}, err
+	}
+	if err := rows.Err(); err != nil {
+		return domain.AdvancementRule{}, err
+	}
+
+	rule.ID = savedID
+	rule.TournamentID = tournamentID
+	return rule, nil
+}
+
+func remapGeneratedRuleMatchIDs(rule domain.AdvancementRule, matchIDs map[string]string) domain.AdvancementRule {
+	if savedID, exists := matchIDs[rule.SourceMatchID]; exists {
+		rule.SourceMatchID = savedID
+	}
+	if savedID, exists := matchIDs[rule.TargetMatchID]; exists {
+		rule.TargetMatchID = savedID
+	}
+	return rule
+}
+
+func normalizedMatchStatus(status string) string {
+	normalizedStatus := strings.TrimSpace(status)
+	if normalizedStatus == "" {
+		return domain.MatchStatusScheduled
+	}
+
+	return normalizedStatus
 }
 
 func (r TournamentRepository) queryTournaments(ctx context.Context, slug string) ([]domain.Tournament, error) {
@@ -411,6 +563,22 @@ func intValue(value sql.NullInt64) int {
 	return 0
 }
 
+func nullableInt(value int) any {
+	if value <= 0 {
+		return nil
+	}
+
+	return value
+}
+
+func nullableTime(value time.Time) any {
+	if value.IsZero() {
+		return nil
+	}
+
+	return value.UTC()
+}
+
 func teamValue(id, name, shortName, countryCode sql.NullString) domain.Team {
 	if !id.Valid {
 		return domain.Team{}
@@ -460,6 +628,51 @@ ORDER BY t.starts_at NULLS LAST, t.name, g.sort_order NULLS LAST, gt.position_la
 const tournamentBySlugQuery = tournamentRowsQuery + `
 WHERE t.slug = $1
 ORDER BY g.sort_order NULLS LAST, gt.position_label NULLS LAST
+`
+
+const insertGeneratedMatchQuery = `
+INSERT INTO matches (
+    tournament_id,
+    stage_id,
+    group_id,
+    match_number,
+    home_team_id,
+    away_team_id,
+    home_slot,
+    away_slot,
+    home_slot_type,
+    home_slot_source_id,
+    home_slot_rank,
+    away_slot_type,
+    away_slot_source_id,
+    away_slot_rank,
+    starts_at,
+    venue,
+    status
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17
+)
+RETURNING id::text
+`
+
+const insertGeneratedAdvancementRuleQuery = `
+INSERT INTO advancement_rules (
+    tournament_id,
+    from_stage_id,
+    to_stage_id,
+    rule_type,
+    rank,
+    qualifiers,
+    source_rank,
+    source_match_id,
+    target_match_id,
+    target_slot,
+    priority,
+    label
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+)
+RETURNING id::text
 `
 
 const matchesByTournamentQuery = `

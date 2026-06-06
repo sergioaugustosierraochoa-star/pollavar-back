@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"pollavar-back/internal/core/domain"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestTournamentRepositoryListMapsRows(t *testing.T) {
@@ -303,6 +305,73 @@ func TestTournamentRepositoryRowsError(t *testing.T) {
 	}
 }
 
+func TestTournamentRepositorySaveGeneratedBracket(t *testing.T) {
+	db := &fakeQueryer{
+		rowsQueue: []Rows{
+			&fakeRows{values: [][]any{{"saved-match-id"}}},
+			&fakeRows{values: [][]any{{"saved-rule-id"}}},
+		},
+	}
+
+	matches, rules, err := NewTournamentRepository(db).SaveGeneratedBracket(context.Background(), "tournament-1", []domain.Match{{
+		ID:             "generated-match-1",
+		StageID:        "stage-1",
+		StageName:      "Round 1",
+		StageType:      domain.StageTypeKnockout,
+		StageRoundSize: 2,
+		MatchNumber:    10,
+		HomeSlot:       "Seed #1",
+		AwaySlot:       "Seed #2",
+		HomeSlotConfig: domain.MatchSlot{Type: domain.MatchSlotRankingTopN, SourceID: "rule-1", Rank: 1, Label: "Seed #1"},
+		AwaySlotConfig: domain.MatchSlot{Type: domain.MatchSlotRankingTopN, SourceID: "rule-1", Rank: 2, Label: "Seed #2"},
+	}}, []domain.AdvancementRule{{
+		ID:            "generated-rule-1",
+		RuleType:      domain.AdvancementRuleMatchWinner,
+		FromStageID:   "previous-stage",
+		ToStageID:     "stage-1",
+		SourceMatchID: "previous-match-id",
+		TargetMatchID: "generated-match-1",
+		TargetSlot:    "home",
+		Priority:      1,
+		Label:         "Ganador partido 1",
+	}})
+
+	if err != nil {
+		t.Fatalf("SaveGeneratedBracket returned error: %v", err)
+	}
+	if !db.committed || db.rolledBack {
+		t.Fatalf("SaveGeneratedBracket should commit without rollback, committed=%v rolledBack=%v", db.committed, db.rolledBack)
+	}
+	if len(matches) != 1 || matches[0].ID != "saved-match-id" || matches[0].TournamentID != "tournament-1" {
+		t.Fatalf("SaveGeneratedBracket returned unexpected matches: %#v", matches)
+	}
+	if matches[0].Status != domain.MatchStatusScheduled || db.argsHistory[0][16] != domain.MatchStatusScheduled {
+		t.Fatalf("SaveGeneratedBracket should default blank match status, match=%#v arg=%#v", matches[0], db.argsHistory[0][16])
+	}
+	if len(rules) != 1 || rules[0].ID != "saved-rule-id" || rules[0].TargetMatchID != "saved-match-id" {
+		t.Fatalf("SaveGeneratedBracket should remap rule target to saved match ID: %#v", rules)
+	}
+	if len(db.queries) != 2 || !strings.Contains(db.queries[0], "INSERT INTO matches") || !strings.Contains(db.queries[1], "INSERT INTO advancement_rules") {
+		t.Fatalf("SaveGeneratedBracket executed unexpected queries: %#v", db.queries)
+	}
+	if db.argsHistory[1][8] != "saved-match-id" {
+		t.Fatalf("advancement rule target arg = %#v, want saved-match-id", db.argsHistory[1][8])
+	}
+}
+
+func TestTournamentRepositorySaveGeneratedBracketRollsBackOnError(t *testing.T) {
+	queryErr := errors.New("insert failed")
+	db := &fakeQueryer{errQueue: []error{queryErr}}
+
+	_, _, err := NewTournamentRepository(db).SaveGeneratedBracket(context.Background(), "tournament-1", []domain.Match{{StageID: "stage-1"}}, nil)
+	if !errors.Is(err, queryErr) {
+		t.Fatalf("SaveGeneratedBracket error = %v, want query error", err)
+	}
+	if !db.rolledBack || db.committed {
+		t.Fatalf("SaveGeneratedBracket should rollback without commit, committed=%v rolledBack=%v", db.committed, db.rolledBack)
+	}
+}
+
 type fakeQueryer struct {
 	query       string
 	queries     []string
@@ -313,6 +382,8 @@ type fakeQueryer struct {
 	err         error
 	errQueue    []error
 	callCount   int
+	committed   bool
+	rolledBack  bool
 }
 
 func (f *fakeQueryer) Query(_ context.Context, query string, args ...any) (Rows, error) {
@@ -333,6 +404,34 @@ func (f *fakeQueryer) Query(_ context.Context, query string, args ...any) (Rows,
 	}
 
 	return f.rows, nil
+}
+
+func (f *fakeQueryer) Begin(context.Context) (PredictionTransaction, error) {
+	return &fakeTournamentTx{fakeQueryer: f}, nil
+}
+
+type fakeTournamentTx struct {
+	*fakeQueryer
+}
+
+func (f *fakeTournamentTx) QueryRow(context.Context, string, ...any) Row {
+	return &fakeRows{}
+}
+
+func (f *fakeTournamentTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+
+func (f *fakeTournamentTx) Commit(context.Context) error {
+	f.committed = true
+	return nil
+}
+
+func (f *fakeTournamentTx) Rollback(context.Context) error {
+	if !f.committed {
+		f.rolledBack = true
+	}
+	return nil
 }
 
 type fakeRows struct {

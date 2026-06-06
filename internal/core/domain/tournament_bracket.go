@@ -58,7 +58,7 @@ func GenerateKnockoutStage(config KnockoutStageConfig) ([]Match, error) {
 			AwaySlot:       awaySlot.Label,
 			HomeSlotConfig: homeSlot,
 			AwaySlotConfig: awaySlot,
-			Status:         "scheduled",
+			Status:         MatchStatusScheduled,
 		})
 	}
 

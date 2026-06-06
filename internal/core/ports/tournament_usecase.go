@@ -9,4 +9,25 @@ import (
 type TournamentUseCase interface {
 	ListTournaments(ctx context.Context) ([]domain.Tournament, error)
 	GetTournament(ctx context.Context, slug string) (domain.Tournament, error)
+	GenerateKnockoutBracket(ctx context.Context, input GenerateKnockoutBracketInput) (GeneratedBracket, error)
+}
+
+type GenerateKnockoutBracketInput struct {
+	TournamentID      string
+	StageID           string
+	StageName         string
+	StageType         string
+	MatchIDPrefix     string
+	MatchNumberStart  int
+	Slots             []domain.MatchSlot
+	FromStageID       string
+	FromStageName     string
+	RuleIDPrefix      string
+	RulePriorityStart int
+	SourceMatches     []domain.Match
+}
+
+type GeneratedBracket struct {
+	Matches          []domain.Match
+	AdvancementRules []domain.AdvancementRule
 }

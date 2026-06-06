@@ -105,3 +105,66 @@ func TestTournamentRepositoryGetBySlugErrors(t *testing.T) {
 		t.Fatalf("GetBySlug should return not found, got %v", err)
 	}
 }
+
+func TestTournamentRepositorySaveGeneratedBracket(t *testing.T) {
+	repository := NewTournamentRepository()
+	matches := []domain.Match{{
+		ID:             "round-1-match-1",
+		TournamentID:   "fifa-world-cup-2026",
+		StageID:        "round-1",
+		StageName:      "Round 1",
+		StageType:      domain.StageTypeKnockout,
+		StageRoundSize: 2,
+		MatchNumber:    73,
+		HomeSlot:       "Seed #1",
+		AwaySlot:       "Seed #2",
+		Status:         "scheduled",
+	}}
+	rules := []domain.AdvancementRule{{
+		ID:            "rule-1",
+		TournamentID:  "fifa-world-cup-2026",
+		RuleType:      domain.AdvancementRuleMatchWinner,
+		SourceMatchID: "source-1",
+		TargetMatchID: "round-1-match-1",
+		TargetSlot:    "home",
+		Priority:      1,
+		Label:         "Ganador partido 1",
+	}}
+
+	savedMatches, savedRules, err := repository.SaveGeneratedBracket(context.Background(), "fifa-world-cup-2026", matches, rules)
+	if err != nil {
+		t.Fatalf("SaveGeneratedBracket returned error: %v", err)
+	}
+	if len(savedMatches) != 1 || len(savedRules) != 1 {
+		t.Fatalf("SaveGeneratedBracket returned unexpected data: %#v %#v", savedMatches, savedRules)
+	}
+
+	savedMatches[0].Venue = "mutated"
+	savedRules[0].Label = "mutated"
+	tournament, err := repository.GetBySlug(context.Background(), "fifa-world-cup-2026")
+	if err != nil {
+		t.Fatalf("GetBySlug returned error: %v", err)
+	}
+	if len(tournament.Matches) != 73 || tournament.Matches[72].Venue == "mutated" {
+		t.Fatalf("stored matches should include a clone of generated match: %#v", tournament.Matches[72])
+	}
+	if len(tournament.AdvancementRules) != 3 || tournament.AdvancementRules[2].Label == "mutated" {
+		t.Fatalf("stored rules should include a clone of generated rule: %#v", tournament.AdvancementRules[2])
+	}
+}
+
+func TestTournamentRepositorySaveGeneratedBracketErrors(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	repository := NewTournamentRepository()
+	if _, _, err := repository.SaveGeneratedBracket(ctx, "fifa-world-cup-2026", []domain.Match{{ID: "match-id"}}, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("SaveGeneratedBracket context error = %v", err)
+	}
+	if _, _, err := repository.SaveGeneratedBracket(context.Background(), "", []domain.Match{{ID: "match-id"}}, nil); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("SaveGeneratedBracket invalid input error = %v", err)
+	}
+	if _, _, err := repository.SaveGeneratedBracket(context.Background(), "missing", []domain.Match{{ID: "match-id"}}, nil); !errors.Is(err, domain.ErrTournamentNotFound) {
+		t.Fatalf("SaveGeneratedBracket missing tournament error = %v", err)
+	}
+}

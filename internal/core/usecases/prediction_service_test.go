@@ -33,6 +33,10 @@ func (s predictionTournamentRepositoryStub) GetBySlug(context.Context, string) (
 	return domain.Tournament{}, errors.New("unexpected get tournament")
 }
 
+func (s predictionTournamentRepositoryStub) SaveGeneratedBracket(context.Context, string, []domain.Match, []domain.AdvancementRule) ([]domain.Match, []domain.AdvancementRule, error) {
+	return nil, nil, errors.New("unexpected save generated bracket")
+}
+
 func (s predictionPoolRepositoryStub) Create(context.Context, domain.Pool, domain.PoolParticipant) (domain.Pool, error) {
 	return domain.Pool{}, errors.New("unexpected create")
 }

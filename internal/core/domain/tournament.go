@@ -59,6 +59,8 @@ type Match struct {
 	Status         string
 }
 
+const MatchStatusScheduled = "scheduled"
+
 type MatchSlot struct {
 	Type     string
 	SourceID string

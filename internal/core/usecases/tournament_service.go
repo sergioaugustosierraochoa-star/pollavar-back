@@ -28,3 +28,48 @@ func (s TournamentService) GetTournament(ctx context.Context, slug string) (doma
 
 	return s.repository.GetBySlug(ctx, normalizedSlug)
 }
+
+func (s TournamentService) GenerateKnockoutBracket(ctx context.Context, input ports.GenerateKnockoutBracketInput) (ports.GeneratedBracket, error) {
+	tournamentID := strings.TrimSpace(input.TournamentID)
+	if tournamentID == "" {
+		return ports.GeneratedBracket{}, domain.ErrInvalidInput
+	}
+
+	matches, err := domain.GenerateKnockoutStage(domain.KnockoutStageConfig{
+		TournamentID:     tournamentID,
+		StageID:          input.StageID,
+		StageName:        input.StageName,
+		StageType:        input.StageType,
+		MatchIDPrefix:    input.MatchIDPrefix,
+		MatchNumberStart: input.MatchNumberStart,
+		Slots:            input.Slots,
+	})
+	if err != nil {
+		return ports.GeneratedBracket{}, err
+	}
+
+	rules := []domain.AdvancementRule(nil)
+	if len(input.SourceMatches) > 0 || strings.TrimSpace(input.FromStageID) != "" || strings.TrimSpace(input.RuleIDPrefix) != "" {
+		rules, err = domain.GenerateWinnerAdvancementRules(domain.WinnerAdvancementConfig{
+			TournamentID:  tournamentID,
+			FromStageID:   input.FromStageID,
+			FromStageName: input.FromStageName,
+			ToStageID:     matches[0].StageID,
+			ToStageName:   matches[0].StageName,
+			RuleIDPrefix:  input.RuleIDPrefix,
+			SourceMatches: input.SourceMatches,
+			TargetMatches: matches,
+			PriorityStart: input.RulePriorityStart,
+		})
+		if err != nil {
+			return ports.GeneratedBracket{}, err
+		}
+	}
+
+	savedMatches, savedRules, err := s.repository.SaveGeneratedBracket(ctx, tournamentID, matches, rules)
+	if err != nil {
+		return ports.GeneratedBracket{}, err
+	}
+
+	return ports.GeneratedBracket{Matches: savedMatches, AdvancementRules: savedRules}, nil
+}

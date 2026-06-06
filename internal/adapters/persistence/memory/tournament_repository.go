@@ -13,13 +13,13 @@ type TournamentRepository struct {
 	tournaments []domain.Tournament
 }
 
-func NewTournamentRepository() TournamentRepository {
-	return TournamentRepository{
+func NewTournamentRepository() *TournamentRepository {
+	return &TournamentRepository{
 		tournaments: []domain.Tournament{worldCup2026()},
 	}
 }
 
-func (r TournamentRepository) List(ctx context.Context) ([]domain.Tournament, error) {
+func (r *TournamentRepository) List(ctx context.Context) ([]domain.Tournament, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -35,7 +35,7 @@ func (r TournamentRepository) List(ctx context.Context) ([]domain.Tournament, er
 	return tournaments, nil
 }
 
-func (r TournamentRepository) GetBySlug(ctx context.Context, slug string) (domain.Tournament, error) {
+func (r *TournamentRepository) GetBySlug(ctx context.Context, slug string) (domain.Tournament, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.Tournament{}, err
 	}
@@ -47,6 +47,36 @@ func (r TournamentRepository) GetBySlug(ctx context.Context, slug string) (domai
 	}
 
 	return domain.Tournament{}, domain.ErrTournamentNotFound
+}
+
+func (r *TournamentRepository) SaveGeneratedBracket(ctx context.Context, tournamentID string, matches []domain.Match, rules []domain.AdvancementRule) ([]domain.Match, []domain.AdvancementRule, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if tournamentID == "" || len(matches) == 0 {
+		return nil, nil, domain.ErrInvalidInput
+	}
+
+	for tournamentIndex := range r.tournaments {
+		if r.tournaments[tournamentIndex].ID != tournamentID {
+			continue
+		}
+
+		savedMatches := slices.Clone(matches)
+		matchIDs := make(map[string]string, len(savedMatches))
+		for _, match := range savedMatches {
+			matchIDs[match.ID] = match.ID
+		}
+		savedRules := make([]domain.AdvancementRule, 0, len(rules))
+		for _, rule := range rules {
+			savedRules = append(savedRules, remapGeneratedRuleMatchIDs(rule, matchIDs))
+		}
+		r.tournaments[tournamentIndex].Matches = append(r.tournaments[tournamentIndex].Matches, savedMatches...)
+		r.tournaments[tournamentIndex].AdvancementRules = append(r.tournaments[tournamentIndex].AdvancementRules, savedRules...)
+		return slices.Clone(savedMatches), slices.Clone(savedRules), nil
+	}
+
+	return nil, nil, domain.ErrTournamentNotFound
 }
 
 func cloneTournament(tournament domain.Tournament) domain.Tournament {
@@ -65,6 +95,16 @@ func cloneGroups(groups []domain.Group) []domain.Group {
 	}
 
 	return cloned
+}
+
+func remapGeneratedRuleMatchIDs(rule domain.AdvancementRule, matchIDs map[string]string) domain.AdvancementRule {
+	if savedID, exists := matchIDs[rule.SourceMatchID]; exists {
+		rule.SourceMatchID = savedID
+	}
+	if savedID, exists := matchIDs[rule.TargetMatchID]; exists {
+		rule.TargetMatchID = savedID
+	}
+	return rule
 }
 
 func worldCup2026() domain.Tournament {
