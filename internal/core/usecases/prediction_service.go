@@ -551,7 +551,7 @@ func (s PredictionService) SaveGlobalPredictionResult(ctx context.Context, input
 		return domain.GlobalPredictionResult{}, domain.ErrPredictionStillOpen
 	}
 
-	result, err := buildGlobalPredictionResult(pool.ID, userID, definition, input, recordedAt)
+	result, err := s.buildGlobalPredictionResult(ctx, pool, userID, definition, input, recordedAt)
 	if err != nil {
 		return domain.GlobalPredictionResult{}, err
 	}
@@ -566,6 +566,36 @@ func (s PredictionService) SaveGlobalPredictionResult(ctx context.Context, input
 	events := scoreGlobalPredictions(definition, predictions, result, aliases, recordedAt)
 
 	return s.predictions.SaveGlobalPredictionResultWithPointEvents(ctx, pool.ID, result, userID, events)
+}
+
+func (s PredictionService) buildGlobalPredictionResult(ctx context.Context, pool domain.Pool, userID string, definition domain.GlobalPredictionDefinition, input ports.SaveGlobalPredictionResultInput, recordedAt time.Time) (domain.GlobalPredictionResult, error) {
+	resolutionMode, err := s.globalPredictionResolutionMode(ctx, pool, definition.Code)
+	if err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+	if resolutionMode == domain.GlobalPredictionResolutionAutomatic {
+		return s.buildAutomaticGlobalPredictionResult(ctx, pool, userID, definition, recordedAt)
+	}
+
+	return buildGlobalPredictionResult(pool.ID, userID, definition, input, recordedAt)
+}
+
+func (s PredictionService) buildAutomaticGlobalPredictionResult(ctx context.Context, pool domain.Pool, userID string, definition domain.GlobalPredictionDefinition, recordedAt time.Time) (domain.GlobalPredictionResult, error) {
+	matches, err := s.predictions.ListMatches(ctx, pool.TournamentID)
+	if err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+	results, err := s.predictions.ListMatchResults(ctx, pool.ID)
+	if err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+
+	teamID, err := resolveAutomaticGlobalPredictionTeamID(definition.Code, matches, results)
+	if err != nil {
+		return domain.GlobalPredictionResult{}, err
+	}
+
+	return buildGlobalPredictionResult(pool.ID, userID, definition, ports.SaveGlobalPredictionResultInput{ValueText: teamID}, recordedAt)
 }
 
 func (s PredictionService) GetGlobalPredictionAnswerSummary(ctx context.Context, poolID string, userID string, definitionCode string) (domain.GlobalPredictionAnswerSummary, error) {
@@ -1669,6 +1699,28 @@ func (s PredictionService) globalPredictionDefinitionByCode(ctx context.Context,
 	return domain.GlobalPredictionDefinition{}, domain.ErrInvalidInput
 }
 
+func (s PredictionService) globalPredictionResolutionMode(ctx context.Context, pool domain.Pool, code string) (string, error) {
+	sport, err := s.globalPredictionSport(ctx, pool)
+	if err != nil {
+		return "", err
+	}
+	templates, err := s.globalPredictionTemplates(ctx, resolvedPoolID(pool, pool.ID), sport, true)
+	if err != nil {
+		return "", err
+	}
+	normalizedCode := normalizeGlobalPredictionCode(code)
+	for _, template := range templates {
+		if normalizeGlobalPredictionCode(template.Code) == normalizedCode {
+			if template.ResolutionMode == "" {
+				return domain.GlobalPredictionResolutionManual, nil
+			}
+			return template.ResolutionMode, nil
+		}
+	}
+
+	return domain.GlobalPredictionResolutionManual, nil
+}
+
 func normalizeGlobalPredictionDefinitionInputs(poolID string, inputs []ports.GlobalPredictionDefinitionInput, now time.Time) ([]domain.GlobalPredictionDefinition, error) {
 	if len(inputs) == 0 {
 		return nil, domain.ErrInvalidInput
@@ -1949,6 +2001,109 @@ func globalPredictionResultValueType(valueType domain.GlobalPredictionValueType)
 	}
 
 	return valueType
+}
+
+func resolveAutomaticGlobalPredictionTeamID(code string, matches []domain.Match, results []domain.MatchResult) (string, error) {
+	match, result, ok := automaticGlobalPredictionMatchAndResult(code, matches, results)
+	if !ok {
+		return "", domain.ErrInvalidInput
+	}
+
+	winnerID, loserID, ok := matchWinnerAndLoserTeamIDs(match, result)
+	if !ok {
+		return "", domain.ErrInvalidInput
+	}
+
+	switch normalizeGlobalPredictionCode(code) {
+	case domain.ScoringRuleGlobalChampion, domain.ScoringRuleGlobalThirdPlace:
+		return winnerID, nil
+	case domain.ScoringRuleGlobalRunnerUp, domain.ScoringRuleGlobalFourthPlace:
+		return loserID, nil
+	default:
+		return "", domain.ErrInvalidInput
+	}
+}
+
+func automaticGlobalPredictionMatchAndResult(code string, matches []domain.Match, results []domain.MatchResult) (domain.Match, domain.MatchResult, bool) {
+	resultsByMatch := make(map[string]domain.MatchResult, len(results))
+	for _, result := range results {
+		if normalizeMatchResultStatus(result.ResultStatus) == "final" {
+			resultsByMatch[strings.TrimSpace(result.MatchID)] = result
+		}
+	}
+
+	for _, match := range matches {
+		if !matchMatchesAutomaticGlobalPredictionCode(match, code) {
+			continue
+		}
+		result, ok := resultsByMatch[strings.TrimSpace(match.ID)]
+		if ok {
+			return match, result, true
+		}
+	}
+
+	return domain.Match{}, domain.MatchResult{}, false
+}
+
+func matchMatchesAutomaticGlobalPredictionCode(match domain.Match, code string) bool {
+	stageText := normalizedStageText(match)
+	isThirdPlaceMatch := strings.Contains(stageText, "third place") || strings.Contains(stageText, "tercer puesto") || strings.Contains(stageText, "bronze")
+	isFinalMatch := strings.Contains(stageText, " final ") && !isThirdPlaceMatch
+
+	switch normalizeGlobalPredictionCode(code) {
+	case domain.ScoringRuleGlobalChampion, domain.ScoringRuleGlobalRunnerUp:
+		return isFinalMatch
+	case domain.ScoringRuleGlobalThirdPlace, domain.ScoringRuleGlobalFourthPlace:
+		return isThirdPlaceMatch
+	default:
+		return false
+	}
+}
+
+func normalizedStageText(match domain.Match) string {
+	normalized := normalizeStageWords(match.StageName + " " + match.StageType)
+	return " " + strings.Join(strings.Fields(normalized), " ") + " "
+}
+
+func normalizeStageWords(value string) string {
+	var builder strings.Builder
+	for _, currentRune := range strings.ToLower(strings.TrimSpace(value)) {
+		switch currentRune {
+		case 'á', 'à', 'ä', 'â', 'ã':
+			builder.WriteRune('a')
+		case 'é', 'è', 'ë', 'ê':
+			builder.WriteRune('e')
+		case 'í', 'ì', 'ï', 'î':
+			builder.WriteRune('i')
+		case 'ó', 'ò', 'ö', 'ô', 'õ':
+			builder.WriteRune('o')
+		case 'ú', 'ù', 'ü', 'û':
+			builder.WriteRune('u')
+		case 'ñ':
+			builder.WriteRune('n')
+		case 'ç':
+			builder.WriteRune('c')
+		default:
+			if (currentRune >= 'a' && currentRune <= 'z') || (currentRune >= '0' && currentRune <= '9') {
+				builder.WriteRune(currentRune)
+			} else {
+				builder.WriteRune(' ')
+			}
+		}
+	}
+	return builder.String()
+}
+
+func matchWinnerAndLoserTeamIDs(match domain.Match, result domain.MatchResult) (string, string, bool) {
+	homeTeamID := strings.TrimSpace(match.HomeTeam.ID)
+	awayTeamID := strings.TrimSpace(match.AwayTeam.ID)
+	if homeTeamID == "" || awayTeamID == "" || result.HomeScore == result.AwayScore {
+		return "", "", false
+	}
+	if result.HomeScore > result.AwayScore {
+		return homeTeamID, awayTeamID, true
+	}
+	return awayTeamID, homeTeamID, true
 }
 
 func scoreGlobalPredictions(definition domain.GlobalPredictionDefinition, predictions []domain.GlobalPrediction, result domain.GlobalPredictionResult, aliases []domain.GlobalPredictionAlias, recordedAt time.Time) []domain.PointEvent {
@@ -2304,7 +2459,7 @@ func normalizeGlobalPredictionResolutionMode(mode string) string {
 	if normalizedMode == "" {
 		return domain.GlobalPredictionResolutionManual
 	}
-	if normalizedMode != domain.GlobalPredictionResolutionManual {
+	if normalizedMode != domain.GlobalPredictionResolutionManual && normalizedMode != domain.GlobalPredictionResolutionAutomatic {
 		return ""
 	}
 	return normalizedMode

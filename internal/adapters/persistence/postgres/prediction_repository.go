@@ -1498,6 +1498,8 @@ func scanPredictionMatch(row Row) (domain.Match, error) {
 		&match.ID,
 		&match.TournamentID,
 		&match.StageID,
+		&match.StageName,
+		&match.StageType,
 		&groupID,
 		&groupName,
 		&matchNumber,
@@ -1939,6 +1941,8 @@ SELECT
     m.id::text,
     m.tournament_id::text,
     m.stage_id::text,
+    s.name,
+    s.stage_type,
     m.group_id::text,
     g.name,
     m.match_number,
@@ -1956,6 +1960,7 @@ SELECT
     m.venue,
     m.status
 FROM matches m
+JOIN stages s ON s.id = m.stage_id
 LEFT JOIN tournament_groups g ON g.id = m.group_id
 LEFT JOIN teams ht ON ht.id = m.home_team_id
 LEFT JOIN teams at ON at.id = m.away_team_id
@@ -1967,6 +1972,8 @@ SELECT
     m.id::text,
     m.tournament_id::text,
     m.stage_id::text,
+    s.name,
+    s.stage_type,
     m.group_id::text,
     g.name,
     m.match_number,
@@ -1984,6 +1991,7 @@ SELECT
     m.venue,
     m.status
 FROM matches m
+JOIN stages s ON s.id = m.stage_id
 LEFT JOIN tournament_groups g ON g.id = m.group_id
 LEFT JOIN teams ht ON ht.id = m.home_team_id
 LEFT JOIN teams at ON at.id = m.away_team_id

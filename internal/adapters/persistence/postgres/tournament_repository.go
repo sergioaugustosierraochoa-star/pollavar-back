@@ -212,6 +212,8 @@ func scanMatches(resultRows Rows) ([]domain.Match, error) {
 		var matchID string
 		var tournamentID string
 		var stageID string
+		var stageName string
+		var stageType string
 		var groupID sql.NullString
 		var groupName sql.NullString
 		var matchNumber sql.NullInt64
@@ -233,6 +235,8 @@ func scanMatches(resultRows Rows) ([]domain.Match, error) {
 			&matchID,
 			&tournamentID,
 			&stageID,
+			&stageName,
+			&stageType,
 			&groupID,
 			&groupName,
 			&matchNumber,
@@ -257,6 +261,8 @@ func scanMatches(resultRows Rows) ([]domain.Match, error) {
 			ID:           matchID,
 			TournamentID: tournamentID,
 			StageID:      stageID,
+			StageName:    stageName,
+			StageType:    stageType,
 			GroupID:      stringValue(groupID),
 			GroupName:    stringValue(groupName),
 			MatchNumber:  intValue(matchNumber),
@@ -353,6 +359,8 @@ SELECT
     m.id::text,
     m.tournament_id::text,
     m.stage_id::text,
+    s.name,
+    s.stage_type,
     m.group_id::text,
     g.name,
     m.match_number,
@@ -370,6 +378,7 @@ SELECT
     m.venue,
     m.status
 FROM matches m
+JOIN stages s ON s.id = m.stage_id
 LEFT JOIN tournament_groups g ON g.id = m.group_id
 LEFT JOIN teams ht ON ht.id = m.home_team_id
 LEFT JOIN teams at ON at.id = m.away_team_id

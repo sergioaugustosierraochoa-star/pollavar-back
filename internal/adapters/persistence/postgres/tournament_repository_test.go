@@ -80,7 +80,7 @@ func TestTournamentRepositoryGetBySlugMapsTournament(t *testing.T) {
 				row("tournament-1", "FIFA World Cup 2026", "fifa-world-cup-2026", "football", "groups", startsAt, endsAt, "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "A1"),
 			}},
 			&fakeRows{values: [][]any{
-				matchRow("match-1", "tournament-1", "stage-1", "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "team-south-africa", "South Africa", "RSA", "ZAF", "MEX", "RSA", matchStartsAt, "Mexico City Stadium", "scheduled"),
+				matchRow("match-1", "tournament-1", "stage-1", "Group Stage", "group", "group-a", "A", int64(1), "team-mexico", "Mexico", "MEX", "MEX", "team-south-africa", "South Africa", "RSA", "ZAF", "MEX", "RSA", matchStartsAt, "Mexico City Stadium", "scheduled"),
 			}},
 		},
 	}
@@ -159,7 +159,7 @@ func TestTournamentRepositoryGetBySlugReturnsMatchRowsError(t *testing.T) {
 			}},
 			&fakeRows{
 				values: [][]any{
-					matchRow("match-1", "tournament-1", "stage-1", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled"),
+					matchRow("match-1", "tournament-1", "stage-1", "Group Stage", "group", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled"),
 				},
 				err: rowsErr,
 			},
@@ -181,7 +181,7 @@ func TestTournamentRepositoryGetBySlugReturnsMatchScanError(t *testing.T) {
 			}},
 			&fakeRows{
 				values: [][]any{
-					matchRow("match-1", "tournament-1", "stage-1", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled"),
+					matchRow("match-1", "tournament-1", "stage-1", "Group Stage", "group", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled"),
 				},
 				scanErr: scanErr,
 			},
@@ -196,7 +196,7 @@ func TestTournamentRepositoryGetBySlugReturnsMatchScanError(t *testing.T) {
 
 func TestScanMatchesMapsOptionalFields(t *testing.T) {
 	rows := &fakeRows{values: [][]any{
-		matchRow("match-1", "tournament-1", "stage-1", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled"),
+		matchRow("match-1", "tournament-1", "stage-1", "Group Stage", "group", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled"),
 	}}
 
 	matches, err := scanMatches(rows)
@@ -217,7 +217,7 @@ func TestScanMatchesReturnsScanError(t *testing.T) {
 	scanErr := errors.New("match scan failed")
 	rows := &fakeRows{
 		values: [][]any{
-			matchRow("match-1", "tournament-1", "stage-1", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled"),
+			matchRow("match-1", "tournament-1", "stage-1", "Group Stage", "group", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "scheduled"),
 		},
 		scanErr: scanErr,
 	}

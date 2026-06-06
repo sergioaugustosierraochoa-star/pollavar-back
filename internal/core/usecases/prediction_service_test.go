@@ -1733,6 +1733,156 @@ func TestPredictionServiceSaveGlobalPredictionResultScoresRange(t *testing.T) {
 	}
 }
 
+func TestPredictionServiceSaveGlobalPredictionResultResolvesAutomaticChampion(t *testing.T) {
+	now := time.Date(2026, time.July, 20, 23, 0, 0, 0, time.UTC)
+	closeAt := now.Add(-time.Hour)
+	definition := domain.GlobalPredictionDefinition{
+		ID:            "definition-id",
+		PoolID:        "pool-id",
+		Code:          domain.ScoringRuleGlobalChampion,
+		Label:         "Campeon",
+		ValueType:     domain.GlobalPredictionValueTypeTeam,
+		Enabled:       true,
+		PointsEnabled: true,
+		Points:        10,
+		ClosesAt:      &closeAt,
+	}
+	var savedResult domain.GlobalPredictionResult
+	var savedEvents []domain.PointEvent
+	service := NewPredictionService(predictionPoolRepositoryStub{
+		get: func(_ context.Context, id string, userID string) (domain.Pool, error) {
+			if id != "pool-id" || userID != "admin-id" {
+				t.Fatalf("GetByIDForUser = %q/%q, want pool-id/admin-id", id, userID)
+			}
+			return domain.Pool{ID: "pool-id", TournamentID: "tournament-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
+		},
+	}, predictionRepositoryStub{
+		listGlobalTemplates: func(_ context.Context, poolID string) ([]domain.GlobalPredictionTemplate, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListGlobalPredictionTemplates pool = %q, want pool-id", poolID)
+			}
+			return []domain.GlobalPredictionTemplate{
+				{Code: domain.ScoringRuleGlobalChampion, Label: "Campeon", ValueType: domain.GlobalPredictionValueTypeTeam, Sport: domain.GlobalPredictionSportGeneral, Category: "positions", ResolutionMode: domain.GlobalPredictionResolutionAutomatic, Enabled: true, PointsEnabled: true, Points: 10, SortOrder: 10, DefaultEnabled: true},
+			}, nil
+		},
+		listGlobalDefs: func(_ context.Context, poolID string) ([]domain.GlobalPredictionDefinition, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListGlobalPredictionDefinitions pool = %q, want pool-id", poolID)
+			}
+			return []domain.GlobalPredictionDefinition{definition}, nil
+		},
+		matches: func(_ context.Context, tournamentID string) ([]domain.Match, error) {
+			if tournamentID != "tournament-id" {
+				t.Fatalf("ListMatches tournament = %q, want tournament-id", tournamentID)
+			}
+			return []domain.Match{
+				{
+					ID:        "final-match",
+					StageName: "Final",
+					StageType: "knockout",
+					HomeTeam:  domain.Team{ID: "team-colombia", Name: "Colombia"},
+					AwayTeam:  domain.Team{ID: "team-france", Name: "France"},
+				},
+			}, nil
+		},
+		matchResults: func(_ context.Context, poolID string) ([]domain.MatchResult, error) {
+			if poolID != "pool-id" {
+				t.Fatalf("ListMatchResults pool = %q, want pool-id", poolID)
+			}
+			return []domain.MatchResult{{PoolID: "pool-id", MatchID: "final-match", HomeScore: 2, AwayScore: 1, ResultStatus: "final", RecordedAt: now}}, nil
+		},
+		listGlobalPredictionsByDefinition: func(_ context.Context, poolID string, definitionID string) ([]domain.GlobalPrediction, error) {
+			if poolID != "pool-id" || definitionID != "definition-id" {
+				t.Fatalf("ListGlobalPredictionsByPoolDefinition = %q/%q, want pool-id/definition-id", poolID, definitionID)
+			}
+			return []domain.GlobalPrediction{
+				{ID: "prediction-hit", PoolID: "pool-id", UserID: "user-hit", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalChampion, ValueType: domain.GlobalPredictionValueTypeTeam, ValueText: "team-colombia"},
+				{ID: "prediction-miss", PoolID: "pool-id", UserID: "user-miss", DefinitionID: "definition-id", Code: domain.ScoringRuleGlobalChampion, ValueType: domain.GlobalPredictionValueTypeTeam, ValueText: "team-france"},
+			}, nil
+		},
+		saveGlobalResult: func(_ context.Context, poolID string, result domain.GlobalPredictionResult, recordedBy string, events []domain.PointEvent) (domain.GlobalPredictionResult, error) {
+			if poolID != "pool-id" || recordedBy != "admin-id" {
+				t.Fatalf("SaveGlobalPredictionResultWithPointEvents pool/recordedBy = %q/%q", poolID, recordedBy)
+			}
+			savedResult = result
+			savedEvents = events
+			result.ID = "result-id"
+			return result, nil
+		},
+	})
+	service.now = func() time.Time { return now }
+
+	result, err := service.SaveGlobalPredictionResult(context.Background(), ports.SaveGlobalPredictionResultInput{
+		PoolID:         " pool-id ",
+		UserID:         " admin-id ",
+		DefinitionCode: domain.ScoringRuleGlobalChampion,
+		ValueText:      "ignored-manual-value",
+	})
+	if err != nil {
+		t.Fatalf("SaveGlobalPredictionResult returned error: %v", err)
+	}
+
+	if result.ID != "result-id" || savedResult.ValueText != "team-colombia" || savedResult.ValueType != domain.GlobalPredictionValueTypeTeam {
+		t.Fatalf("unexpected automatic global result: returned=%#v saved=%#v", result, savedResult)
+	}
+	if len(savedEvents) != 1 ||
+		savedEvents[0].GlobalPredictionID != "prediction-hit" ||
+		savedEvents[0].UserID != "user-hit" ||
+		savedEvents[0].RuleCode != domain.ScoringRuleGlobalChampion ||
+		savedEvents[0].Points != 10 {
+		t.Fatalf("unexpected automatic global point events: %#v", savedEvents)
+	}
+}
+
+func TestMatchMatchesAutomaticGlobalPredictionCodeDoesNotTreatSemifinalAsFinal(t *testing.T) {
+	tests := []struct {
+		name  string
+		match domain.Match
+		code  string
+		want  bool
+	}{
+		{
+			name:  "final resolves champion",
+			match: domain.Match{StageName: "Final", StageType: "knockout"},
+			code:  domain.ScoringRuleGlobalChampion,
+			want:  true,
+		},
+		{
+			name:  "semifinal does not resolve champion",
+			match: domain.Match{StageName: "Semifinal", StageType: "knockout"},
+			code:  domain.ScoringRuleGlobalChampion,
+			want:  false,
+		},
+		{
+			name:  "quarterfinal does not resolve runner up",
+			match: domain.Match{StageName: "Quarterfinal", StageType: "knockout"},
+			code:  domain.ScoringRuleGlobalRunnerUp,
+			want:  false,
+		},
+		{
+			name:  "third place resolves third place",
+			match: domain.Match{StageName: "Third place", StageType: "knockout"},
+			code:  domain.ScoringRuleGlobalThirdPlace,
+			want:  true,
+		},
+		{
+			name:  "third place does not resolve champion",
+			match: domain.Match{StageName: "Third place", StageType: "knockout"},
+			code:  domain.ScoringRuleGlobalChampion,
+			want:  false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := matchMatchesAutomaticGlobalPredictionCode(tt.match, tt.code)
+			if got != tt.want {
+				t.Fatalf("matchMatchesAutomaticGlobalPredictionCode() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestPredictionServiceSaveGlobalPredictionResultScoresBoolean(t *testing.T) {
 	now := time.Date(2026, time.July, 20, 23, 0, 0, 0, time.UTC)
 	closeAt := now.Add(-time.Hour)

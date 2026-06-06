@@ -41,6 +41,8 @@ type Match struct {
 	ID           string
 	TournamentID string
 	StageID      string
+	StageName    string
+	StageType    string
 	GroupID      string
 	GroupName    string
 	MatchNumber  int

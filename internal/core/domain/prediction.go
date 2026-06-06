@@ -248,7 +248,8 @@ const (
 	GlobalPredictionSportGeneral  = "general"
 	GlobalPredictionSportFootball = "football"
 
-	GlobalPredictionResolutionManual = "manual"
+	GlobalPredictionResolutionManual    = "manual"
+	GlobalPredictionResolutionAutomatic = "automatic"
 )
 
 type GlobalPrediction struct {

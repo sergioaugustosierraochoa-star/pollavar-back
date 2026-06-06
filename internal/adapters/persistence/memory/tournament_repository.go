@@ -198,6 +198,8 @@ func fixture(number int, groupName string, home string, away string, startsAt ti
 		ID:           fmt.Sprintf("fifa-world-cup-2026-match-%03d", number),
 		TournamentID: "fifa-world-cup-2026",
 		StageID:      "fifa-world-cup-2026-group-stage",
+		StageName:    "Group Stage",
+		StageType:    "group",
 		GroupID:      "group-" + groupName,
 		GroupName:    groupName,
 		MatchNumber:  number,
