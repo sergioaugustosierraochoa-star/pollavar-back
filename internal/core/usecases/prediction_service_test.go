@@ -10,6 +10,21 @@ import (
 	"pollavar-back/internal/core/ports"
 )
 
+func TestIsMatchPredictionClosedUsesAbsoluteInstant(t *testing.T) {
+	match := domain.Match{
+		ID:       "match-1",
+		StartsAt: time.Date(2026, time.June, 11, 14, 0, 0, 0, time.FixedZone("Mexico City", -6*60*60)),
+	}
+
+	if isMatchPredictionClosed(match, 6, time.Date(2026, time.June, 11, 13, 59, 59, 0, time.UTC)) {
+		t.Fatal("expected prediction to remain open before the absolute close instant")
+	}
+
+	if !isMatchPredictionClosed(match, 6, time.Date(2026, time.June, 11, 14, 0, 0, 0, time.UTC)) {
+		t.Fatal("expected prediction to close at the same absolute instant for every timezone")
+	}
+}
+
 type predictionPoolRepositoryStub struct {
 	get              func(context.Context, string, string) (domain.Pool, error)
 	listTiebreakers  func(context.Context, string) ([]domain.RankingTiebreaker, error)

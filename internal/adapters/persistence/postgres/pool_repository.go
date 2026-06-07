@@ -1372,7 +1372,7 @@ upserted_theme AS (
         secondary_color = EXCLUDED.secondary_color,
         accent_color = EXCLUDED.accent_color,
         updated_at = EXCLUDED.updated_at
-    RETURNING pool_id::text
+    RETURNING pool_id
 ),
 updated_pool AS (
     UPDATE pools p
@@ -1380,7 +1380,7 @@ updated_pool AS (
     FROM upserted_theme ut
     WHERE p.id = ut.pool_id
 )
-SELECT pool_id
+SELECT pool_id::text
 FROM upserted_theme
 `
 
