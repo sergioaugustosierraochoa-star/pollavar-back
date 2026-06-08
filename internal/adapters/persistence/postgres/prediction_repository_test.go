@@ -1725,14 +1725,22 @@ func predictionValues(values ...any) []any {
 		expanded = append(expanded, values[14:]...)
 		return expanded
 	case 22:
-		expanded := make([]any, 0, 36)
+		expanded := make([]any, 0, 38)
 		expanded = append(expanded, values[:13]...)
-		expanded = append(expanded, "", "", "", "national_team")
+		expanded = append(expanded, []string{}, "", "", "", "national_team")
 		expanded = append(expanded, values[13:17]...)
-		expanded = append(expanded, "", "", "", "national_team")
+		expanded = append(expanded, []string{}, "", "", "", "national_team")
 		expanded = append(expanded, values[17:19]...)
 		expanded = append(expanded, nil, nil, nil, nil, nil, nil)
 		expanded = append(expanded, values[19:]...)
+		return expanded
+	case 36:
+		expanded := make([]any, 0, 38)
+		expanded = append(expanded, values[:13]...)
+		expanded = append(expanded, []string{})
+		expanded = append(expanded, values[13:21]...)
+		expanded = append(expanded, []string{})
+		expanded = append(expanded, values[21:]...)
 		return expanded
 	default:
 	}

@@ -51,14 +51,15 @@ type groupResponse struct {
 }
 
 type teamResponse struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	ShortName      string `json:"short_name"`
-	CountryCode    string `json:"country_code"`
-	LogoURL        string `json:"logo_url"`
-	PrimaryColor   string `json:"primary_color"`
-	SecondaryColor string `json:"secondary_color"`
-	Kind           string `json:"kind"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	ShortName      string   `json:"short_name"`
+	CountryCode    string   `json:"country_code"`
+	Aliases        []string `json:"aliases"`
+	LogoURL        string   `json:"logo_url"`
+	PrimaryColor   string   `json:"primary_color"`
+	SecondaryColor string   `json:"secondary_color"`
+	Kind           string   `json:"kind"`
 }
 
 type matchResponse struct {
@@ -206,6 +207,7 @@ func mapTeam(team domain.Team) teamResponse {
 		Name:           team.Name,
 		ShortName:      team.ShortName,
 		CountryCode:    team.CountryCode,
+		Aliases:        team.Aliases,
 		LogoURL:        team.LogoURL,
 		PrimaryColor:   team.PrimaryColor,
 		SecondaryColor: team.SecondaryColor,

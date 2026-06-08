@@ -103,6 +103,63 @@ ON CONFLICT (name) DO UPDATE SET
     secondary_color = EXCLUDED.secondary_color,
     kind = EXCLUDED.kind;
 
+WITH aliases(team_name, alias) AS (
+    VALUES
+        ('Mexico', 'Mexico'), ('Mexico', 'México'),
+        ('South Africa', 'Sudafrica'), ('South Africa', 'Sudáfrica'), ('South Africa', 'South Africa'),
+        ('Korea Republic', 'Corea'), ('Korea Republic', 'Corea del Sur'), ('Korea Republic', 'Republica de Corea'), ('Korea Republic', 'República de Corea'), ('Korea Republic', 'South Korea'),
+        ('Czechia', 'Chequia'), ('Czechia', 'Republica Checa'), ('Czechia', 'República Checa'), ('Czechia', 'Czech Republic'),
+        ('Canada', 'Canada'), ('Canada', 'Canadá'),
+        ('Bosnia and Herzegovina', 'Bosnia'), ('Bosnia and Herzegovina', 'Bosnia y Herzegovina'), ('Bosnia and Herzegovina', 'Bosnia-Herzegovina'),
+        ('Qatar', 'Catar'), ('Qatar', 'Qatar'),
+        ('Switzerland', 'Suiza'), ('Switzerland', 'Switzerland'),
+        ('Brazil', 'Brasil'), ('Brazil', 'Brazil'),
+        ('Morocco', 'Marruecos'), ('Morocco', 'Morocco'),
+        ('Haiti', 'Haiti'), ('Haiti', 'Haití'),
+        ('Scotland', 'Escocia'), ('Scotland', 'Scotland'),
+        ('United States', 'Estados Unidos'), ('United States', 'EEUU'), ('United States', 'USA'), ('United States', 'United States'),
+        ('Paraguay', 'Paraguay'),
+        ('Australia', 'Australia'),
+        ('Turkiye', 'Turquia'), ('Turkiye', 'Turquía'), ('Turkiye', 'Turkey'), ('Turkiye', 'Türkiye'),
+        ('Germany', 'Alemania'), ('Germany', 'Germany'), ('Germany', 'Deutschland'),
+        ('Curacao', 'Curazao'), ('Curacao', 'Curaçao'), ('Curacao', 'Curacao'),
+        ('Cote d''Ivoire', 'Costa de Marfil'), ('Cote d''Ivoire', 'Côte d''Ivoire'), ('Cote d''Ivoire', 'Ivory Coast'),
+        ('Ecuador', 'Ecuador'),
+        ('Netherlands', 'Paises Bajos'), ('Netherlands', 'Países Bajos'), ('Netherlands', 'Holanda'), ('Netherlands', 'Netherlands'),
+        ('Japan', 'Japon'), ('Japan', 'Japón'), ('Japan', 'Japan'),
+        ('Tunisia', 'Tunez'), ('Tunisia', 'Túnez'), ('Tunisia', 'Tunisia'),
+        ('Sweden', 'Suecia'), ('Sweden', 'Sweden'),
+        ('Belgium', 'Belgica'), ('Belgium', 'Bélgica'), ('Belgium', 'Belgium'),
+        ('Egypt', 'Egipto'), ('Egypt', 'Egypt'),
+        ('IR Iran', 'Iran'), ('IR Iran', 'Irán'), ('IR Iran', 'IR Iran'),
+        ('New Zealand', 'Nueva Zelanda'), ('New Zealand', 'New Zealand'),
+        ('Spain', 'España'), ('Spain', 'Espana'), ('Spain', 'Spain'),
+        ('Cabo Verde', 'Cabo Verde'), ('Cabo Verde', 'Cape Verde'),
+        ('Saudi Arabia', 'Arabia Saudita'), ('Saudi Arabia', 'Saudi Arabia'),
+        ('Uruguay', 'Uruguay'),
+        ('France', 'Francia'), ('France', 'France'),
+        ('Senegal', 'Senegal'), ('Senegal', 'Senégal'),
+        ('Norway', 'Noruega'), ('Norway', 'Norway'),
+        ('Iraq', 'Irak'), ('Iraq', 'Iraq'),
+        ('Argentina', 'Argentina'),
+        ('Algeria', 'Argelia'), ('Algeria', 'Algeria'),
+        ('Austria', 'Austria'),
+        ('Jordan', 'Jordania'), ('Jordan', 'Jordan'),
+        ('Portugal', 'Portugal'),
+        ('Colombia', 'Colombia'),
+        ('Uzbekistan', 'Uzbekistan'), ('Uzbekistan', 'Uzbekistán'), ('Uzbekistan', 'Uzbequistan'), ('Uzbekistan', 'Uzbequistán'),
+        ('DR Congo', 'RD Congo'), ('DR Congo', 'Republica Democratica del Congo'), ('DR Congo', 'República Democrática del Congo'), ('DR Congo', 'Congo DR'),
+        ('England', 'Inglaterra'), ('England', 'England'),
+        ('Croatia', 'Croacia'), ('Croatia', 'Croatia'),
+        ('Ghana', 'Ghana'),
+        ('Panama', 'Panama'), ('Panama', 'Panamá')
+)
+INSERT INTO team_aliases (team_id, alias)
+SELECT teams.id, aliases.alias
+FROM aliases
+JOIN teams ON teams.name = aliases.team_name
+ON CONFLICT (team_id, alias) DO NOTHING;
+
 WITH tournament AS (
     SELECT id FROM tournaments WHERE slug = 'fifa-world-cup-2026'
 ),

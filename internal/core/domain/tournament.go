@@ -37,6 +37,7 @@ type Team struct {
 	Name           string
 	ShortName      string
 	CountryCode    string
+	Aliases        []string
 	LogoURL        string
 	PrimaryColor   string
 	SecondaryColor string
