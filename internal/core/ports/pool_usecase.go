@@ -93,9 +93,10 @@ type PrizeRuleInput struct {
 }
 
 type UpdatePrizeRulesInput struct {
-	PoolID string
-	UserID string
-	Rules  []PrizeRuleInput
+	PoolID              string
+	UserID              string
+	PrizePoolPercentage *float64
+	Rules               []PrizeRuleInput
 }
 
 type UpsertPoolPaymentInput struct {

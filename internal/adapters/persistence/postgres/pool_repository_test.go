@@ -79,7 +79,7 @@ func TestPoolRepositoryCreateMapsPool(t *testing.T) {
 	if !strings.Contains(db.queryRow, "INSERT INTO pools") {
 		t.Fatalf("Create query = %q, want insert pools", db.queryRow)
 	}
-	if len(db.queryRowArgs) != 28 || db.queryRowArgs[2] != "Oficina" || db.queryRowArgs[6] != "user-id" || db.queryRowArgs[16] != "Oficina FC" {
+	if len(db.queryRowArgs) != 29 || db.queryRowArgs[2] != "Oficina" || db.queryRowArgs[6] != "user-id" || db.queryRowArgs[16] != "Oficina FC" || db.queryRowArgs[28] != float64(domain.DefaultPrizePoolPercentage) {
 		t.Fatalf("Create args = %#v", db.queryRowArgs)
 	}
 	codes, ok := db.queryRowArgs[25].([]string)
@@ -1093,12 +1093,13 @@ func (f fakePoolRow) Scan(dest ...any) error {
 
 func poolValues(values ...any) []any {
 	if len(values) == 33 {
-		expanded := make([]any, 0, 37)
+		expanded := make([]any, 0, 38)
 		expanded = append(expanded, values[:9]...)
 		expanded = append(expanded,
 			string(domain.DefaultPredictionMode()),
 			string(domain.DefaultMatchResultScoringMode()),
 			domain.RankingTiePolicySplitEqual,
+			float64(domain.DefaultPrizePoolPercentage),
 		)
 		expanded = append(expanded, values[9:21]...)
 		expanded = append(expanded, values[9])
@@ -1110,12 +1111,13 @@ func poolValues(values ...any) []any {
 	}
 
 	now := values[10].(time.Time)
-	expanded := make([]any, 0, 37)
+	expanded := make([]any, 0, 38)
 	expanded = append(expanded, values[:9]...)
 	expanded = append(expanded,
 		string(domain.DefaultPredictionMode()),
 		string(domain.DefaultMatchResultScoringMode()),
 		domain.RankingTiePolicySplitEqual,
+		float64(domain.DefaultPrizePoolPercentage),
 	)
 	expanded = append(expanded, values[9:15]...)
 	expanded = append(expanded,

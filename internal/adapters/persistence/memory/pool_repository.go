@@ -520,6 +520,62 @@ func (r *PoolRepository) ReplacePrizeRules(ctx context.Context, poolID string, r
 	return slices.Clone(pool.PrizeRules), nil
 }
 
+func (r *PoolRepository) ReplacePrizeConfiguration(ctx context.Context, poolID string, percentage float64, rules []domain.PrizeRule, updatedAt time.Time) ([]domain.PrizeRule, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	pool, exists := r.pools[normalizedPoolID]
+	if !exists {
+		return nil, domain.ErrPoolNotFound
+	}
+
+	pool.PrizePoolPercentage = percentage
+	pool.UpdatedAt = updatedAt
+	pool.PrizeRules = slices.Clone(rules)
+	for index := range pool.PrizeRules {
+		if pool.PrizeRules[index].ID == "" {
+			prizeRuleID, err := newID()
+			if err != nil {
+				return nil, err
+			}
+			pool.PrizeRules[index].ID = prizeRuleID
+		}
+		pool.PrizeRules[index].PoolID = pool.ID
+	}
+	sort.Slice(pool.PrizeRules, func(i int, j int) bool {
+		return pool.PrizeRules[i].Position < pool.PrizeRules[j].Position
+	})
+	r.pools[normalizedPoolID] = clonePool(pool)
+
+	return slices.Clone(pool.PrizeRules), nil
+}
+
+func (r *PoolRepository) UpdatePrizePoolPercentage(ctx context.Context, poolID string, percentage float64, updatedAt time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	normalizedPoolID := strings.TrimSpace(poolID)
+	pool, exists := r.pools[normalizedPoolID]
+	if !exists {
+		return domain.ErrPoolNotFound
+	}
+
+	pool.PrizePoolPercentage = percentage
+	pool.UpdatedAt = updatedAt
+	r.pools[normalizedPoolID] = clonePool(pool)
+
+	return nil
+}
+
 func (r *PoolRepository) ListPayments(ctx context.Context, poolID string) ([]domain.Payment, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

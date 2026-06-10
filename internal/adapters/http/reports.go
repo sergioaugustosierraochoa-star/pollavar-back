@@ -166,10 +166,7 @@ func buildRankingPaymentRows(ranking []domain.RankingEntry, payments domain.Paym
 	for _, payment := range payments.Payments {
 		paymentsByUserID[payment.UserID] = payment
 	}
-	prizesByPosition := make(map[int]int64, len(prizes.Payouts))
-	for _, payout := range prizes.Payouts {
-		prizesByPosition[payout.Position] = payout.EstimatedAmountCents
-	}
+	prizesByUserID := domain.RankingPrizeAwards(prizes, ranking)
 
 	rows := make([]domain.RankingPaymentReportRow, 0, len(ranking))
 	for _, entry := range ranking {
@@ -186,7 +183,7 @@ func buildRankingPaymentRows(ranking []domain.RankingEntry, payments domain.Paym
 			Position:      entry.Position,
 			Points:        entry.Points,
 			EventCount:    entry.EventCount,
-			PrizeCents:    prizesByPosition[entry.Position],
+			PrizeCents:    prizesByUserID[entry.Participant.UserID].PrizeCents,
 			PaymentCents:  payment.AmountCents,
 			Currency:      prizes.Currency,
 			PaymentStatus: paymentStatus,

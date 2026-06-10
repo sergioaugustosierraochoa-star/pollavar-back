@@ -67,7 +67,8 @@ type prizeRuleRequest struct {
 }
 
 type updatePrizeRulesRequest struct {
-	Rules []prizeRuleRequest `json:"rules"`
+	PrizePoolPercentage *float64           `json:"prize_pool_percentage"`
+	Rules               []prizeRuleRequest `json:"rules"`
 }
 
 type upsertPaymentRequest struct {
@@ -416,9 +417,10 @@ func (a *API) updatePrizeRules(w http.ResponseWriter, req *http.Request) {
 	}
 
 	rules, err := a.pools.UpdatePoolPrizeRules(req.Context(), ports.UpdatePrizeRulesInput{
-		PoolID: req.PathValue("id"),
-		UserID: user.ID,
-		Rules:  inputRules,
+		PoolID:              req.PathValue("id"),
+		UserID:              user.ID,
+		PrizePoolPercentage: payload.PrizePoolPercentage,
+		Rules:               inputRules,
 	})
 	if err != nil {
 		writePoolError(w, err)

@@ -20,6 +20,7 @@ type poolRepositoryStub struct {
 	replaceScoring      func(context.Context, string, []domain.ScoringRule) ([]domain.ScoringRule, error)
 	updateSettings      func(context.Context, string, domain.PredictionMode, domain.MatchResultScoringMode, time.Time) error
 	updateTiePolicy     func(context.Context, string, string, time.Time) error
+	updatePrizePool     func(context.Context, string, float64, time.Time) error
 	listTiebreakers     func(context.Context, string) ([]domain.RankingTiebreaker, error)
 	replaceTiebreakers  func(context.Context, string, []domain.RankingTiebreaker) ([]domain.RankingTiebreaker, error)
 	listManualTies      func(context.Context, string) ([]domain.RankingManualTiebreaker, error)
@@ -28,6 +29,7 @@ type poolRepositoryStub struct {
 	updateTheme         func(context.Context, string, domain.PoolTheme) error
 	listPrizes          func(context.Context, string) ([]domain.PrizeRule, error)
 	replacePrizes       func(context.Context, string, []domain.PrizeRule) ([]domain.PrizeRule, error)
+	replacePrizeConfig  func(context.Context, string, float64, []domain.PrizeRule, time.Time) ([]domain.PrizeRule, error)
 	listPayments        func(context.Context, string) ([]domain.Payment, error)
 	upsertPayment       func(context.Context, domain.Payment) (domain.Payment, error)
 }
@@ -79,6 +81,13 @@ func (s poolRepositoryStub) UpdateRankingTiePolicy(ctx context.Context, poolID s
 		return errors.New("unexpected update ranking tie policy")
 	}
 	return s.updateTiePolicy(ctx, poolID, policy, updatedAt)
+}
+
+func (s poolRepositoryStub) UpdatePrizePoolPercentage(ctx context.Context, poolID string, percentage float64, updatedAt time.Time) error {
+	if s.updatePrizePool == nil {
+		return nil
+	}
+	return s.updatePrizePool(ctx, poolID, percentage, updatedAt)
 }
 
 func (s poolRepositoryStub) ListRankingTiebreakers(ctx context.Context, poolID string) ([]domain.RankingTiebreaker, error) {
@@ -134,6 +143,13 @@ func (s poolRepositoryStub) ListPrizeRules(ctx context.Context, poolID string) (
 
 func (s poolRepositoryStub) ReplacePrizeRules(ctx context.Context, poolID string, rules []domain.PrizeRule) ([]domain.PrizeRule, error) {
 	return s.replacePrizes(ctx, poolID, rules)
+}
+
+func (s poolRepositoryStub) ReplacePrizeConfiguration(ctx context.Context, poolID string, percentage float64, rules []domain.PrizeRule, updatedAt time.Time) ([]domain.PrizeRule, error) {
+	if s.replacePrizeConfig == nil {
+		return s.replacePrizes(ctx, poolID, rules)
+	}
+	return s.replacePrizeConfig(ctx, poolID, percentage, rules, updatedAt)
 }
 
 func (s poolRepositoryStub) ListPayments(ctx context.Context, poolID string) ([]domain.Payment, error) {
@@ -1248,9 +1264,12 @@ func TestPoolServiceUpdatePoolPrizeRules(t *testing.T) {
 			}
 			return domain.Pool{ID: id, Currency: "cop", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
 		},
-		replacePrizes: func(_ context.Context, poolID string, rules []domain.PrizeRule) ([]domain.PrizeRule, error) {
+		replacePrizeConfig: func(_ context.Context, poolID string, percentage float64, rules []domain.PrizeRule, _ time.Time) ([]domain.PrizeRule, error) {
 			if poolID != "pool-id" {
-				t.Fatalf("ReplacePrizeRules pool id = %q, want pool-id", poolID)
+				t.Fatalf("ReplacePrizeConfiguration pool id = %q, want pool-id", poolID)
+			}
+			if percentage != domain.DefaultPrizePoolPercentage {
+				t.Fatalf("ReplacePrizeConfiguration percentage = %v, want %v", percentage, domain.DefaultPrizePoolPercentage)
 			}
 			replacedRules = rules
 			return rules, nil
@@ -1377,7 +1396,7 @@ func TestPoolServiceUpdatePoolPrizeRulesErrors(t *testing.T) {
 				get: func(context.Context, string, string) (domain.Pool, error) {
 					return domain.Pool{ID: "pool-id", CurrentUserRole: domain.PoolParticipantRoleAdmin}, nil
 				},
-				replacePrizes: func(context.Context, string, []domain.PrizeRule) ([]domain.PrizeRule, error) {
+				replacePrizeConfig: func(context.Context, string, float64, []domain.PrizeRule, time.Time) ([]domain.PrizeRule, error) {
 					return nil, repositoryErr
 				},
 			}, tournamentRepositoryStub{}),

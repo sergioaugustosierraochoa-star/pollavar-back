@@ -108,6 +108,10 @@ func (s predictionPoolRepositoryStub) UpdateRankingTiePolicy(context.Context, st
 	return errors.New("unexpected update ranking tie policy")
 }
 
+func (s predictionPoolRepositoryStub) UpdatePrizePoolPercentage(context.Context, string, float64, time.Time) error {
+	return errors.New("unexpected update prize pool percentage")
+}
+
 func (s predictionPoolRepositoryStub) ListRankingTiebreakers(ctx context.Context, poolID string) ([]domain.RankingTiebreaker, error) {
 	if s.listTiebreakers == nil {
 		return nil, nil
@@ -158,6 +162,10 @@ func (s predictionPoolRepositoryStub) ListPrizeRules(context.Context, string) ([
 
 func (s predictionPoolRepositoryStub) ReplacePrizeRules(context.Context, string, []domain.PrizeRule) ([]domain.PrizeRule, error) {
 	return nil, errors.New("unexpected replace prize rules")
+}
+
+func (s predictionPoolRepositoryStub) ReplacePrizeConfiguration(context.Context, string, float64, []domain.PrizeRule, time.Time) ([]domain.PrizeRule, error) {
+	return nil, errors.New("unexpected replace prize configuration")
 }
 
 func (s predictionPoolRepositoryStub) ListPayments(ctx context.Context, poolID string) ([]domain.Payment, error) {

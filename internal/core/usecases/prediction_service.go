@@ -695,6 +695,10 @@ func (s PredictionService) GetGlobalPredictionPrizePreview(ctx context.Context, 
 		Currency:            normalizePoolCurrency(pool.Currency),
 		ConfirmedTotalCents: confirmedPaymentTotalCents(payments),
 	}
+	preview.PrizePoolPercentage, preview.PrizePoolTotalCents, preview.AdminFeeCents = calculatePrizePoolTotals(
+		preview.ConfirmedTotalCents,
+		pool.PrizePoolPercentage,
+	)
 	resultsByCode := globalPredictionResultsByCode(results)
 	participantsByUserID := poolParticipantsByUserID(pool.Participants)
 	for _, definition := range definitions {
@@ -709,7 +713,7 @@ func (s PredictionService) GetGlobalPredictionPrizePreview(ctx context.Context, 
 			PrizeFixedAmountCents: definition.PrizeFixedAmountCents,
 			PrizePercentage:       definition.PrizePercentage,
 			PrizeSharePolicy:      definition.PrizeSharePolicy,
-			EstimatedTotalCents:   globalPredictionPrizeTotalCents(definition, preview.ConfirmedTotalCents),
+			EstimatedTotalCents:   globalPredictionPrizeTotalCents(definition, preview.PrizePoolTotalCents),
 		}
 		result, resultRecorded := resultsByCode[definition.Code]
 		prize.ResultRecorded = resultRecorded

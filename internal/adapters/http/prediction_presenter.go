@@ -265,6 +265,9 @@ type globalPredictionPrizePreviewResponse struct {
 	PoolID              string                          `json:"pool_id"`
 	Currency            string                          `json:"currency"`
 	ConfirmedTotalCents int64                           `json:"confirmed_total_cents"`
+	PrizePoolPercentage float64                         `json:"prize_pool_percentage"`
+	PrizePoolTotalCents int64                           `json:"prize_pool_total_cents"`
+	AdminFeeCents       int64                           `json:"admin_fee_cents"`
 	Prizes              []globalPredictionPrizeResponse `json:"prizes"`
 }
 
@@ -787,6 +790,9 @@ func mapGlobalPredictionPrizePreview(preview domain.GlobalPredictionPrizePreview
 		PoolID:              preview.PoolID,
 		Currency:            preview.Currency,
 		ConfirmedTotalCents: preview.ConfirmedTotalCents,
+		PrizePoolPercentage: preview.PrizePoolPercentage,
+		PrizePoolTotalCents: preview.PrizePoolTotalCents,
+		AdminFeeCents:       preview.AdminFeeCents,
 		Prizes:              prizes,
 	}
 }

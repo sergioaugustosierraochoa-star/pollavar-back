@@ -87,6 +87,7 @@ func (s PoolService) CreatePool(ctx context.Context, input ports.CreatePoolInput
 			PredictionMode:              domain.DefaultPredictionMode(),
 			MatchResultScoringMode:      domain.DefaultMatchResultScoringMode(),
 			RankingTiePolicy:            domain.RankingTiePolicySplitEqual,
+			PrizePoolPercentage:         domain.DefaultPrizePoolPercentage,
 			CreatedBy:                   createdBy,
 			CreatedAt:                   now,
 			UpdatedAt:                   now,
@@ -419,8 +420,15 @@ func (s PoolService) UpdatePoolPrizeRules(ctx context.Context, input ports.Updat
 	if err != nil {
 		return nil, err
 	}
+	percentage := effectivePrizePoolPercentage(pool.PrizePoolPercentage)
+	if input.PrizePoolPercentage != nil {
+		percentage, err = normalizePrizePoolPercentage(*input.PrizePoolPercentage)
+		if err != nil {
+			return nil, err
+		}
+	}
 
-	return s.pools.ReplacePrizeRules(ctx, pool.ID, rules)
+	return s.pools.ReplacePrizeConfiguration(ctx, pool.ID, percentage, rules, s.now().UTC())
 }
 
 func (s PoolService) GetPoolPrizePreview(ctx context.Context, poolID string, userID string) (domain.PrizePreview, error) {
@@ -636,6 +644,14 @@ func normalizePrizePercentage(percentage float64) (float64, int, bool) {
 	return float64(percentageUnits) / prizePercentageScale, percentageUnits, true
 }
 
+func normalizePrizePoolPercentage(percentage float64) (float64, error) {
+	normalized, _, valid := normalizePrizePercentage(percentage)
+	if !valid {
+		return 0, domain.ErrInvalidInput
+	}
+	return normalized, nil
+}
+
 func normalizeRankingTiePolicy(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "", domain.RankingTiePolicySplitEqual:
@@ -794,9 +810,30 @@ func buildPrizePreview(pool domain.Pool, rules []domain.PrizeRule, payments []do
 			preview.ConfirmedTotalCents += payment.AmountCents
 		}
 	}
+	preview.PrizePoolPercentage, preview.PrizePoolTotalCents, preview.AdminFeeCents = calculatePrizePoolTotals(
+		preview.ConfirmedTotalCents,
+		pool.PrizePoolPercentage,
+	)
 
-	preview.Payouts = buildPrizePayouts(preview.ConfirmedTotalCents, preview.Rules)
+	preview.Payouts = buildPrizePayouts(preview.PrizePoolTotalCents, preview.Rules)
 	return preview
+}
+
+func calculatePrizePoolTotals(confirmedTotalCents int64, percentage float64) (float64, int64, int64) {
+	effectivePercentage := effectivePrizePoolPercentage(percentage)
+	prizePoolTotalCents := int64(math.Round(float64(confirmedTotalCents) * effectivePercentage / 100))
+	adminFeeCents := confirmedTotalCents - prizePoolTotalCents
+	if adminFeeCents < 0 {
+		adminFeeCents = 0
+	}
+	return effectivePercentage, prizePoolTotalCents, adminFeeCents
+}
+
+func effectivePrizePoolPercentage(percentage float64) float64 {
+	if percentage <= 0 || percentage > 100 || math.IsNaN(percentage) || math.IsInf(percentage, 0) {
+		return domain.DefaultPrizePoolPercentage
+	}
+	return percentage
 }
 
 func sortedPrizeRules(rules []domain.PrizeRule) []domain.PrizeRule {

@@ -31,6 +31,10 @@ func NewPoolRepository(db PoolQueryer) PoolRepository {
 
 func (r PoolRepository) Create(ctx context.Context, pool domain.Pool, owner domain.PoolParticipant) (domain.Pool, error) {
 	theme := normalizedPoolTheme(pool)
+	prizePoolPercentage := pool.PrizePoolPercentage
+	if prizePoolPercentage <= 0 {
+		prizePoolPercentage = domain.DefaultPrizePoolPercentage
+	}
 	scoringRuleCodes, scoringRulePoints, scoringRuleEnabled := splitScoringRules(pool.ScoringRules)
 	createdPool, err := scanPool(r.db.QueryRow(ctx, createPoolQuery,
 		pool.TournamentID,
@@ -61,6 +65,7 @@ func (r PoolRepository) Create(ctx context.Context, pool domain.Pool, owner doma
 		scoringRuleCodes,
 		scoringRulePoints,
 		scoringRuleEnabled,
+		prizePoolPercentage,
 	))
 	if err != nil {
 		return domain.Pool{}, mapCreatePoolError(err)
@@ -188,6 +193,18 @@ func (r PoolRepository) UpdatePredictionSettings(ctx context.Context, poolID str
 func (r PoolRepository) UpdateRankingTiePolicy(ctx context.Context, poolID string, policy string, updatedAt time.Time) error {
 	var updatedID string
 	err := r.db.QueryRow(ctx, updateRankingTiePolicyQuery, strings.TrimSpace(poolID), policy, updatedAt).Scan(&updatedID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrPoolNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+func (r PoolRepository) UpdatePrizePoolPercentage(ctx context.Context, poolID string, percentage float64, updatedAt time.Time) error {
+	var updatedID string
+	err := r.db.QueryRow(ctx, updatePrizePoolPercentageQuery, strings.TrimSpace(poolID), percentage, updatedAt).Scan(&updatedID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ErrPoolNotFound
@@ -471,6 +488,42 @@ func (r PoolRepository) ReplacePrizeRules(ctx context.Context, poolID string, ru
 	return updatedRules, nil
 }
 
+func (r PoolRepository) ReplacePrizeConfiguration(ctx context.Context, poolID string, percentage float64, rules []domain.PrizeRule, updatedAt time.Time) ([]domain.PrizeRule, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	var updatedID string
+	if err := tx.QueryRow(ctx, updatePrizePoolPercentageQuery, normalizedPoolID, percentage, updatedAt).Scan(&updatedID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrPoolNotFound
+		}
+		return nil, err
+	}
+
+	positions, percentages, descriptions, currency := splitPrizeRules(rules)
+	rows, err := tx.Query(ctx, replacePrizeRulesQuery, normalizedPoolID, currency, positions, percentages, descriptions)
+	if err != nil {
+		return nil, err
+	}
+	updatedRules, err := scanPrizeRules(rows)
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+
+	return updatedRules, nil
+}
+
 func (r PoolRepository) ListPayments(ctx context.Context, poolID string) ([]domain.Payment, error) {
 	rows, err := r.db.Query(ctx, listPaymentsQuery, strings.TrimSpace(poolID))
 	if err != nil {
@@ -556,6 +609,7 @@ func scanPool(row Row) (domain.Pool, error) {
 		&predictionMode,
 		&matchResultScoringMode,
 		&rankingTiePolicy,
+		&pool.PrizePoolPercentage,
 		&pool.CreatedBy,
 		&pool.CreatedAt,
 		&pool.UpdatedAt,
@@ -932,6 +986,7 @@ const poolRowFields = `
     COALESCE(p.prediction_mode, 'score_with_outcome'),
     COALESCE(p.match_result_scoring_mode, 'exclusive'),
     COALESCE(p.ranking_tie_policy, 'split_equal'),
+    COALESCE(p.prize_pool_percentage, 100),
     COALESCE(p.created_by::text, ''),
     p.created_at,
     p.updated_at,
@@ -972,9 +1027,10 @@ WITH created_pool AS (
         prediction_close_hours_before,
         created_by,
         created_at,
-        updated_at
+        updated_at,
+        prize_pool_percentage
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $29)
     RETURNING *
 ),
 created_theme AS (
@@ -1129,6 +1185,15 @@ const updateRankingTiePolicyQuery = `
 UPDATE pools
 SET
     ranking_tie_policy = $2,
+    updated_at = $3
+WHERE id = $1::uuid
+RETURNING id::text
+`
+
+const updatePrizePoolPercentageQuery = `
+UPDATE pools
+SET
+    prize_pool_percentage = $2,
     updated_at = $3
 WHERE id = $1::uuid
 RETURNING id::text

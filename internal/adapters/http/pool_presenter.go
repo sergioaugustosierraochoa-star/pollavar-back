@@ -19,6 +19,7 @@ type poolResponse struct {
 	PredictionMode              string                    `json:"prediction_mode"`
 	MatchResultScoringMode      string                    `json:"match_result_scoring_mode"`
 	RankingTiePolicy            string                    `json:"ranking_tie_policy"`
+	PrizePoolPercentage         float64                   `json:"prize_pool_percentage"`
 	CreatedBy                   string                    `json:"created_by"`
 	CreatedAt                   time.Time                 `json:"created_at"`
 	UpdatedAt                   time.Time                 `json:"updated_at"`
@@ -141,6 +142,9 @@ type prizePreviewResponse struct {
 	PoolID              string                `json:"pool_id"`
 	Currency            string                `json:"currency"`
 	ConfirmedTotalCents int64                 `json:"confirmed_total_cents"`
+	PrizePoolPercentage float64               `json:"prize_pool_percentage"`
+	PrizePoolTotalCents int64                 `json:"prize_pool_total_cents"`
+	AdminFeeCents       int64                 `json:"admin_fee_cents"`
 	RankingTiePolicy    string                `json:"ranking_tie_policy"`
 	Rules               []prizeRuleResponse   `json:"rules"`
 	Payouts             []prizePayoutResponse `json:"payouts"`
@@ -181,6 +185,7 @@ func mapPool(pool domain.Pool) poolResponse {
 		PredictionMode:              string(pool.PredictionMode),
 		MatchResultScoringMode:      string(pool.MatchResultScoringMode),
 		RankingTiePolicy:            pool.RankingTiePolicy,
+		PrizePoolPercentage:         pool.PrizePoolPercentage,
 		CreatedBy:                   pool.CreatedBy,
 		CreatedAt:                   pool.CreatedAt,
 		UpdatedAt:                   pool.UpdatedAt,
@@ -379,6 +384,9 @@ func mapPrizePreview(preview domain.PrizePreview) prizePreviewResponse {
 		PoolID:              preview.PoolID,
 		Currency:            preview.Currency,
 		ConfirmedTotalCents: preview.ConfirmedTotalCents,
+		PrizePoolPercentage: preview.PrizePoolPercentage,
+		PrizePoolTotalCents: preview.PrizePoolTotalCents,
+		AdminFeeCents:       preview.AdminFeeCents,
 		RankingTiePolicy:    preview.RankingTiePolicy,
 		Rules:               mapPrizeRules(preview.Rules),
 		Payouts:             payouts,

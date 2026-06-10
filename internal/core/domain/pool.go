@@ -1,11 +1,15 @@
 package domain
 
-import "time"
+import (
+	"sort"
+	"time"
+)
 
 const (
 	MaxPredictionCloseHoursBefore = 720
 	MaxScoringRulePoints          = 1000
 	MaxPrizeWinners               = 20
+	DefaultPrizePoolPercentage    = 100
 )
 
 const (
@@ -87,6 +91,7 @@ type Pool struct {
 	PredictionMode              PredictionMode
 	MatchResultScoringMode      MatchResultScoringMode
 	RankingTiePolicy            string
+	PrizePoolPercentage         float64
 	CreatedBy                   string
 	CreatedAt                   time.Time
 	UpdatedAt                   time.Time
@@ -255,9 +260,116 @@ type PrizePreview struct {
 	PoolID              string
 	Currency            string
 	ConfirmedTotalCents int64
+	PrizePoolPercentage float64
+	PrizePoolTotalCents int64
+	AdminFeeCents       int64
 	RankingTiePolicy    string
 	Rules               []PrizeRule
 	Payouts             []PrizePayout
+}
+
+type RankingPrizeAward struct {
+	UserID     string
+	PrizeCents int64
+	Positions  []int
+}
+
+func RankingPrizeAwards(preview PrizePreview, ranking []RankingEntry) map[string]RankingPrizeAward {
+	awards := make(map[string]RankingPrizeAward)
+	if len(preview.Payouts) == 0 || len(ranking) == 0 {
+		return awards
+	}
+
+	payoutsByPosition := make(map[int]PrizePayout, len(preview.Payouts))
+	for _, payout := range preview.Payouts {
+		payoutsByPosition[payout.Position] = payout
+	}
+
+	if preview.RankingTiePolicy != RankingTiePolicySplitEqual {
+		for _, entry := range ranking {
+			if !entry.Participant.PrizeEligible {
+				continue
+			}
+			payout, ok := payoutsByPosition[entry.Position]
+			if !ok {
+				continue
+			}
+			awards[entry.Participant.UserID] = RankingPrizeAward{
+				UserID:     entry.Participant.UserID,
+				PrizeCents: payout.EstimatedAmountCents,
+				Positions:  []int{payout.Position},
+			}
+		}
+		return awards
+	}
+
+	grouped := make(map[int][]RankingEntry)
+	positions := make([]int, 0)
+	for _, entry := range ranking {
+		if !entry.Participant.PrizeEligible {
+			continue
+		}
+		if _, exists := grouped[entry.Position]; !exists {
+			positions = append(positions, entry.Position)
+		}
+		grouped[entry.Position] = append(grouped[entry.Position], entry)
+	}
+	sort.Ints(positions)
+
+	usedPayoutPositions := make(map[int]bool, len(payoutsByPosition))
+	for _, position := range positions {
+		winners := grouped[position]
+		if len(winners) == 0 {
+			continue
+		}
+		occupiedPayouts := make([]PrizePayout, 0, len(winners))
+		occupiedPositions := make([]int, 0, len(winners))
+		for candidatePosition := position; len(occupiedPayouts) < len(winners); candidatePosition++ {
+			if usedPayoutPositions[candidatePosition] {
+				continue
+			}
+			payout, ok := payoutsByPosition[candidatePosition]
+			if !ok {
+				break
+			}
+			usedPayoutPositions[candidatePosition] = true
+			occupiedPayouts = append(occupiedPayouts, payout)
+			occupiedPositions = append(occupiedPositions, payout.Position)
+		}
+		if len(occupiedPayouts) == 0 {
+			continue
+		}
+		totalCents := int64(0)
+		for _, payout := range occupiedPayouts {
+			totalCents += payout.EstimatedAmountCents
+		}
+		amounts := SplitCents(totalCents, len(winners))
+		for index, winner := range winners {
+			awards[winner.Participant.UserID] = RankingPrizeAward{
+				UserID:     winner.Participant.UserID,
+				PrizeCents: amounts[index],
+				Positions:  append([]int(nil), occupiedPositions...),
+			}
+		}
+	}
+
+	return awards
+}
+
+func SplitCents(amountCents int64, parts int) []int64 {
+	if parts <= 0 {
+		return nil
+	}
+	base := amountCents / int64(parts)
+	remainder := amountCents - base*int64(parts)
+	amounts := make([]int64, parts)
+	for index := range amounts {
+		amounts[index] = base
+		if int64(index) < remainder {
+			amounts[index]++
+		}
+	}
+	return amounts
 }
 
 type RankingTiebreaker struct {
@@ -295,6 +407,9 @@ type GlobalPredictionPrizePreview struct {
 	PoolID              string
 	Currency            string
 	ConfirmedTotalCents int64
+	PrizePoolPercentage float64
+	PrizePoolTotalCents int64
+	AdminFeeCents       int64
 	Prizes              []GlobalPredictionPrize
 }
 
