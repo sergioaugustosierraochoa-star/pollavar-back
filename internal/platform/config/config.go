@@ -21,7 +21,7 @@ type Config struct {
 func Load() Config {
 	return Config{
 		AppEnv:                       env("APP_ENV", "development"),
-		APIAddr:                      env("API_ADDR", ":8080"),
+		APIAddr:                      apiAddr(),
 		DatabaseURL:                  env("DATABASE_URL", ""),
 		EmailProvider:                env("EMAIL_PROVIDER", "log"),
 		AppPublicURL:                 env("APP_PUBLIC_URL", "http://localhost:3001"),
@@ -29,6 +29,16 @@ func Load() Config {
 		CORSAllowedOrigins:           envCSV("CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001"),
 		ReadHeaderTimeout:            5 * time.Second,
 	}
+}
+
+func apiAddr() string {
+	if value := os.Getenv("API_ADDR"); value != "" {
+		return value
+	}
+	if port := os.Getenv("PORT"); port != "" {
+		return ":" + port
+	}
+	return ":8080"
 }
 
 func env(key string, fallback string) string {

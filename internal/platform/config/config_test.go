@@ -31,6 +31,7 @@ func TestLoadUsesDefaults(t *testing.T) {
 func TestLoadUsesEnvironment(t *testing.T) {
 	t.Setenv("APP_ENV", "test")
 	t.Setenv("API_ADDR", ":18080")
+	t.Setenv("PORT", "19090")
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("CORS_ALLOWED_ORIGINS", "https://admin.example, https://participants.example")
 
@@ -46,5 +47,15 @@ func TestLoadUsesEnvironment(t *testing.T) {
 	}
 	if len(cfg.CORSAllowedOrigins) != 2 || cfg.CORSAllowedOrigins[0] != "https://admin.example" || cfg.CORSAllowedOrigins[1] != "https://participants.example" {
 		t.Fatalf("CORSAllowedOrigins = %#v", cfg.CORSAllowedOrigins)
+	}
+}
+
+func TestLoadUsesPortWhenAPIAddrIsMissing(t *testing.T) {
+	t.Setenv("API_ADDR", "")
+	t.Setenv("PORT", "19090")
+
+	cfg := Load()
+	if cfg.APIAddr != ":19090" {
+		t.Fatalf("APIAddr = %q, want :19090", cfg.APIAddr)
 	}
 }
