@@ -541,23 +541,26 @@ func TestPoolRepositoryReplacePrizeRulesMapsRules(t *testing.T) {
 	if len(rules) != 2 || rules[0].Position != 1 || rules[1].Position != 2 {
 		t.Fatalf("ReplacePrizeRules returned unexpected rules: %#v", rules)
 	}
-	if !strings.Contains(db.query, "DELETE FROM prize_rules") || !strings.Contains(db.query, "INSERT INTO prize_rules") {
-		t.Fatalf("ReplacePrizeRules query = %q, want replace", db.query)
+	if db.tx == nil || len(db.tx.execQueries) != 1 || !strings.Contains(db.tx.execQueries[0], "DELETE FROM prize_rules") {
+		t.Fatalf("ReplacePrizeRules exec queries = %#v, want delete", db.tx.execQueries)
 	}
-	if len(db.queryArgs) != 5 || db.queryArgs[0] != "pool-id" || db.queryArgs[1] != "COP" {
-		t.Fatalf("ReplacePrizeRules args = %#v", db.queryArgs)
+	if !strings.Contains(db.tx.query, "INSERT INTO prize_rules") {
+		t.Fatalf("ReplacePrizeRules query = %q, want insert", db.tx.query)
 	}
-	positions, ok := db.queryArgs[2].([]int)
+	if len(db.tx.queryArgs) != 5 || db.tx.queryArgs[0] != "pool-id" || db.tx.queryArgs[1] != "COP" {
+		t.Fatalf("ReplacePrizeRules args = %#v", db.tx.queryArgs)
+	}
+	positions, ok := db.tx.queryArgs[2].([]int)
 	if !ok || len(positions) != 2 || positions[0] != 1 || positions[1] != 2 {
-		t.Fatalf("ReplacePrizeRules positions = %#v", db.queryArgs[2])
+		t.Fatalf("ReplacePrizeRules positions = %#v", db.tx.queryArgs[2])
 	}
-	percentages, ok := db.queryArgs[3].([]float64)
+	percentages, ok := db.tx.queryArgs[3].([]float64)
 	if !ok || len(percentages) != 2 || percentages[0] != 70 || percentages[1] != 30 {
-		t.Fatalf("ReplacePrizeRules percentages = %#v", db.queryArgs[3])
+		t.Fatalf("ReplacePrizeRules percentages = %#v", db.tx.queryArgs[3])
 	}
-	descriptions, ok := db.queryArgs[4].([]string)
+	descriptions, ok := db.tx.queryArgs[4].([]string)
 	if !ok || len(descriptions) != 2 || descriptions[0] != "Primero" || descriptions[1] != "Segundo" {
-		t.Fatalf("ReplacePrizeRules descriptions = %#v", db.queryArgs[4])
+		t.Fatalf("ReplacePrizeRules descriptions = %#v", db.tx.queryArgs[4])
 	}
 }
 
@@ -686,8 +689,11 @@ func TestPoolRepositoryUpsertPaymentMapsPayment(t *testing.T) {
 	if payment.ID != "payment-id" || payment.Method != domain.PaymentMethodBankTransfer || payment.Status != domain.PaymentStatusConfirmed {
 		t.Fatalf("UpsertPayment returned unexpected payment: %#v", payment)
 	}
-	if !strings.Contains(db.queryRow, "ON CONFLICT (pool_id, user_id) DO UPDATE") || !strings.Contains(db.queryRow, "UPDATE pool_participants") {
-		t.Fatalf("UpsertPayment query = %q, want payment and participant upsert", db.queryRow)
+	if !strings.Contains(db.queryRow, "ON CONFLICT (pool_id, user_id) DO UPDATE") ||
+		!strings.Contains(db.queryRow, "UPDATE pool_participants") ||
+		!strings.Contains(db.queryRow, "INSERT INTO pool_join_requests") ||
+		!strings.Contains(db.queryRow, "DELETE FROM pool_participants") {
+		t.Fatalf("UpsertPayment query = %q, want payment upsert, participant sync, and pending-request reopening", db.queryRow)
 	}
 	if len(db.queryRowArgs) != 11 ||
 		db.queryRowArgs[0] != "pool-id" ||
@@ -955,9 +961,11 @@ func TestPoolRepositoryApproveJoinRequestRequiresConfirmedPaymentInQuery(t *test
 		t.Fatalf("ApproveJoinRequest returned unexpected request: %#v", request)
 	}
 	if !strings.Contains(db.queryRow, "FROM payments") ||
-		!strings.Contains(db.queryRow, "p.status = $8") ||
-		!strings.Contains(db.queryRow, "p.amount_cents >=") {
-		t.Fatalf("ApproveJoinRequest query does not enforce confirmed full payment: %q", db.queryRow)
+		!strings.Contains(db.queryRow, "p.status = $8") {
+		t.Fatalf("ApproveJoinRequest query does not enforce confirmed payment: %q", db.queryRow)
+	}
+	if strings.Contains(db.queryRow, "p.amount_cents >=") {
+		t.Fatalf("ApproveJoinRequest query should not enforce payment amounts: %q", db.queryRow)
 	}
 	if len(db.queryRowArgs) != 8 ||
 		db.queryRowArgs[0] != "pool-id" ||

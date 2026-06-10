@@ -282,6 +282,7 @@ func (r PoolRepository) ListRankingTiebreakers(ctx context.Context, poolID strin
 }
 
 func (r PoolRepository) ReplaceRankingTiebreakers(ctx context.Context, poolID string, tiebreakers []domain.RankingTiebreaker) ([]domain.RankingTiebreaker, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
 	codes := make([]string, 0, len(tiebreakers))
 	priorities := make([]int, 0, len(tiebreakers))
 	enabled := make([]bool, 0, len(tiebreakers))
@@ -295,7 +296,17 @@ func (r PoolRepository) ReplaceRankingTiebreakers(ctx context.Context, poolID st
 		}
 	}
 
-	rows, err := r.db.Query(ctx, replaceRankingTiebreakersQuery, strings.TrimSpace(poolID), codes, priorities, enabled, updatedAt)
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, deleteRankingTiebreakersQuery, normalizedPoolID); err != nil {
+		return nil, err
+	}
+
+	rows, err := tx.Query(ctx, insertRankingTiebreakersQuery, normalizedPoolID, codes, priorities, enabled, updatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -306,6 +317,9 @@ func (r PoolRepository) ReplaceRankingTiebreakers(ctx context.Context, poolID st
 		return nil, err
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	return updated, nil
@@ -520,8 +534,19 @@ func (r PoolRepository) ListPrizeRules(ctx context.Context, poolID string) ([]do
 }
 
 func (r PoolRepository) ReplacePrizeRules(ctx context.Context, poolID string, rules []domain.PrizeRule) ([]domain.PrizeRule, error) {
+	normalizedPoolID := strings.TrimSpace(poolID)
 	positions, percentages, descriptions, currency := splitPrizeRules(rules)
-	rows, err := r.db.Query(ctx, replacePrizeRulesQuery, strings.TrimSpace(poolID), currency, positions, percentages, descriptions)
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, deletePrizeRulesQuery, normalizedPoolID); err != nil {
+		return nil, err
+	}
+
+	rows, err := tx.Query(ctx, insertPrizeRulesQuery, normalizedPoolID, currency, positions, percentages, descriptions)
 	if err != nil {
 		return nil, err
 	}
@@ -532,6 +557,9 @@ func (r PoolRepository) ReplacePrizeRules(ctx context.Context, poolID string, ru
 		return nil, err
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 
@@ -555,7 +583,11 @@ func (r PoolRepository) ReplacePrizeConfiguration(ctx context.Context, poolID st
 	}
 
 	positions, percentages, descriptions, currency := splitPrizeRules(rules)
-	rows, err := tx.Query(ctx, replacePrizeRulesQuery, normalizedPoolID, currency, positions, percentages, descriptions)
+	if _, err := tx.Exec(ctx, deletePrizeRulesQuery, normalizedPoolID); err != nil {
+		return nil, err
+	}
+
+	rows, err := tx.Query(ctx, insertPrizeRulesQuery, normalizedPoolID, currency, positions, percentages, descriptions)
 	if err != nil {
 		return nil, err
 	}
@@ -1195,7 +1227,19 @@ WITH target_pool AS (
     FROM pools
     WHERE invite_code = $1
 ),
-request_upsert AS (
+existing_request AS (
+    SELECT r.*
+    FROM pool_join_requests r
+    JOIN target_pool p ON p.id = r.pool_id
+    WHERE r.user_id = $2
+),
+existing_participant AS (
+    SELECT 1
+    FROM pool_participants pp
+    JOIN target_pool p ON p.id = pp.pool_id
+    WHERE pp.user_id = $2
+),
+inserted_request AS (
     INSERT INTO pool_join_requests (
         pool_id,
         user_id,
@@ -1206,7 +1250,7 @@ request_upsert AS (
     )
     SELECT
         target_pool.id,
-        $2,
+        $2::uuid,
         CASE
             WHEN EXISTS (
                 SELECT 1
@@ -1215,13 +1259,13 @@ request_upsert AS (
             ) THEN 'approved'
             ELSE 'pending'
         END,
-        $3,
+        $3::timestamptz,
         CASE
             WHEN EXISTS (
                 SELECT 1
                 FROM pool_participants pp
                 WHERE pp.pool_id = target_pool.id AND pp.user_id = $2
-            ) THEN $3
+            ) THEN $3::timestamptz
             ELSE NULL
         END,
         CASE
@@ -1229,42 +1273,58 @@ request_upsert AS (
                 SELECT 1
                 FROM pool_participants pp
                 WHERE pp.pool_id = target_pool.id AND pp.user_id = $2
-            ) THEN $2
+            ) THEN $2::uuid
             ELSE NULL
         END
     FROM target_pool
-    ON CONFLICT (pool_id, user_id) DO UPDATE SET
+    WHERE NOT EXISTS (SELECT 1 FROM existing_request)
+    RETURNING
+        id,
+        pool_id,
+        user_id,
+        status,
+        requested_at,
+        reviewed_at,
+        reviewed_by
+),
+updated_request AS (
+    UPDATE pool_join_requests r
+    SET
         status = CASE
-            WHEN pool_join_requests.status = 'approved' OR EXISTS (
-                SELECT 1
-                FROM pool_participants pp
-                WHERE pp.pool_id = pool_join_requests.pool_id AND pp.user_id = pool_join_requests.user_id
-            ) THEN 'approved'
+            WHEN r.status = 'approved' OR EXISTS (SELECT 1 FROM existing_participant) THEN 'approved'
             ELSE 'pending'
         END,
         requested_at = CASE
-            WHEN pool_join_requests.status = 'approved' THEN pool_join_requests.requested_at
-            ELSE EXCLUDED.requested_at
+            WHEN r.status = 'approved' THEN r.requested_at
+            ELSE $3::timestamptz
         END,
         reviewed_at = CASE
-            WHEN pool_join_requests.status = 'approved' THEN pool_join_requests.reviewed_at
-            WHEN EXISTS (
-                SELECT 1
-                FROM pool_participants pp
-                WHERE pp.pool_id = pool_join_requests.pool_id AND pp.user_id = pool_join_requests.user_id
-            ) THEN EXCLUDED.reviewed_at
+            WHEN r.status = 'approved' THEN r.reviewed_at
+            WHEN EXISTS (SELECT 1 FROM existing_participant) THEN $3::timestamptz
             ELSE NULL
         END,
         reviewed_by = CASE
-            WHEN pool_join_requests.status = 'approved' THEN pool_join_requests.reviewed_by
-            WHEN EXISTS (
-                SELECT 1
-                FROM pool_participants pp
-                WHERE pp.pool_id = pool_join_requests.pool_id AND pp.user_id = pool_join_requests.user_id
-            ) THEN EXCLUDED.reviewed_by
+            WHEN r.status = 'approved' THEN r.reviewed_by
+            WHEN EXISTS (SELECT 1 FROM existing_participant) THEN $2::uuid
             ELSE NULL
         END
-    RETURNING *
+    FROM target_pool
+    WHERE r.pool_id = target_pool.id
+      AND r.user_id = $2
+      AND EXISTS (SELECT 1 FROM existing_request)
+    RETURNING
+        r.id,
+        r.pool_id,
+        r.user_id,
+        r.status,
+        r.requested_at,
+        r.reviewed_at,
+        r.reviewed_by
+),
+request_upsert AS (
+    SELECT * FROM inserted_request
+    UNION ALL
+    SELECT * FROM updated_request
 )
 SELECT
     r.id,
@@ -1326,7 +1386,6 @@ reviewed AS (
               WHERE p.pool_id = pool_join_requests.pool_id
                 AND p.user_id = pool_join_requests.user_id
                 AND p.status = $8
-                AND p.amount_cents >= (SELECT entry_fee_cents FROM target_pool)
           )
       )
     RETURNING *
@@ -1435,8 +1494,8 @@ RETURNING id::text
 const updateRankingTiePolicyQuery = `
 UPDATE pools
 SET
-    ranking_tie_policy = $2,
-    updated_at = $3
+    ranking_tie_policy = $2::text,
+    updated_at = $3::timestamptz
 WHERE id = $1::uuid
 RETURNING id::text
 `
@@ -1444,8 +1503,8 @@ RETURNING id::text
 const updatePrizePoolPercentageQuery = `
 UPDATE pools
 SET
-    prize_pool_percentage = $2,
-    updated_at = $3
+    prize_pool_percentage = $2::numeric,
+    updated_at = $3::timestamptz
 WHERE id = $1::uuid
 RETURNING id::text
 `
@@ -1464,12 +1523,13 @@ WHERE pool_id = $1::uuid
 ORDER BY priority ASC, code ASC
 `
 
-const replaceRankingTiebreakersQuery = `
-WITH deleted AS (
-    DELETE FROM pool_ranking_tiebreakers
-    WHERE pool_id = $1::uuid
-),
-inserted AS (
+const deleteRankingTiebreakersQuery = `
+DELETE FROM pool_ranking_tiebreakers
+WHERE pool_id = $1::uuid
+`
+
+const insertRankingTiebreakersQuery = `
+WITH inserted AS (
     INSERT INTO pool_ranking_tiebreakers (
         pool_id,
         code,
@@ -1477,7 +1537,7 @@ inserted AS (
         enabled,
         updated_at
     )
-    SELECT $1::uuid, tiebreaker.code, tiebreaker.priority, tiebreaker.enabled, $5
+    SELECT $1::uuid, tiebreaker.code, tiebreaker.priority, tiebreaker.enabled, $5::timestamptz
     FROM unnest($2::text[], $3::integer[], $4::boolean[]) AS tiebreaker(code, priority, enabled)
     RETURNING id::text, pool_id::text, code, priority, enabled, created_at, updated_at
 )
@@ -1716,12 +1776,13 @@ WHERE pool_id = $1 AND prize_type = 'ranking'
 ORDER BY position ASC, created_at ASC
 `
 
-const replacePrizeRulesQuery = `
-WITH removed AS (
-    DELETE FROM prize_rules
-    WHERE pool_id = $1 AND prize_type = 'ranking'
-),
-inserted AS (
+const deletePrizeRulesQuery = `
+DELETE FROM prize_rules
+WHERE pool_id = $1::uuid AND prize_type = 'ranking'
+`
+
+const insertPrizeRulesQuery = `
+WITH inserted AS (
     INSERT INTO prize_rules (
         pool_id,
         prize_type,
@@ -1732,12 +1793,12 @@ inserted AS (
         description
     )
     SELECT
-        $1,
+        $1::uuid,
         'ranking',
         rule.position,
         rule.percentage::numeric,
         NULL,
-        $2,
+        $2::text,
         rule.description
     FROM unnest($3::integer[], $4::double precision[], $5::text[]) AS rule(position, percentage, description)
     RETURNING
@@ -1781,12 +1842,12 @@ WITH target_user AS (
     WHERE EXISTS (
         SELECT 1
         FROM pool_participants
-        WHERE pool_id = $1 AND user_id = $2
+        WHERE pool_id = $1::uuid AND user_id = $2::uuid
     )
     OR EXISTS (
         SELECT 1
         FROM pool_join_requests
-        WHERE pool_id = $1 AND user_id = $2 AND status = 'pending'
+        WHERE pool_id = $1::uuid AND user_id = $2::uuid AND status = 'pending'
     )
 ),
 upserted_payment AS (
@@ -1806,15 +1867,15 @@ upserted_payment AS (
     SELECT
         pool_id,
         user_id,
-        $3,
-        $4,
-        $5,
-        $6,
-        $7,
-        $8,
+        $3::bigint,
+        $4::text,
+        $5::text,
+        $6::text,
+        $7::text,
+        $8::uuid,
         $9,
-        $10,
-        $11
+        $10::timestamptz,
+        $11::timestamptz
     FROM target_user
     ON CONFLICT (pool_id, user_id) DO UPDATE SET
         amount_cents = EXCLUDED.amount_cents,
@@ -1831,7 +1892,61 @@ updated_participant AS (
     UPDATE pool_participants pp
     SET payment_status = up.status
     FROM upserted_payment up
-    WHERE pp.pool_id = up.pool_id AND pp.user_id = up.user_id
+    WHERE pp.pool_id = up.pool_id
+      AND pp.user_id = up.user_id
+      AND up.status = 'confirmed'
+),
+existing_pending_join_request AS (
+    SELECT r.id
+    FROM pool_join_requests r
+    JOIN upserted_payment up ON up.pool_id = r.pool_id AND up.user_id = r.user_id
+    JOIN pool_participants pp ON pp.pool_id = up.pool_id AND pp.user_id = up.user_id
+    WHERE up.status <> 'confirmed'
+      AND pp.role = 'participant'
+),
+inserted_pending_join_request AS (
+    INSERT INTO pool_join_requests (
+        pool_id,
+        user_id,
+        status,
+        requested_at,
+        reviewed_at,
+        reviewed_by
+    )
+    SELECT
+        upserted_payment.pool_id,
+        upserted_payment.user_id,
+        'pending',
+        $11::timestamptz,
+        NULL::timestamptz,
+        NULL::uuid
+    FROM upserted_payment
+    JOIN pool_participants pp ON pp.pool_id = upserted_payment.pool_id AND pp.user_id = upserted_payment.user_id
+    WHERE upserted_payment.status <> 'confirmed'
+      AND pp.role = 'participant'
+      AND NOT EXISTS (SELECT 1 FROM existing_pending_join_request)
+),
+updated_pending_join_request AS (
+    UPDATE pool_join_requests r
+    SET
+        status = 'pending',
+        requested_at = $11::timestamptz,
+        reviewed_at = NULL,
+        reviewed_by = NULL
+    FROM upserted_payment up
+    JOIN pool_participants pp ON pp.pool_id = up.pool_id AND pp.user_id = up.user_id
+    WHERE r.pool_id = up.pool_id
+      AND r.user_id = up.user_id
+      AND up.status <> 'confirmed'
+      AND pp.role = 'participant'
+),
+removed_participant AS (
+    DELETE FROM pool_participants pp
+    USING upserted_payment up
+    WHERE pp.pool_id = up.pool_id
+      AND pp.user_id = up.user_id
+      AND up.status <> 'confirmed'
+      AND pp.role = 'participant'
 )
 SELECT
     id::text,

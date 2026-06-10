@@ -2,6 +2,7 @@ package httpadapter
 
 import (
 	"errors"
+	"log"
 	"net/http"
 
 	"pollavar-back/internal/core/domain"
@@ -181,6 +182,7 @@ func (a *API) joinPool(w http.ResponseWriter, req *http.Request) {
 		UserID:     user.ID,
 	})
 	if err != nil {
+		log.Printf("join pool failed user_id=%s invite_code=%s error=%v", user.ID, payload.InviteCode, err)
 		writePoolError(w, err)
 		return
 	}
@@ -298,16 +300,16 @@ func (a *API) upsertPayment(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	if payload.AmountCents == nil {
-		writeError(w, http.StatusBadRequest, "invalid_input")
-		return
+	amountCents := int64(0)
+	if payload.AmountCents != nil {
+		amountCents = *payload.AmountCents
 	}
 
 	payment, err := a.pools.UpsertPoolPayment(req.Context(), ports.UpsertPoolPaymentInput{
 		PoolID:       req.PathValue("id"),
 		ActorUserID:  user.ID,
 		TargetUserID: req.PathValue("user_id"),
-		AmountCents:  *payload.AmountCents,
+		AmountCents:  amountCents,
 		Currency:     payload.Currency,
 		Method:       payload.PaymentMethod,
 		Reference:    payload.Reference,
@@ -478,6 +480,7 @@ func (a *API) updatePrizeRules(w http.ResponseWriter, req *http.Request) {
 		Rules:               inputRules,
 	})
 	if err != nil {
+		log.Printf("update prize rules failed pool_id=%s user_id=%s error=%v", req.PathValue("id"), user.ID, err)
 		writePoolError(w, err)
 		return
 	}
@@ -566,6 +569,7 @@ func (a *API) updateRankingTiebreakers(w http.ResponseWriter, req *http.Request)
 		Tiebreakers: mapRankingTiebreakerInputs(payload.Tiebreakers),
 	})
 	if err != nil {
+		log.Printf("update ranking tiebreakers failed pool_id=%s user_id=%s error=%v", req.PathValue("id"), user.ID, err)
 		writePoolError(w, err)
 		return
 	}
@@ -732,6 +736,7 @@ func writePoolError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrPredictionSettingsLocked):
 		writeError(w, http.StatusConflict, "prediction_settings_locked")
 	default:
+		log.Printf("pool request failed with internal error: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal_error")
 	}
 }

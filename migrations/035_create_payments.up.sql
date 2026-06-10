@@ -2,7 +2,7 @@ CREATE TABLE payments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     pool_id UUID NOT NULL REFERENCES pools(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    amount_cents BIGINT NOT NULL CHECK (amount_cents >= 0),
+    amount_cents BIGINT NOT NULL DEFAULT 0 CHECK (amount_cents >= 0),
     currency TEXT NOT NULL DEFAULT 'COP',
     payment_method TEXT NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash', 'bank_transfer', 'deposit')),
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'rejected')),

@@ -697,7 +697,29 @@ func (r *PoolRepository) UpsertPayment(ctx context.Context, payment domain.Payme
 	payment.UserID = userID
 
 	if participantIndex >= 0 {
-		pool.Participants[participantIndex].PaymentStatus = payment.Status
+		if payment.Status == domain.PaymentStatusConfirmed {
+			pool.Participants[participantIndex].PaymentStatus = payment.Status
+		} else if pool.Participants[participantIndex].Role == domain.PoolParticipantRoleParticipant {
+			pool.Participants = append(pool.Participants[:participantIndex], pool.Participants[participantIndex+1:]...)
+			requestKey := poolJoinRequestKey(pool.ID, userID)
+			request := r.joinRequests[requestKey]
+			if request.ID == "" {
+				requestID, err := newID()
+				if err != nil {
+					return domain.Payment{}, err
+				}
+				request.ID = requestID
+				request.PoolID = pool.ID
+				request.UserID = userID
+			}
+			request.Status = domain.PoolJoinRequestStatusPending
+			request.RequestedAt = payment.UpdatedAt
+			request.ReviewedAt = nil
+			request.ReviewedByID = ""
+			r.joinRequests[requestKey] = request
+		} else {
+			pool.Participants[participantIndex].PaymentStatus = payment.Status
+		}
 		r.pools[pool.ID] = clonePool(pool)
 	}
 	r.payments[key] = clonePayment(payment)
@@ -741,7 +763,7 @@ func (r *PoolRepository) reviewJoinRequest(ctx context.Context, poolID string, r
 
 	if status == domain.PoolJoinRequestStatusApproved && pool.EntryFeeCents > 0 {
 		payment, ok := r.payments[paymentKey(pool.ID, request.UserID)]
-		if !ok || payment.Status != domain.PaymentStatusConfirmed || payment.AmountCents < pool.EntryFeeCents {
+		if !ok || payment.Status != domain.PaymentStatusConfirmed {
 			return domain.PoolJoinRequest{}, domain.ErrPaymentRequired
 		}
 	}

@@ -2,6 +2,7 @@ package httpadapter
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -303,6 +304,15 @@ func (a *API) replaceOfficialStandings(w http.ResponseWriter, req *http.Request)
 		Standings: standings,
 	})
 	if err != nil {
+		log.Printf(
+			"replace official standings failed pool_id=%s user_id=%s stage_id=%s group_id=%s standings=%d error=%v",
+			req.PathValue("id"),
+			user.ID,
+			payload.StageID,
+			payload.GroupID,
+			len(payload.Standings),
+			err,
+		)
 		writePredictionError(w, err)
 		return
 	}

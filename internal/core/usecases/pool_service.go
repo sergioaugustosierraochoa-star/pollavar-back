@@ -346,7 +346,7 @@ func (s PoolService) ApprovePoolJoinRequest(ctx context.Context, input ports.Rev
 		if err != nil {
 			return domain.PoolJoinRequest{}, err
 		}
-		if !hasConfirmedFullPayment(payments, request.UserID, pool.EntryFeeCents) {
+		if !hasConfirmedPayment(payments, request.UserID) {
 			return domain.PoolJoinRequest{}, domain.ErrPaymentRequired
 		}
 	}
@@ -543,7 +543,7 @@ func (s PoolService) UpsertPoolPayment(ctx context.Context, input ports.UpsertPo
 	if poolID == "" || actorUserID == "" || targetUserID == "" {
 		return domain.Payment{}, domain.ErrUnauthorized
 	}
-	if input.AmountCents < 0 || !isKnownPaymentMethod(method) || !isKnownPaymentStatus(status) {
+	if !isKnownPaymentMethod(method) || !isKnownPaymentStatus(status) {
 		return domain.Payment{}, domain.ErrInvalidInput
 	}
 
@@ -561,11 +561,15 @@ func (s PoolService) UpsertPoolPayment(ctx context.Context, input ports.UpsertPo
 		}
 	}
 
+	amountCents := int64(0)
+	if status == domain.PaymentStatusConfirmed {
+		amountCents = pool.EntryFeeCents
+	}
 	now := s.now().UTC()
 	payment := domain.Payment{
 		PoolID:      pool.ID,
 		UserID:      targetUserID,
-		AmountCents: input.AmountCents,
+		AmountCents: amountCents,
 		Currency:    normalizePaymentCurrency(input.Currency, pool.Currency),
 		Method:      method,
 		Status:      status,
@@ -659,9 +663,9 @@ func hasPendingJoinRequestForUser(requests []domain.PoolJoinRequest, userID stri
 	return false
 }
 
-func hasConfirmedFullPayment(payments []domain.Payment, userID string, entryFeeCents int64) bool {
+func hasConfirmedPayment(payments []domain.Payment, userID string) bool {
 	for _, payment := range payments {
-		if payment.UserID == userID && payment.Status == domain.PaymentStatusConfirmed && payment.AmountCents >= entryFeeCents {
+		if payment.UserID == userID && payment.Status == domain.PaymentStatusConfirmed {
 			return true
 		}
 	}

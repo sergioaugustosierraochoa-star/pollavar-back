@@ -2634,7 +2634,7 @@ SELECT
     os.updated_at
 FROM official_standings os
 JOIN teams tm ON tm.id = os.team_id
-WHERE os.pool_id = $1
+WHERE os.pool_id = $1::uuid
   AND ($2::uuid IS NULL OR os.stage_id = $2::uuid)
   AND ($3::uuid IS NULL OR os.group_id IS NOT DISTINCT FROM $3::uuid)
 ORDER BY os.stage_id, os.group_id NULLS FIRST, os.position
@@ -2646,8 +2646,8 @@ FOR UPDATE
 
 const deleteOfficialStandingsQuery = `
 DELETE FROM official_standings
-WHERE pool_id = $1
-  AND stage_id = $2
+WHERE pool_id = $1::uuid
+  AND stage_id = $2::uuid
   AND group_id IS NOT DISTINCT FROM $3::uuid
 `
 
@@ -2662,7 +2662,7 @@ INSERT INTO official_standings (
     reason,
     updated_by
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8
+    $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::uuid
 )
 `
 
@@ -2674,16 +2674,16 @@ INSERT INTO audit_logs (
     action,
     metadata
 ) VALUES (
-    $1,
+    $1::uuid,
     'official_standing',
-    $2,
+    $2::uuid,
     'official_standing_replaced',
     jsonb_build_object(
-        'pool_id', $2,
-        'stage_id', $3,
+        'pool_id', $2::text,
+        'stage_id', $3::text,
         'group_id', COALESCE($4::text, ''),
-        'tournament_id', $5,
-        'reason', $6,
+        'tournament_id', $5::text,
+        'reason', $6::text,
         'previous', $7::jsonb,
         'current', $8::jsonb
     )

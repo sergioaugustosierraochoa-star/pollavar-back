@@ -1755,6 +1755,7 @@ func TestPoolServiceUpsertPoolPayment(t *testing.T) {
 			}
 			return domain.Pool{
 				ID:              id,
+				EntryFeeCents:   5000000,
 				Currency:        "COP",
 				CurrentUserRole: domain.PoolParticipantRoleAdmin,
 				Participants: []domain.PoolParticipant{
@@ -1878,12 +1879,6 @@ func TestPoolServiceUpsertPoolPaymentErrors(t *testing.T) {
 			wantErr: domain.ErrUnauthorized,
 		},
 		{
-			name:    "negative amount",
-			service: NewPoolService(poolRepositoryStub{}, tournamentRepositoryStub{}),
-			input:   ports.UpsertPoolPaymentInput{PoolID: "pool-id", ActorUserID: "admin-id", TargetUserID: "participant-id", AmountCents: -1},
-			wantErr: domain.ErrInvalidInput,
-		},
-		{
 			name:    "unknown method",
 			service: NewPoolService(poolRepositoryStub{}, tournamentRepositoryStub{}),
 			input:   ports.UpsertPoolPaymentInput{PoolID: "pool-id", ActorUserID: "admin-id", TargetUserID: "participant-id", Method: "crypto"},
@@ -2000,54 +1995,7 @@ func TestPoolServiceUpsertPoolPaymentAllowsPendingJoinRequest(t *testing.T) {
 	}
 }
 
-func TestPoolServiceApprovePoolJoinRequestRequiresConfirmedFullPayment(t *testing.T) {
-	service := NewPoolService(poolRepositoryStub{
-		get: func(context.Context, string, string) (domain.Pool, error) {
-			return domain.Pool{
-				ID:              "pool-id",
-				EntryFeeCents:   1000000,
-				CurrentUserRole: domain.PoolParticipantRoleAdmin,
-				Participants:    []domain.PoolParticipant{{UserID: "admin-id", Role: domain.PoolParticipantRoleAdmin}},
-			}, nil
-		},
-		listJoinRequests: func(context.Context, string) ([]domain.PoolJoinRequest, error) {
-			return []domain.PoolJoinRequest{
-				{
-					ID:     "request-id",
-					PoolID: "pool-id",
-					UserID: "candidate-id",
-					Status: domain.PoolJoinRequestStatusPending,
-				},
-			}, nil
-		},
-		listPayments: func(context.Context, string) ([]domain.Payment, error) {
-			return []domain.Payment{
-				{
-					PoolID:      "pool-id",
-					UserID:      "candidate-id",
-					AmountCents: 999999,
-					Status:      domain.PaymentStatusConfirmed,
-				},
-			}, nil
-		},
-		approveJoinRequest: func(context.Context, string, string, string, time.Time) (domain.PoolJoinRequest, error) {
-			t.Fatal("ApproveJoinRequest should not be called without full confirmed payment")
-			return domain.PoolJoinRequest{}, nil
-		},
-	}, tournamentRepositoryStub{})
-
-	_, err := service.ApprovePoolJoinRequest(context.Background(), ports.ReviewPoolJoinRequestInput{
-		PoolID:    "pool-id",
-		RequestID: "request-id",
-		ActorID:   "admin-id",
-	})
-	if !errors.Is(err, domain.ErrPaymentRequired) {
-		t.Fatalf("ApprovePoolJoinRequest error = %v, want %v", err, domain.ErrPaymentRequired)
-	}
-}
-
-func TestPoolServiceApprovePoolJoinRequestWithConfirmedFullPayment(t *testing.T) {
-	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+func TestPoolServiceApprovePoolJoinRequestRequiresConfirmedPayment(t *testing.T) {
 	service := NewPoolService(poolRepositoryStub{
 		get: func(context.Context, string, string) (domain.Pool, error) {
 			return domain.Pool{
@@ -2073,6 +2021,53 @@ func TestPoolServiceApprovePoolJoinRequestWithConfirmedFullPayment(t *testing.T)
 					PoolID:      "pool-id",
 					UserID:      "candidate-id",
 					AmountCents: 1000000,
+					Status:      domain.PaymentStatusPending,
+				},
+			}, nil
+		},
+		approveJoinRequest: func(context.Context, string, string, string, time.Time) (domain.PoolJoinRequest, error) {
+			t.Fatal("ApproveJoinRequest should not be called without confirmed payment")
+			return domain.PoolJoinRequest{}, nil
+		},
+	}, tournamentRepositoryStub{})
+
+	_, err := service.ApprovePoolJoinRequest(context.Background(), ports.ReviewPoolJoinRequestInput{
+		PoolID:    "pool-id",
+		RequestID: "request-id",
+		ActorID:   "admin-id",
+	})
+	if !errors.Is(err, domain.ErrPaymentRequired) {
+		t.Fatalf("ApprovePoolJoinRequest error = %v, want %v", err, domain.ErrPaymentRequired)
+	}
+}
+
+func TestPoolServiceApprovePoolJoinRequestWithConfirmedPayment(t *testing.T) {
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	service := NewPoolService(poolRepositoryStub{
+		get: func(context.Context, string, string) (domain.Pool, error) {
+			return domain.Pool{
+				ID:              "pool-id",
+				EntryFeeCents:   1000000,
+				CurrentUserRole: domain.PoolParticipantRoleAdmin,
+				Participants:    []domain.PoolParticipant{{UserID: "admin-id", Role: domain.PoolParticipantRoleAdmin}},
+			}, nil
+		},
+		listJoinRequests: func(context.Context, string) ([]domain.PoolJoinRequest, error) {
+			return []domain.PoolJoinRequest{
+				{
+					ID:     "request-id",
+					PoolID: "pool-id",
+					UserID: "candidate-id",
+					Status: domain.PoolJoinRequestStatusPending,
+				},
+			}, nil
+		},
+		listPayments: func(context.Context, string) ([]domain.Payment, error) {
+			return []domain.Payment{
+				{
+					PoolID:      "pool-id",
+					UserID:      "candidate-id",
+					AmountCents: 0,
 					Status:      domain.PaymentStatusConfirmed,
 				},
 			}, nil

@@ -2291,7 +2291,6 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/payments", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/payments.csv", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/user-id", "{", headers, http.StatusBadRequest)
-	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/user-id", `{"status":"confirmed"}`, headers, http.StatusBadRequest)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/payments/missing-user", `{"amount_cents":5000000}`, headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodGet, "/api/v1/pools/pool-id/prize-rules", "", headers, http.StatusNotFound)
 	assertStatus(t, handler, http.MethodPut, "/api/v1/pools/pool-id/prize-rules", "{", headers, http.StatusBadRequest)

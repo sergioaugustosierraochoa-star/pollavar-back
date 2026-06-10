@@ -349,6 +349,69 @@ func TestPoolRepositoryPayments(t *testing.T) {
 	if updated.ID != paymentsAgain[0].ID || !updated.CreatedAt.Equal(now) || updated.Status != domain.PaymentStatusRejected {
 		t.Fatalf("UpsertPayment update should preserve identity and created_at, got %#v", updated)
 	}
+
+	foundPool, err = repository.GetByIDForUser(context.Background(), pool.ID, "owner-id")
+	if err != nil {
+		t.Fatalf("GetByIDForUser after payment removal returned error: %v", err)
+	}
+	for _, participant := range foundPool.Participants {
+		if participant.UserID == "participant-id" {
+			t.Fatalf("UpsertPayment should remove inactive participant when payment is not confirmed, got %#v", foundPool.Participants)
+		}
+	}
+
+	joinRequests, err := repository.ListJoinRequests(context.Background(), pool.ID)
+	if err != nil {
+		t.Fatalf("ListJoinRequests after payment removal returned error: %v", err)
+	}
+	foundPendingRequest := false
+	for _, request := range joinRequests {
+		if request.UserID == "participant-id" && request.Status == domain.PoolJoinRequestStatusPending {
+			foundPendingRequest = true
+			break
+		}
+	}
+	if !foundPendingRequest {
+		t.Fatalf("UpsertPayment should reopen a pending join request, got %#v", joinRequests)
+	}
+}
+
+func TestPoolRepositoryUpsertPaymentDoesNotRemoveAdminAccess(t *testing.T) {
+	repository := NewPoolRepository()
+	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	pool, err := repository.Create(context.Background(), domain.Pool{InviteCode: "invite", Currency: "COP"}, domain.PoolParticipant{UserID: "owner-id", Role: domain.PoolParticipantRoleAdmin})
+	if err != nil {
+		t.Fatalf("Create returned error: %v", err)
+	}
+
+	if _, err := repository.UpsertPayment(context.Background(), domain.Payment{
+		PoolID:      pool.ID,
+		UserID:      "owner-id",
+		AmountCents: 0,
+		Currency:    "COP",
+		Method:      domain.PaymentMethodCash,
+		Status:      domain.PaymentStatusPending,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}); err != nil {
+		t.Fatalf("UpsertPayment returned error: %v", err)
+	}
+
+	foundPool, err := repository.GetByIDForUser(context.Background(), pool.ID, "owner-id")
+	if err != nil {
+		t.Fatalf("GetByIDForUser after admin payment update returned error: %v", err)
+	}
+	if foundPool.CurrentUserRole != domain.PoolParticipantRoleAdmin || len(foundPool.Participants) != 1 {
+		t.Fatalf("admin should keep access after payment is marked pending, got %#v", foundPool)
+	}
+
+	joinRequests, err := repository.ListJoinRequests(context.Background(), pool.ID)
+	if err != nil {
+		t.Fatalf("ListJoinRequests returned error: %v", err)
+	}
+	if len(joinRequests) != 0 {
+		t.Fatalf("admin payment changes should not create join requests, got %#v", joinRequests)
+	}
 }
 
 func TestPoolRepositoryPaymentErrors(t *testing.T) {
