@@ -16,6 +16,7 @@ type PoolRepository struct {
 	pools                       map[string]domain.Pool
 	byInvite                    map[string]string
 	payments                    map[string]domain.Payment
+	joinRequests                map[string]domain.PoolJoinRequest
 	rankingTiebreakers          map[string]domain.RankingTiebreaker
 	rankingManualTiebreakers    map[string]domain.RankingManualTiebreaker
 	rankingManualAuditLogs      []domain.RankingManualTiebreakerAuditLog
@@ -27,6 +28,7 @@ func NewPoolRepository() *PoolRepository {
 		pools:                       make(map[string]domain.Pool),
 		byInvite:                    make(map[string]string),
 		payments:                    make(map[string]domain.Payment),
+		joinRequests:                make(map[string]domain.PoolJoinRequest),
 		rankingTiebreakers:          make(map[string]domain.RankingTiebreaker),
 		rankingManualTiebreakers:    make(map[string]domain.RankingManualTiebreaker),
 		rankingManualAuditLogs:      make([]domain.RankingManualTiebreakerAuditLog, 0),
@@ -127,9 +129,9 @@ func (r *PoolRepository) GetByIDForUser(ctx context.Context, id string, userID s
 	return clonedPool, nil
 }
 
-func (r *PoolRepository) JoinByInviteCode(ctx context.Context, inviteCode string, userID string, joinedAt time.Time) (domain.Pool, error) {
+func (r *PoolRepository) CreateJoinRequestByInviteCode(ctx context.Context, inviteCode string, userID string, requestedAt time.Time) (domain.PoolJoinRequest, error) {
 	if err := ctx.Err(); err != nil {
-		return domain.Pool{}, err
+		return domain.PoolJoinRequest{}, err
 	}
 
 	r.mu.Lock()
@@ -137,32 +139,76 @@ func (r *PoolRepository) JoinByInviteCode(ctx context.Context, inviteCode string
 
 	poolID, exists := r.byInvite[strings.ToUpper(strings.TrimSpace(inviteCode))]
 	if !exists {
-		return domain.Pool{}, domain.ErrPoolNotFound
+		return domain.PoolJoinRequest{}, domain.ErrPoolNotFound
 	}
 
 	pool := r.pools[poolID]
-	if _, ok := findPoolParticipant(pool, userID); !ok {
-		participantID, err := newID()
-		if err != nil {
-			return domain.Pool{}, err
-		}
-		pool.Participants = append(pool.Participants, domain.PoolParticipant{
-			ID:            participantID,
-			PoolID:        pool.ID,
-			UserID:        userID,
-			Role:          domain.PoolParticipantRoleParticipant,
-			PaymentStatus: domain.PaymentStatusPending,
-			PrizeEligible: true,
-			JoinedAt:      joinedAt,
-		})
-		r.pools[pool.ID] = clonePool(pool)
+	status := domain.PoolJoinRequestStatusPending
+	var reviewedAt *time.Time
+	reviewedBy := ""
+	if _, ok := findPoolParticipant(pool, userID); ok {
+		status = domain.PoolJoinRequestStatusApproved
+		reviewedAt = &requestedAt
+		reviewedBy = userID
 	}
 
-	participant, _ := findPoolParticipant(pool, userID)
-	clonedPool := clonePool(pool)
-	clonedPool.CurrentUserRole = participant.Role
-	clonedPool.CurrentUserID = userID
-	return clonedPool, nil
+	key := poolJoinRequestKey(poolID, userID)
+	request, exists := r.joinRequests[key]
+	if !exists {
+		requestID, err := newID()
+		if err != nil {
+			return domain.PoolJoinRequest{}, err
+		}
+		request = domain.PoolJoinRequest{
+			ID:          requestID,
+			PoolID:      poolID,
+			UserID:      userID,
+			UserName:    userID,
+			Username:    userID,
+			RequestedAt: requestedAt,
+		}
+	}
+	request.Status = status
+	request.RequestedAt = requestedAt
+	request.ReviewedAt = reviewedAt
+	request.ReviewedByID = reviewedBy
+	r.joinRequests[key] = request
+	return request, nil
+}
+
+func (r *PoolRepository) ListJoinRequests(ctx context.Context, poolID string) ([]domain.PoolJoinRequest, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	if _, exists := r.pools[strings.TrimSpace(poolID)]; !exists {
+		return nil, domain.ErrPoolNotFound
+	}
+
+	requests := make([]domain.PoolJoinRequest, 0)
+	for _, request := range r.joinRequests {
+		if request.PoolID == strings.TrimSpace(poolID) {
+			requests = append(requests, request)
+		}
+	}
+	sort.Slice(requests, func(i int, j int) bool {
+		if requests[i].Status != requests[j].Status {
+			return requests[i].Status == domain.PoolJoinRequestStatusPending
+		}
+		return requests[i].RequestedAt.After(requests[j].RequestedAt)
+	})
+	return requests, nil
+}
+
+func (r *PoolRepository) ApproveJoinRequest(ctx context.Context, poolID string, requestID string, actorID string, reviewedAt time.Time) (domain.PoolJoinRequest, error) {
+	return r.reviewJoinRequest(ctx, poolID, requestID, actorID, reviewedAt, domain.PoolJoinRequestStatusApproved)
+}
+
+func (r *PoolRepository) RejectJoinRequest(ctx context.Context, poolID string, requestID string, actorID string, reviewedAt time.Time) (domain.PoolJoinRequest, error) {
+	return r.reviewJoinRequest(ctx, poolID, requestID, actorID, reviewedAt, domain.PoolJoinRequestStatusRejected)
 }
 
 func (r *PoolRepository) ListScoringRules(ctx context.Context, poolID string) ([]domain.ScoringRule, error) {
@@ -624,7 +670,16 @@ func (r *PoolRepository) UpsertPayment(ctx context.Context, payment domain.Payme
 		}
 	}
 	if participantIndex < 0 {
-		return domain.Payment{}, domain.ErrUserNotFound
+		hasPendingJoinRequest := false
+		for _, request := range r.joinRequests {
+			if request.PoolID == poolID && request.UserID == userID && request.Status == domain.PoolJoinRequestStatusPending {
+				hasPendingJoinRequest = true
+				break
+			}
+		}
+		if !hasPendingJoinRequest {
+			return domain.Payment{}, domain.ErrUserNotFound
+		}
 	}
 
 	key := paymentKey(poolID, userID)
@@ -641,8 +696,10 @@ func (r *PoolRepository) UpsertPayment(ctx context.Context, payment domain.Payme
 	payment.PoolID = poolID
 	payment.UserID = userID
 
-	pool.Participants[participantIndex].PaymentStatus = payment.Status
-	r.pools[pool.ID] = clonePool(pool)
+	if participantIndex >= 0 {
+		pool.Participants[participantIndex].PaymentStatus = payment.Status
+		r.pools[pool.ID] = clonePool(pool)
+	}
 	r.payments[key] = clonePayment(payment)
 
 	return clonePayment(payment), nil
@@ -650,6 +707,70 @@ func (r *PoolRepository) UpsertPayment(ctx context.Context, payment domain.Payme
 
 func paymentKey(poolID string, userID string) string {
 	return strings.TrimSpace(poolID) + ":" + strings.TrimSpace(userID)
+}
+
+func poolJoinRequestKey(poolID string, userID string) string {
+	return strings.TrimSpace(poolID) + ":" + strings.TrimSpace(userID)
+}
+
+func (r *PoolRepository) reviewJoinRequest(ctx context.Context, poolID string, requestID string, actorID string, reviewedAt time.Time, status domain.PoolJoinRequestStatus) (domain.PoolJoinRequest, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.PoolJoinRequest{}, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	pool, exists := r.pools[strings.TrimSpace(poolID)]
+	if !exists {
+		return domain.PoolJoinRequest{}, domain.ErrPoolNotFound
+	}
+
+	key := ""
+	var request domain.PoolJoinRequest
+	for requestKey, candidate := range r.joinRequests {
+		if candidate.PoolID == strings.TrimSpace(poolID) && candidate.ID == strings.TrimSpace(requestID) {
+			key = requestKey
+			request = candidate
+			break
+		}
+	}
+	if key == "" || request.Status != domain.PoolJoinRequestStatusPending {
+		return domain.PoolJoinRequest{}, domain.ErrPoolNotFound
+	}
+
+	if status == domain.PoolJoinRequestStatusApproved && pool.EntryFeeCents > 0 {
+		payment, ok := r.payments[paymentKey(pool.ID, request.UserID)]
+		if !ok || payment.Status != domain.PaymentStatusConfirmed || payment.AmountCents < pool.EntryFeeCents {
+			return domain.PoolJoinRequest{}, domain.ErrPaymentRequired
+		}
+	}
+
+	request.Status = status
+	request.ReviewedAt = &reviewedAt
+	request.ReviewedByID = strings.TrimSpace(actorID)
+	r.joinRequests[key] = request
+
+	if status == domain.PoolJoinRequestStatusApproved {
+		if _, ok := findPoolParticipant(pool, request.UserID); !ok {
+			participantID, err := newID()
+			if err != nil {
+				return domain.PoolJoinRequest{}, err
+			}
+			pool.Participants = append(pool.Participants, domain.PoolParticipant{
+				ID:            participantID,
+				PoolID:        pool.ID,
+				UserID:        request.UserID,
+				Role:          domain.PoolParticipantRoleParticipant,
+				PaymentStatus: domain.PaymentStatusConfirmed,
+				PrizeEligible: true,
+				JoinedAt:      reviewedAt,
+			})
+			r.pools[pool.ID] = clonePool(pool)
+		}
+	}
+
+	return request, nil
 }
 
 func predictionSettingsOverrideKey(override domain.PredictionSettingsOverride) string {

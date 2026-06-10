@@ -33,6 +33,17 @@ type JoinPoolInput struct {
 	UserID     string
 }
 
+type JoinPoolResult struct {
+	Status  string
+	Request domain.PoolJoinRequest
+}
+
+type ReviewPoolJoinRequestInput struct {
+	PoolID    string
+	RequestID string
+	ActorID   string
+}
+
 type ScoringRuleInput struct {
 	Code    string
 	Points  int
@@ -114,7 +125,10 @@ type PoolUseCase interface {
 	CreatePool(ctx context.Context, input CreatePoolInput) (domain.Pool, error)
 	ListUserPools(ctx context.Context, userID string) ([]domain.Pool, error)
 	GetUserPool(ctx context.Context, id string, userID string) (domain.Pool, error)
-	JoinPool(ctx context.Context, input JoinPoolInput) (domain.Pool, error)
+	JoinPool(ctx context.Context, input JoinPoolInput) (JoinPoolResult, error)
+	ListPoolJoinRequests(ctx context.Context, poolID string, userID string) ([]domain.PoolJoinRequest, error)
+	ApprovePoolJoinRequest(ctx context.Context, input ReviewPoolJoinRequestInput) (domain.PoolJoinRequest, error)
+	RejectPoolJoinRequest(ctx context.Context, input ReviewPoolJoinRequestInput) (domain.PoolJoinRequest, error)
 	ListPoolScoringRules(ctx context.Context, poolID string, userID string) ([]domain.ScoringRule, error)
 	UpdatePoolScoringRules(ctx context.Context, input UpdateScoringRulesInput) ([]domain.ScoringRule, error)
 	UpdatePoolPredictionSettings(ctx context.Context, input UpdatePredictionSettingsInput) (domain.Pool, error)

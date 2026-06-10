@@ -278,8 +278,12 @@ func TestPoolRepositoryPayments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create returned error: %v", err)
 	}
-	if _, err := repository.JoinByInviteCode(context.Background(), "invite", "participant-id", now); err != nil {
-		t.Fatalf("JoinByInviteCode returned error: %v", err)
+	request, err := repository.CreateJoinRequestByInviteCode(context.Background(), "invite", "participant-id", now)
+	if err != nil {
+		t.Fatalf("CreateJoinRequestByInviteCode returned error: %v", err)
+	}
+	if _, err := repository.ApproveJoinRequest(context.Background(), pool.ID, request.ID, "owner-id", now); err != nil {
+		t.Fatalf("ApproveJoinRequest returned error: %v", err)
 	}
 
 	confirmedAt := now.Add(time.Minute)
@@ -440,51 +444,74 @@ func TestPoolRepositoryListAndGetErrors(t *testing.T) {
 	}
 }
 
-func TestPoolRepositoryJoinByInviteCode(t *testing.T) {
+func TestPoolRepositoryCreateJoinRequestByInviteCode(t *testing.T) {
 	repository := NewPoolRepository()
-	joinedAt := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	requestedAt := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
 	pool, err := repository.Create(context.Background(), domain.Pool{InviteCode: "invite"}, domain.PoolParticipant{UserID: "owner-id"})
 	if err != nil {
 		t.Fatalf("Create returned error: %v", err)
 	}
 
-	joinedPool, err := repository.JoinByInviteCode(context.Background(), " INVITE ", "user-id", joinedAt)
+	request, err := repository.CreateJoinRequestByInviteCode(context.Background(), " INVITE ", "user-id", requestedAt)
 	if err != nil {
-		t.Fatalf("JoinByInviteCode returned error: %v", err)
+		t.Fatalf("CreateJoinRequestByInviteCode returned error: %v", err)
 	}
-	if joinedPool.ID != pool.ID || len(joinedPool.Participants) != 2 {
-		t.Fatalf("JoinByInviteCode returned unexpected pool: %#v", joinedPool)
+	if request.ID == "" || request.PoolID != pool.ID || request.UserID != "user-id" || request.Status != domain.PoolJoinRequestStatusPending || !request.RequestedAt.Equal(requestedAt) {
+		t.Fatalf("CreateJoinRequestByInviteCode returned unexpected request: %#v", request)
 	}
-	if joinedPool.CurrentUserRole != domain.PoolParticipantRoleParticipant {
-		t.Fatalf("JoinByInviteCode returned unexpected current role: %#v", joinedPool)
-	}
-	participant := joinedPool.Participants[1]
-	if participant.ID == "" || participant.PoolID != pool.ID || participant.UserID != "user-id" || !participant.JoinedAt.Equal(joinedAt) {
-		t.Fatalf("JoinByInviteCode returned unexpected participant: %#v", participant)
-	}
-	if participant.Role != domain.PoolParticipantRoleParticipant || participant.PaymentStatus != domain.PaymentStatusPending || !participant.PrizeEligible {
-		t.Fatalf("JoinByInviteCode assigned unexpected defaults: %#v", participant)
+	if _, err := repository.GetByIDForUser(context.Background(), pool.ID, "user-id"); !errors.Is(err, domain.ErrPoolNotFound) {
+		t.Fatalf("pending request should not grant pool access, got %v", err)
 	}
 
-	joinedAgain, err := repository.JoinByInviteCode(context.Background(), "invite", "user-id", joinedAt.Add(time.Hour))
+	requests, err := repository.ListJoinRequests(context.Background(), pool.ID)
 	if err != nil {
-		t.Fatalf("JoinByInviteCode existing returned error: %v", err)
+		t.Fatalf("ListJoinRequests returned error: %v", err)
 	}
-	if len(joinedAgain.Participants) != 2 {
-		t.Fatalf("JoinByInviteCode should be idempotent, got participants %#v", joinedAgain.Participants)
+	if len(requests) != 1 || requests[0].Status != domain.PoolJoinRequestStatusPending {
+		t.Fatalf("ListJoinRequests returned unexpected requests: %#v", requests)
+	}
+
+	approved, err := repository.ApproveJoinRequest(context.Background(), pool.ID, request.ID, "owner-id", requestedAt.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("ApproveJoinRequest returned error: %v", err)
+	}
+	if approved.Status != domain.PoolJoinRequestStatusApproved || approved.ReviewedAt == nil || approved.ReviewedByID != "owner-id" {
+		t.Fatalf("ApproveJoinRequest returned unexpected request: %#v", approved)
+	}
+	joinedPool, err := repository.GetByIDForUser(context.Background(), pool.ID, "user-id")
+	if err != nil {
+		t.Fatalf("GetByIDForUser after approve returned error: %v", err)
+	}
+	if joinedPool.CurrentUserRole != domain.PoolParticipantRoleParticipant || len(joinedPool.Participants) != 2 {
+		t.Fatalf("approved request should grant participant access: %#v", joinedPool)
+	}
+	participant := joinedPool.Participants[1]
+	if participant.ID == "" || participant.PoolID != pool.ID || participant.UserID != "user-id" || !participant.JoinedAt.Equal(requestedAt.Add(time.Hour)) {
+		t.Fatalf("ApproveJoinRequest created unexpected participant: %#v", participant)
+	}
+	if participant.Role != domain.PoolParticipantRoleParticipant || participant.PaymentStatus != domain.PaymentStatusConfirmed || !participant.PrizeEligible {
+		t.Fatalf("ApproveJoinRequest assigned unexpected defaults: %#v", participant)
+	}
+
+	joinedAgain, err := repository.CreateJoinRequestByInviteCode(context.Background(), "invite", "user-id", requestedAt.Add(2*time.Hour))
+	if err != nil {
+		t.Fatalf("CreateJoinRequestByInviteCode existing returned error: %v", err)
+	}
+	if joinedAgain.Status != domain.PoolJoinRequestStatusApproved {
+		t.Fatalf("existing participant request status = %s, want approved", joinedAgain.Status)
 	}
 }
 
-func TestPoolRepositoryJoinByInviteCodeErrors(t *testing.T) {
+func TestPoolRepositoryCreateJoinRequestByInviteCodeErrors(t *testing.T) {
 	repository := NewPoolRepository()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if _, err := repository.JoinByInviteCode(ctx, "invite", "user-id", time.Now()); !errors.Is(err, context.Canceled) {
-		t.Fatalf("JoinByInviteCode context error = %v", err)
+	if _, err := repository.CreateJoinRequestByInviteCode(ctx, "invite", "user-id", time.Now()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("CreateJoinRequestByInviteCode context error = %v", err)
 	}
-	if _, err := repository.JoinByInviteCode(context.Background(), "missing", "user-id", time.Now()); !errors.Is(err, domain.ErrPoolNotFound) {
-		t.Fatalf("JoinByInviteCode missing error = %v", err)
+	if _, err := repository.CreateJoinRequestByInviteCode(context.Background(), "missing", "user-id", time.Now()); !errors.Is(err, domain.ErrPoolNotFound) {
+		t.Fatalf("CreateJoinRequestByInviteCode missing error = %v", err)
 	}
 
 	pool, err := repository.Create(context.Background(), domain.Pool{InviteCode: "invite"}, domain.PoolParticipant{UserID: "owner-id"})
@@ -498,7 +525,7 @@ func TestPoolRepositoryJoinByInviteCodeErrors(t *testing.T) {
 		randomReader = previousReader
 	})
 
-	if _, err := repository.JoinByInviteCode(context.Background(), "invite", "user-id", time.Now()); err == nil || err.Error() != "random failed" {
-		t.Fatalf("JoinByInviteCode random error = %v, want random failed", err)
+	if _, err := repository.CreateJoinRequestByInviteCode(context.Background(), "invite", "user-id", time.Now()); err == nil || err.Error() != "random failed" {
+		t.Fatalf("CreateJoinRequestByInviteCode random error = %v, want random failed", err)
 	}
 }

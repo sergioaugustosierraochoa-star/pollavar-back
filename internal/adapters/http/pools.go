@@ -176,7 +176,7 @@ func (a *API) joinPool(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	pool, err := a.pools.JoinPool(req.Context(), ports.JoinPoolInput{
+	result, err := a.pools.JoinPool(req.Context(), ports.JoinPoolInput{
 		InviteCode: payload.InviteCode,
 		UserID:     user.ID,
 	})
@@ -186,7 +186,62 @@ func (a *API) joinPool(w http.ResponseWriter, req *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"data": mapPool(pool),
+		"data": mapJoinPoolResult(result),
+	})
+}
+
+func (a *API) listPoolJoinRequests(w http.ResponseWriter, req *http.Request) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	requests, err := a.pools.ListPoolJoinRequests(req.Context(), req.PathValue("id"), user.ID)
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapPoolJoinRequests(requests),
+	})
+}
+
+func (a *API) approvePoolJoinRequest(w http.ResponseWriter, req *http.Request) {
+	a.reviewPoolJoinRequest(w, req, true)
+}
+
+func (a *API) rejectPoolJoinRequest(w http.ResponseWriter, req *http.Request) {
+	a.reviewPoolJoinRequest(w, req, false)
+}
+
+func (a *API) reviewPoolJoinRequest(w http.ResponseWriter, req *http.Request, approve bool) {
+	user, ok := a.authenticatedUser(w, req)
+	if !ok {
+		return
+	}
+
+	input := ports.ReviewPoolJoinRequestInput{
+		PoolID:    req.PathValue("id"),
+		RequestID: req.PathValue("request_id"),
+		ActorID:   user.ID,
+	}
+	var (
+		request domain.PoolJoinRequest
+		err     error
+	)
+	if approve {
+		request, err = a.pools.ApprovePoolJoinRequest(req.Context(), input)
+	} else {
+		request, err = a.pools.RejectPoolJoinRequest(req.Context(), input)
+	}
+	if err != nil {
+		writePoolError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": mapPoolJoinRequest(request),
 	})
 }
 
@@ -672,6 +727,8 @@ func writePoolError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "pool_not_found")
 	case errors.Is(err, domain.ErrUserNotFound):
 		writeError(w, http.StatusNotFound, "user_not_found")
+	case errors.Is(err, domain.ErrPaymentRequired):
+		writeError(w, http.StatusConflict, "payment_required")
 	case errors.Is(err, domain.ErrPredictionSettingsLocked):
 		writeError(w, http.StatusConflict, "prediction_settings_locked")
 	default:

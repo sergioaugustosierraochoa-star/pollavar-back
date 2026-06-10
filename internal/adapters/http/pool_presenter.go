@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"pollavar-back/internal/core/domain"
+	"pollavar-back/internal/core/ports"
 )
 
 type poolResponse struct {
@@ -65,6 +66,23 @@ type poolParticipantResponse struct {
 	PaymentStatus string    `json:"payment_status"`
 	PrizeEligible bool      `json:"prize_eligible"`
 	JoinedAt      time.Time `json:"joined_at"`
+}
+
+type joinPoolResponse struct {
+	Status  string                  `json:"status"`
+	Request poolJoinRequestResponse `json:"request"`
+}
+
+type poolJoinRequestResponse struct {
+	ID           string     `json:"id"`
+	PoolID       string     `json:"pool_id"`
+	UserID       string     `json:"user_id"`
+	UserName     string     `json:"user_name"`
+	Username     string     `json:"username"`
+	Status       string     `json:"status"`
+	RequestedAt  time.Time  `json:"requested_at"`
+	ReviewedAt   *time.Time `json:"reviewed_at"`
+	ReviewedByID string     `json:"reviewed_by_id"`
 }
 
 type scoringRuleResponse struct {
@@ -164,6 +182,35 @@ func mapPools(pools []domain.Pool) []poolResponse {
 	}
 
 	return responses
+}
+
+func mapJoinPoolResult(result ports.JoinPoolResult) joinPoolResponse {
+	return joinPoolResponse{
+		Status:  result.Status,
+		Request: mapPoolJoinRequest(result.Request),
+	}
+}
+
+func mapPoolJoinRequests(requests []domain.PoolJoinRequest) []poolJoinRequestResponse {
+	responses := make([]poolJoinRequestResponse, 0, len(requests))
+	for _, request := range requests {
+		responses = append(responses, mapPoolJoinRequest(request))
+	}
+	return responses
+}
+
+func mapPoolJoinRequest(request domain.PoolJoinRequest) poolJoinRequestResponse {
+	return poolJoinRequestResponse{
+		ID:           request.ID,
+		PoolID:       request.PoolID,
+		UserID:       request.UserID,
+		UserName:     request.UserName,
+		Username:     request.Username,
+		Status:       string(request.Status),
+		RequestedAt:  request.RequestedAt,
+		ReviewedAt:   request.ReviewedAt,
+		ReviewedByID: request.ReviewedByID,
+	}
 }
 
 func mapPool(pool domain.Pool) poolResponse {

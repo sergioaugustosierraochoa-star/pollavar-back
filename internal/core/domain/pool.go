@@ -149,6 +149,26 @@ type PoolParticipant struct {
 	JoinedAt      time.Time
 }
 
+type PoolJoinRequestStatus string
+
+const (
+	PoolJoinRequestStatusPending  PoolJoinRequestStatus = "pending"
+	PoolJoinRequestStatusApproved PoolJoinRequestStatus = "approved"
+	PoolJoinRequestStatusRejected PoolJoinRequestStatus = "rejected"
+)
+
+type PoolJoinRequest struct {
+	ID           string
+	PoolID       string
+	UserID       string
+	UserName     string
+	Username     string
+	Status       PoolJoinRequestStatus
+	RequestedAt  time.Time
+	ReviewedAt   *time.Time
+	ReviewedByID string
+}
+
 func (p Pool) IsPoolAdmin() bool {
 	return p.CurrentUserRole == PoolParticipantRoleAdmin
 }

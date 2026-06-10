@@ -297,14 +297,74 @@ func (s PoolService) GetUserPool(ctx context.Context, id string, userID string) 
 	return s.pools.GetByIDForUser(ctx, normalizedID, normalizedUserID)
 }
 
-func (s PoolService) JoinPool(ctx context.Context, input ports.JoinPoolInput) (domain.Pool, error) {
+func (s PoolService) JoinPool(ctx context.Context, input ports.JoinPoolInput) (ports.JoinPoolResult, error) {
 	userID := strings.TrimSpace(input.UserID)
 	inviteCode := normalizeInviteCode(input.InviteCode)
 	if userID == "" || inviteCode == "" {
-		return domain.Pool{}, domain.ErrInvalidInput
+		return ports.JoinPoolResult{}, domain.ErrInvalidInput
 	}
 
-	return s.pools.JoinByInviteCode(ctx, inviteCode, userID, s.now().UTC())
+	request, err := s.pools.CreateJoinRequestByInviteCode(ctx, inviteCode, userID, s.now().UTC())
+	if err != nil {
+		return ports.JoinPoolResult{}, err
+	}
+
+	return ports.JoinPoolResult{
+		Status:  string(request.Status),
+		Request: request,
+	}, nil
+}
+
+func (s PoolService) ListPoolJoinRequests(ctx context.Context, poolID string, userID string) ([]domain.PoolJoinRequest, error) {
+	pool, _, err := requirePoolAdmin(ctx, s.pools, poolID, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.pools.ListJoinRequests(ctx, pool.ID)
+}
+
+func (s PoolService) ApprovePoolJoinRequest(ctx context.Context, input ports.ReviewPoolJoinRequestInput) (domain.PoolJoinRequest, error) {
+	pool, _, err := requirePoolAdmin(ctx, s.pools, input.PoolID, input.ActorID)
+	if err != nil {
+		return domain.PoolJoinRequest{}, err
+	}
+	requestID := strings.TrimSpace(input.RequestID)
+	if requestID == "" {
+		return domain.PoolJoinRequest{}, domain.ErrInvalidInput
+	}
+	requests, err := s.pools.ListJoinRequests(ctx, pool.ID)
+	if err != nil {
+		return domain.PoolJoinRequest{}, err
+	}
+	request, ok := findPendingJoinRequest(requests, requestID)
+	if !ok {
+		return domain.PoolJoinRequest{}, domain.ErrPoolNotFound
+	}
+	if pool.EntryFeeCents > 0 {
+		payments, err := s.pools.ListPayments(ctx, pool.ID)
+		if err != nil {
+			return domain.PoolJoinRequest{}, err
+		}
+		if !hasConfirmedFullPayment(payments, request.UserID, pool.EntryFeeCents) {
+			return domain.PoolJoinRequest{}, domain.ErrPaymentRequired
+		}
+	}
+
+	return s.pools.ApproveJoinRequest(ctx, pool.ID, requestID, strings.TrimSpace(input.ActorID), s.now().UTC())
+}
+
+func (s PoolService) RejectPoolJoinRequest(ctx context.Context, input ports.ReviewPoolJoinRequestInput) (domain.PoolJoinRequest, error) {
+	pool, _, err := requirePoolAdmin(ctx, s.pools, input.PoolID, input.ActorID)
+	if err != nil {
+		return domain.PoolJoinRequest{}, err
+	}
+	requestID := strings.TrimSpace(input.RequestID)
+	if requestID == "" {
+		return domain.PoolJoinRequest{}, domain.ErrInvalidInput
+	}
+
+	return s.pools.RejectJoinRequest(ctx, pool.ID, requestID, strings.TrimSpace(input.ActorID), s.now().UTC())
 }
 
 func (s PoolService) ListPoolScoringRules(ctx context.Context, poolID string, userID string) ([]domain.ScoringRule, error) {
@@ -492,7 +552,13 @@ func (s PoolService) UpsertPoolPayment(ctx context.Context, input ports.UpsertPo
 		return domain.Payment{}, err
 	}
 	if !poolIncludesParticipant(pool, targetUserID) {
-		return domain.Payment{}, domain.ErrUserNotFound
+		requests, err := s.pools.ListJoinRequests(ctx, pool.ID)
+		if err != nil {
+			return domain.Payment{}, err
+		}
+		if !hasPendingJoinRequestForUser(requests, targetUserID) {
+			return domain.Payment{}, domain.ErrUserNotFound
+		}
 	}
 
 	now := s.now().UTC()
@@ -569,6 +635,33 @@ func isKnownPaymentStatus(status domain.PaymentStatus) bool {
 func poolIncludesParticipant(pool domain.Pool, userID string) bool {
 	for _, participant := range pool.Participants {
 		if participant.UserID == userID {
+			return true
+		}
+	}
+	return false
+}
+
+func findPendingJoinRequest(requests []domain.PoolJoinRequest, requestID string) (domain.PoolJoinRequest, bool) {
+	for _, request := range requests {
+		if request.ID == requestID && request.Status == domain.PoolJoinRequestStatusPending {
+			return request, true
+		}
+	}
+	return domain.PoolJoinRequest{}, false
+}
+
+func hasPendingJoinRequestForUser(requests []domain.PoolJoinRequest, userID string) bool {
+	for _, request := range requests {
+		if request.UserID == userID && request.Status == domain.PoolJoinRequestStatusPending {
+			return true
+		}
+	}
+	return false
+}
+
+func hasConfirmedFullPayment(payments []domain.Payment, userID string, entryFeeCents int64) bool {
+	for _, payment := range payments {
+		if payment.UserID == userID && payment.Status == domain.PaymentStatusConfirmed && payment.AmountCents >= entryFeeCents {
 			return true
 		}
 	}

@@ -115,24 +115,74 @@ func (r PoolRepository) GetByIDForUser(ctx context.Context, id string, userID st
 	return pools[0], nil
 }
 
-func (r PoolRepository) JoinByInviteCode(ctx context.Context, inviteCode string, userID string, joinedAt time.Time) (domain.Pool, error) {
-	pool, err := scanPool(r.db.QueryRow(ctx, joinPoolByInviteCodeQuery,
+func (r PoolRepository) CreateJoinRequestByInviteCode(ctx context.Context, inviteCode string, userID string, requestedAt time.Time) (domain.PoolJoinRequest, error) {
+	request, err := scanPoolJoinRequest(r.db.QueryRow(ctx, createJoinRequestByInviteCodeQuery,
 		strings.ToUpper(strings.TrimSpace(inviteCode)),
-		userID,
-		string(domain.PoolParticipantRoleParticipant),
-		string(domain.PaymentStatusPending),
-		true,
-		joinedAt,
+		strings.TrimSpace(userID),
+		requestedAt,
 	))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return domain.Pool{}, domain.ErrPoolNotFound
+			return domain.PoolJoinRequest{}, domain.ErrPoolNotFound
 		}
 
-		return domain.Pool{}, err
+		return domain.PoolJoinRequest{}, err
 	}
 
-	return pool, nil
+	return request, nil
+}
+
+func (r PoolRepository) ListJoinRequests(ctx context.Context, poolID string) ([]domain.PoolJoinRequest, error) {
+	rows, err := r.db.Query(ctx, listJoinRequestsQuery, strings.TrimSpace(poolID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	requests, err := scanPoolJoinRequests(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return requests, nil
+}
+
+func (r PoolRepository) ApproveJoinRequest(ctx context.Context, poolID string, requestID string, actorID string, reviewedAt time.Time) (domain.PoolJoinRequest, error) {
+	request, err := scanPoolJoinRequest(r.db.QueryRow(ctx, approveJoinRequestQuery,
+		strings.TrimSpace(poolID),
+		strings.TrimSpace(requestID),
+		strings.TrimSpace(actorID),
+		reviewedAt,
+		string(domain.PoolParticipantRoleParticipant),
+		string(domain.PaymentStatusConfirmed),
+		true,
+		string(domain.PaymentStatusConfirmed),
+	))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.PoolJoinRequest{}, domain.ErrPoolNotFound
+		}
+		return domain.PoolJoinRequest{}, err
+	}
+	return request, nil
+}
+
+func (r PoolRepository) RejectJoinRequest(ctx context.Context, poolID string, requestID string, actorID string, reviewedAt time.Time) (domain.PoolJoinRequest, error) {
+	request, err := scanPoolJoinRequest(r.db.QueryRow(ctx, rejectJoinRequestQuery,
+		strings.TrimSpace(poolID),
+		strings.TrimSpace(requestID),
+		strings.TrimSpace(actorID),
+		reviewedAt,
+	))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.PoolJoinRequest{}, domain.ErrPoolNotFound
+		}
+		return domain.PoolJoinRequest{}, err
+	}
+	return request, nil
 }
 
 func (r PoolRepository) ListScoringRules(ctx context.Context, poolID string) ([]domain.ScoringRule, error) {
@@ -973,6 +1023,40 @@ func mapCreatePoolError(err error) error {
 	return err
 }
 
+func scanPoolJoinRequest(row Row) (domain.PoolJoinRequest, error) {
+	var request domain.PoolJoinRequest
+	var reviewedAt sql.NullTime
+	if err := row.Scan(
+		&request.ID,
+		&request.PoolID,
+		&request.UserID,
+		&request.UserName,
+		&request.Username,
+		&request.Status,
+		&request.RequestedAt,
+		&reviewedAt,
+		&request.ReviewedByID,
+	); err != nil {
+		return domain.PoolJoinRequest{}, err
+	}
+	if reviewedAt.Valid {
+		request.ReviewedAt = &reviewedAt.Time
+	}
+	return request, nil
+}
+
+func scanPoolJoinRequests(rows Rows) ([]domain.PoolJoinRequest, error) {
+	requests := make([]domain.PoolJoinRequest, 0)
+	for rows.Next() {
+		request, err := scanPoolJoinRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		requests = append(requests, request)
+	}
+	return requests, nil
+}
+
 const poolRowFields = `
     p.id::text,
     p.tournament_id::text,
@@ -1105,13 +1189,149 @@ WHERE p.id = $1
 ORDER BY pp.joined_at ASC
 `
 
-const joinPoolByInviteCodeQuery = `
+const createJoinRequestByInviteCodeQuery = `
 WITH target_pool AS (
-    SELECT *
+    SELECT id
     FROM pools
     WHERE invite_code = $1
 ),
-joined AS (
+request_upsert AS (
+    INSERT INTO pool_join_requests (
+        pool_id,
+        user_id,
+        status,
+        requested_at,
+        reviewed_at,
+        reviewed_by
+    )
+    SELECT
+        target_pool.id,
+        $2,
+        CASE
+            WHEN EXISTS (
+                SELECT 1
+                FROM pool_participants pp
+                WHERE pp.pool_id = target_pool.id AND pp.user_id = $2
+            ) THEN 'approved'
+            ELSE 'pending'
+        END,
+        $3,
+        CASE
+            WHEN EXISTS (
+                SELECT 1
+                FROM pool_participants pp
+                WHERE pp.pool_id = target_pool.id AND pp.user_id = $2
+            ) THEN $3
+            ELSE NULL
+        END,
+        CASE
+            WHEN EXISTS (
+                SELECT 1
+                FROM pool_participants pp
+                WHERE pp.pool_id = target_pool.id AND pp.user_id = $2
+            ) THEN $2
+            ELSE NULL
+        END
+    FROM target_pool
+    ON CONFLICT (pool_id, user_id) DO UPDATE SET
+        status = CASE
+            WHEN pool_join_requests.status = 'approved' OR EXISTS (
+                SELECT 1
+                FROM pool_participants pp
+                WHERE pp.pool_id = pool_join_requests.pool_id AND pp.user_id = pool_join_requests.user_id
+            ) THEN 'approved'
+            ELSE 'pending'
+        END,
+        requested_at = CASE
+            WHEN pool_join_requests.status = 'approved' THEN pool_join_requests.requested_at
+            ELSE EXCLUDED.requested_at
+        END,
+        reviewed_at = CASE
+            WHEN pool_join_requests.status = 'approved' THEN pool_join_requests.reviewed_at
+            WHEN EXISTS (
+                SELECT 1
+                FROM pool_participants pp
+                WHERE pp.pool_id = pool_join_requests.pool_id AND pp.user_id = pool_join_requests.user_id
+            ) THEN EXCLUDED.reviewed_at
+            ELSE NULL
+        END,
+        reviewed_by = CASE
+            WHEN pool_join_requests.status = 'approved' THEN pool_join_requests.reviewed_by
+            WHEN EXISTS (
+                SELECT 1
+                FROM pool_participants pp
+                WHERE pp.pool_id = pool_join_requests.pool_id AND pp.user_id = pool_join_requests.user_id
+            ) THEN EXCLUDED.reviewed_by
+            ELSE NULL
+        END
+    RETURNING *
+)
+SELECT
+    r.id,
+    r.pool_id,
+    r.user_id,
+    u.name,
+    u.username,
+    r.status,
+    r.requested_at,
+    r.reviewed_at,
+    COALESCE(r.reviewed_by::text, '')
+FROM request_upsert r
+JOIN users u ON u.id = r.user_id
+`
+
+const listJoinRequestsQuery = `
+SELECT
+    r.id,
+    r.pool_id,
+    r.user_id,
+    u.name,
+    u.username,
+    r.status,
+    r.requested_at,
+    r.reviewed_at,
+    COALESCE(r.reviewed_by::text, '')
+FROM pool_join_requests r
+JOIN users u ON u.id = r.user_id
+WHERE r.pool_id = $1
+ORDER BY
+    CASE r.status
+        WHEN 'pending' THEN 1
+        WHEN 'approved' THEN 2
+        ELSE 3
+    END,
+    r.requested_at DESC
+`
+
+const approveJoinRequestQuery = `
+WITH target_pool AS (
+    SELECT id, entry_fee_cents
+    FROM pools
+    WHERE id = $1
+),
+reviewed AS (
+    UPDATE pool_join_requests
+    SET status = 'approved',
+        reviewed_at = $4,
+        reviewed_by = $3
+    WHERE pool_id = $1
+      AND id = $2
+      AND status = 'pending'
+      AND EXISTS (SELECT 1 FROM target_pool)
+      AND (
+          (SELECT entry_fee_cents FROM target_pool) <= 0
+          OR EXISTS (
+              SELECT 1
+              FROM payments p
+              WHERE p.pool_id = pool_join_requests.pool_id
+                AND p.user_id = pool_join_requests.user_id
+                AND p.status = $8
+                AND p.amount_cents >= (SELECT entry_fee_cents FROM target_pool)
+          )
+      )
+    RETURNING *
+),
+participant AS (
     INSERT INTO pool_participants (
         pool_id,
         user_id,
@@ -1120,16 +1340,47 @@ joined AS (
         prize_eligible,
         joined_at
     )
-    SELECT id, $2, $3, $4, $5, $6
-    FROM target_pool
+    SELECT pool_id, user_id, $5, $6, $7, $4
+    FROM reviewed
     ON CONFLICT (pool_id, user_id) DO NOTHING
 )
-SELECT` + poolRowFields + `
-FROM target_pool p
-JOIN pool_participants pp ON pp.pool_id = p.id AND pp.user_id = $2
-JOIN pool_participants viewer ON viewer.pool_id = p.id AND viewer.user_id = $2
-JOIN users u ON u.id = pp.user_id
-LEFT JOIN pool_themes pt ON pt.pool_id = p.id
+SELECT
+    r.id,
+    r.pool_id,
+    r.user_id,
+    u.name,
+    u.username,
+    r.status,
+    r.requested_at,
+    r.reviewed_at,
+    COALESCE(r.reviewed_by::text, '')
+FROM reviewed r
+JOIN users u ON u.id = r.user_id
+`
+
+const rejectJoinRequestQuery = `
+WITH reviewed AS (
+    UPDATE pool_join_requests
+    SET status = 'rejected',
+        reviewed_at = $4,
+        reviewed_by = $3
+    WHERE pool_id = $1
+      AND id = $2
+      AND status = 'pending'
+    RETURNING *
+)
+SELECT
+    r.id,
+    r.pool_id,
+    r.user_id,
+    u.name,
+    u.username,
+    r.status,
+    r.requested_at,
+    r.reviewed_at,
+    COALESCE(r.reviewed_by::text, '')
+FROM reviewed r
+JOIN users u ON u.id = r.user_id
 `
 
 const listScoringRulesQuery = `
@@ -1525,10 +1776,18 @@ ORDER BY updated_at DESC, created_at DESC
 `
 
 const upsertPaymentQuery = `
-WITH target_participant AS (
-    SELECT pool_id, user_id
-    FROM pool_participants
-    WHERE pool_id = $1 AND user_id = $2
+WITH target_user AS (
+    SELECT $1::uuid AS pool_id, $2::uuid AS user_id
+    WHERE EXISTS (
+        SELECT 1
+        FROM pool_participants
+        WHERE pool_id = $1 AND user_id = $2
+    )
+    OR EXISTS (
+        SELECT 1
+        FROM pool_join_requests
+        WHERE pool_id = $1 AND user_id = $2 AND status = 'pending'
+    )
 ),
 upserted_payment AS (
     INSERT INTO payments (
@@ -1556,7 +1815,7 @@ upserted_payment AS (
         $9,
         $10,
         $11
-    FROM target_participant
+    FROM target_user
     ON CONFLICT (pool_id, user_id) DO UPDATE SET
         amount_cents = EXCLUDED.amount_cents,
         currency = EXCLUDED.currency,

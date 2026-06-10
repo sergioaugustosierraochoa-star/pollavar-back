@@ -121,7 +121,10 @@ type poolUseCaseStub struct {
 	create            func(context.Context, ports.CreatePoolInput) (domain.Pool, error)
 	list              func(context.Context, string) ([]domain.Pool, error)
 	get               func(context.Context, string, string) (domain.Pool, error)
-	join              func(context.Context, ports.JoinPoolInput) (domain.Pool, error)
+	join              func(context.Context, ports.JoinPoolInput) (ports.JoinPoolResult, error)
+	listJoinRequests  func(context.Context, string, string) ([]domain.PoolJoinRequest, error)
+	approveJoin       func(context.Context, ports.ReviewPoolJoinRequestInput) (domain.PoolJoinRequest, error)
+	rejectJoin        func(context.Context, ports.ReviewPoolJoinRequestInput) (domain.PoolJoinRequest, error)
 	listScoring       func(context.Context, string, string) ([]domain.ScoringRule, error)
 	updateScoring     func(context.Context, ports.UpdateScoringRulesInput) ([]domain.ScoringRule, error)
 	updateSettings    func(context.Context, ports.UpdatePredictionSettingsInput) (domain.Pool, error)
@@ -160,11 +163,32 @@ func (s poolUseCaseStub) GetUserPool(ctx context.Context, id string, userID stri
 	return s.get(ctx, id, userID)
 }
 
-func (s poolUseCaseStub) JoinPool(ctx context.Context, input ports.JoinPoolInput) (domain.Pool, error) {
+func (s poolUseCaseStub) JoinPool(ctx context.Context, input ports.JoinPoolInput) (ports.JoinPoolResult, error) {
 	if s.join == nil {
-		return domain.Pool{}, errors.New("unexpected join pool")
+		return ports.JoinPoolResult{}, errors.New("unexpected join pool")
 	}
 	return s.join(ctx, input)
+}
+
+func (s poolUseCaseStub) ListPoolJoinRequests(ctx context.Context, poolID string, userID string) ([]domain.PoolJoinRequest, error) {
+	if s.listJoinRequests == nil {
+		return nil, errors.New("unexpected list join requests")
+	}
+	return s.listJoinRequests(ctx, poolID, userID)
+}
+
+func (s poolUseCaseStub) ApprovePoolJoinRequest(ctx context.Context, input ports.ReviewPoolJoinRequestInput) (domain.PoolJoinRequest, error) {
+	if s.approveJoin == nil {
+		return domain.PoolJoinRequest{}, errors.New("unexpected approve join request")
+	}
+	return s.approveJoin(ctx, input)
+}
+
+func (s poolUseCaseStub) RejectPoolJoinRequest(ctx context.Context, input ports.ReviewPoolJoinRequestInput) (domain.PoolJoinRequest, error) {
+	if s.rejectJoin == nil {
+		return domain.PoolJoinRequest{}, errors.New("unexpected reject join request")
+	}
+	return s.rejectJoin(ctx, input)
 }
 
 func (s poolUseCaseStub) ListPoolScoringRules(ctx context.Context, poolID string, userID string) ([]domain.ScoringRule, error) {
@@ -700,9 +724,20 @@ func TestAPISuccessRoutes(t *testing.T) {
 			getPoolUserID = userID
 			return testPool(now), nil
 		},
-		join: func(_ context.Context, input ports.JoinPoolInput) (domain.Pool, error) {
+		join: func(_ context.Context, input ports.JoinPoolInput) (ports.JoinPoolResult, error) {
 			joinPoolInput = input
-			return testPool(now), nil
+			return ports.JoinPoolResult{
+				Status: string(domain.PoolJoinRequestStatusPending),
+				Request: domain.PoolJoinRequest{
+					ID:          "join-request-id",
+					PoolID:      "pool-id",
+					UserID:      "user-id",
+					UserName:    "User",
+					Username:    "user",
+					Status:      domain.PoolJoinRequestStatusPending,
+					RequestedAt: now,
+				},
+			}, nil
 		},
 		listScoring: func(_ context.Context, poolID string, userID string) ([]domain.ScoringRule, error) {
 			listScoringPoolID = poolID
@@ -2047,8 +2082,8 @@ func TestAPIErrorRoutes(t *testing.T) {
 		get: func(context.Context, string, string) (domain.Pool, error) {
 			return domain.Pool{}, domain.ErrPoolNotFound
 		},
-		join: func(context.Context, ports.JoinPoolInput) (domain.Pool, error) {
-			return domain.Pool{}, domain.ErrPoolNotFound
+		join: func(context.Context, ports.JoinPoolInput) (ports.JoinPoolResult, error) {
+			return ports.JoinPoolResult{}, domain.ErrPoolNotFound
 		},
 		listScoring: func(context.Context, string, string) ([]domain.ScoringRule, error) {
 			return nil, domain.ErrPoolNotFound
@@ -2177,8 +2212,8 @@ func TestAPIPoolErrorRoutes(t *testing.T) {
 		get: func(context.Context, string, string) (domain.Pool, error) {
 			return domain.Pool{}, domain.ErrPoolNotFound
 		},
-		join: func(context.Context, ports.JoinPoolInput) (domain.Pool, error) {
-			return domain.Pool{}, domain.ErrPoolNotFound
+		join: func(context.Context, ports.JoinPoolInput) (ports.JoinPoolResult, error) {
+			return ports.JoinPoolResult{}, domain.ErrPoolNotFound
 		},
 		listScoring: func(context.Context, string, string) ([]domain.ScoringRule, error) {
 			return nil, domain.ErrPoolNotFound

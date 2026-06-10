@@ -918,30 +918,57 @@ func TestPoolRepositoryGetByIDForUserErrors(t *testing.T) {
 	}
 }
 
-func TestPoolRepositoryJoinByInviteCodeMapsPool(t *testing.T) {
+func TestPoolRepositoryCreateJoinRequestByInviteCodeMapsRequest(t *testing.T) {
 	now := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
-	db := &fakePoolQueryer{row: poolRow(
-		"pool-id", "tournament-id", "Mundial", "", "ABC123", int64(0), "COP", "", 0, "owner-id", now, now,
-		"participant-id", "pool-id", "user-id", "participant", "pending", true, now,
-	)}
+	db := &fakePoolQueryer{row: fakePoolRow{values: []any{
+		"request-id", "pool-id", "user-id", "User", "user", string(domain.PoolJoinRequestStatusPending), now, nil, "",
+	}}}
 
-	pool, err := NewPoolRepository(db).JoinByInviteCode(context.Background(), " abc123 ", "user-id", now)
+	request, err := NewPoolRepository(db).CreateJoinRequestByInviteCode(context.Background(), " abc123 ", "user-id", now)
 	if err != nil {
-		t.Fatalf("JoinByInviteCode returned error: %v", err)
+		t.Fatalf("CreateJoinRequestByInviteCode returned error: %v", err)
 	}
 
-	if pool.ID != "pool-id" || pool.Participants[0].Role != domain.PoolParticipantRoleParticipant {
-		t.Fatalf("JoinByInviteCode returned unexpected pool: %#v", pool)
+	if request.ID != "request-id" || request.PoolID != "pool-id" || request.UserID != "user-id" || request.Status != domain.PoolJoinRequestStatusPending {
+		t.Fatalf("CreateJoinRequestByInviteCode returned unexpected request: %#v", request)
 	}
-	if !strings.Contains(db.queryRow, "ON CONFLICT (pool_id, user_id) DO NOTHING") {
-		t.Fatalf("JoinByInviteCode query = %q", db.queryRow)
+	if !strings.Contains(db.queryRow, "pool_join_requests") {
+		t.Fatalf("CreateJoinRequestByInviteCode query = %q", db.queryRow)
 	}
-	if len(db.queryRowArgs) != 6 || db.queryRowArgs[0] != "ABC123" || db.queryRowArgs[1] != "user-id" || db.queryRowArgs[5] != now {
-		t.Fatalf("JoinByInviteCode args = %#v", db.queryRowArgs)
+	if len(db.queryRowArgs) != 3 || db.queryRowArgs[0] != "ABC123" || db.queryRowArgs[1] != "user-id" || db.queryRowArgs[2] != now {
+		t.Fatalf("CreateJoinRequestByInviteCode args = %#v", db.queryRowArgs)
 	}
 }
 
-func TestPoolRepositoryJoinByInviteCodeErrors(t *testing.T) {
+func TestPoolRepositoryApproveJoinRequestRequiresConfirmedPaymentInQuery(t *testing.T) {
+	reviewedAt := time.Date(2026, time.May, 28, 10, 0, 0, 0, time.UTC)
+	db := &fakePoolQueryer{row: fakePoolRow{values: []any{
+		"request-id", "pool-id", "user-id", "User", "user", string(domain.PoolJoinRequestStatusApproved), reviewedAt, reviewedAt, "admin-id",
+	}}}
+
+	request, err := NewPoolRepository(db).ApproveJoinRequest(context.Background(), " pool-id ", " request-id ", " admin-id ", reviewedAt)
+	if err != nil {
+		t.Fatalf("ApproveJoinRequest returned error: %v", err)
+	}
+
+	if request.ID != "request-id" || request.Status != domain.PoolJoinRequestStatusApproved {
+		t.Fatalf("ApproveJoinRequest returned unexpected request: %#v", request)
+	}
+	if !strings.Contains(db.queryRow, "FROM payments") ||
+		!strings.Contains(db.queryRow, "p.status = $8") ||
+		!strings.Contains(db.queryRow, "p.amount_cents >=") {
+		t.Fatalf("ApproveJoinRequest query does not enforce confirmed full payment: %q", db.queryRow)
+	}
+	if len(db.queryRowArgs) != 8 ||
+		db.queryRowArgs[0] != "pool-id" ||
+		db.queryRowArgs[1] != "request-id" ||
+		db.queryRowArgs[2] != "admin-id" ||
+		db.queryRowArgs[7] != string(domain.PaymentStatusConfirmed) {
+		t.Fatalf("ApproveJoinRequest args = %#v", db.queryRowArgs)
+	}
+}
+
+func TestPoolRepositoryCreateJoinRequestByInviteCodeErrors(t *testing.T) {
 	queryErr := errors.New("query failed")
 	tests := []struct {
 		name    string
@@ -956,9 +983,9 @@ func TestPoolRepositoryJoinByInviteCodeErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			db := &fakePoolQueryer{row: fakePoolRow{err: tt.rowErr}}
 
-			_, err := NewPoolRepository(db).JoinByInviteCode(context.Background(), "invite", "user-id", time.Now())
+			_, err := NewPoolRepository(db).CreateJoinRequestByInviteCode(context.Background(), "invite", "user-id", time.Now())
 			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("JoinByInviteCode error = %v, want %v", err, tt.wantErr)
+				t.Fatalf("CreateJoinRequestByInviteCode error = %v, want %v", err, tt.wantErr)
 			}
 		})
 	}
@@ -1161,6 +1188,8 @@ func assignPoolValues(dest []any, values []any) {
 		switch target := dest[i].(type) {
 		case *string:
 			*target = values[i].(string)
+		case *domain.PoolJoinRequestStatus:
+			*target = domain.PoolJoinRequestStatus(values[i].(string))
 		case *int64:
 			*target = values[i].(int64)
 		case *int:
@@ -1203,6 +1232,17 @@ func assignPoolValues(dest []any, values []any) {
 				*target = value
 			default:
 				panic("unsupported nullable int value")
+			}
+		case *sql.NullTime:
+			switch value := values[i].(type) {
+			case nil:
+				*target = sql.NullTime{}
+			case time.Time:
+				*target = sql.NullTime{Time: value, Valid: true}
+			case sql.NullTime:
+				*target = value
+			default:
+				panic("unsupported nullable time value")
 			}
 		case *time.Time:
 			*target = values[i].(time.Time)

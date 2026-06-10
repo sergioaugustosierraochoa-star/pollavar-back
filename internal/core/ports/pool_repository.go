@@ -11,7 +11,10 @@ type PoolRepository interface {
 	Create(ctx context.Context, pool domain.Pool, owner domain.PoolParticipant) (domain.Pool, error)
 	ListByUser(ctx context.Context, userID string) ([]domain.Pool, error)
 	GetByIDForUser(ctx context.Context, id string, userID string) (domain.Pool, error)
-	JoinByInviteCode(ctx context.Context, inviteCode string, userID string, joinedAt time.Time) (domain.Pool, error)
+	CreateJoinRequestByInviteCode(ctx context.Context, inviteCode string, userID string, requestedAt time.Time) (domain.PoolJoinRequest, error)
+	ListJoinRequests(ctx context.Context, poolID string) ([]domain.PoolJoinRequest, error)
+	ApproveJoinRequest(ctx context.Context, poolID string, requestID string, actorID string, reviewedAt time.Time) (domain.PoolJoinRequest, error)
+	RejectJoinRequest(ctx context.Context, poolID string, requestID string, actorID string, reviewedAt time.Time) (domain.PoolJoinRequest, error)
 	ListScoringRules(ctx context.Context, poolID string) ([]domain.ScoringRule, error)
 	ReplaceScoringRules(ctx context.Context, poolID string, rules []domain.ScoringRule) ([]domain.ScoringRule, error)
 	UpdatePredictionSettings(ctx context.Context, poolID string, predictionMode domain.PredictionMode, matchResultScoringMode domain.MatchResultScoringMode, updatedAt time.Time) error

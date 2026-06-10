@@ -85,8 +85,20 @@ func (s predictionPoolRepositoryStub) GetByIDForUser(ctx context.Context, id str
 	return s.get(ctx, id, userID)
 }
 
-func (s predictionPoolRepositoryStub) JoinByInviteCode(context.Context, string, string, time.Time) (domain.Pool, error) {
-	return domain.Pool{}, errors.New("unexpected join")
+func (s predictionPoolRepositoryStub) CreateJoinRequestByInviteCode(context.Context, string, string, time.Time) (domain.PoolJoinRequest, error) {
+	return domain.PoolJoinRequest{}, errors.New("unexpected create join request")
+}
+
+func (s predictionPoolRepositoryStub) ListJoinRequests(context.Context, string) ([]domain.PoolJoinRequest, error) {
+	return nil, errors.New("unexpected list join requests")
+}
+
+func (s predictionPoolRepositoryStub) ApproveJoinRequest(context.Context, string, string, string, time.Time) (domain.PoolJoinRequest, error) {
+	return domain.PoolJoinRequest{}, errors.New("unexpected approve join request")
+}
+
+func (s predictionPoolRepositoryStub) RejectJoinRequest(context.Context, string, string, string, time.Time) (domain.PoolJoinRequest, error) {
+	return domain.PoolJoinRequest{}, errors.New("unexpected reject join request")
 }
 
 func (s predictionPoolRepositoryStub) ListScoringRules(ctx context.Context, poolID string) ([]domain.ScoringRule, error) {
